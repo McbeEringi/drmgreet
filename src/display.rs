@@ -6,16 +6,19 @@ use crate::{
 use drm::{
     buffer::{Buffer, DrmFourcc},
     control::{
-        connector, crtc, dumbbuffer::DumbBuffer, framebuffer, Device as ControlDevice, Mode,
+        connector, crtc, dumbbuffer::DumbBuffer, framebuffer, Device as ControlDevice, Event, Mode,
+        PageFlipFlags,
     },
     Device,
 };
+use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     env,
     fs::{self, File},
     io,
     os::fd::{AsFd, BorrowedFd},
     path::PathBuf,
+    time::{Duration, Instant},
 };
 
 struct Card(File);
@@ -121,11 +124,40 @@ fn open_card() -> Result<(Card, Output)> {
     Err(format!("could not open a DRM output: {}", errors.join("; ")).into())
 }
 
+struct Frame {
+    buffer: DumbBuffer,
+    framebuffer: framebuffer::Handle,
+}
+
+impl Frame {
+    fn new(card: &Card, size: (u16, u16)) -> io::Result<Self> {
+        let buffer =
+            card.create_dumb_buffer((size.0.into(), size.1.into()), DrmFourcc::Xrgb8888, 32)?;
+        let framebuffer = match card.add_framebuffer(&buffer, 24, 32) {
+            Ok(framebuffer) => framebuffer,
+            Err(error) => {
+                let _ = card.destroy_dumb_buffer(buffer);
+                return Err(error);
+            }
+        };
+        Ok(Self {
+            buffer,
+            framebuffer,
+        })
+    }
+
+    fn destroy(&self, card: &Card) {
+        let _ = card.destroy_framebuffer(self.framebuffer);
+        let _ = card.destroy_dumb_buffer(self.buffer);
+    }
+}
+
 pub(crate) struct Display {
     card: Card,
     output: Output,
-    buffer: DumbBuffer,
-    framebuffer: framebuffer::Handle,
+    frames: [Frame; 2],
+    front: Option<usize>,
+    page_flips: bool,
     fonts: Fonts,
     active: bool,
     needs_modeset: bool,
@@ -143,15 +175,21 @@ impl Display {
             )
         })?;
         let (card, output) = open_card()?;
-        let (width, height) = output.mode.size();
-        let buffer =
-            card.create_dumb_buffer((width.into(), height.into()), DrmFourcc::Xrgb8888, 32)?;
-        let framebuffer = card.add_framebuffer(&buffer, 24, 32)?;
+        let size = output.mode.size();
+        let first = Frame::new(&card, size)?;
+        let second = match Frame::new(&card, size) {
+            Ok(frame) => frame,
+            Err(error) => {
+                first.destroy(&card);
+                return Err(error.into());
+            }
+        };
         Ok(Self {
             card,
             output,
-            buffer,
-            framebuffer,
+            frames: [first, second],
+            front: None,
+            page_flips: true,
             fonts,
             active: true,
             needs_modeset: true,
@@ -179,35 +217,100 @@ impl Display {
     }
 
     pub(crate) fn draw(&mut self, paint: impl FnOnce(&mut Canvas)) -> io::Result<()> {
+        let next = self.front.map_or(0, |front| 1 - front);
         let (width, height) = self.output.mode.size();
-        let pitch = self.buffer.pitch() as usize;
-        let mut mapping = self.card.map_dumb_buffer(&mut self.buffer)?;
-        mapping.as_mut().fill(0);
-        paint(&mut Canvas {
-            pixels: mapping.as_mut(),
-            pitch,
-            width,
-            height,
-            fonts: &mut self.fonts,
-        });
-        if self.needs_modeset {
-            self.card.set_crtc(
-                self.output.crtc,
-                Some(self.framebuffer),
-                (0, 0),
-                &[self.output.connector],
-                Some(self.output.mode),
-            )?;
-            self.needs_modeset = false;
+        let frame = &mut self.frames[next];
+        let pitch = frame.buffer.pitch() as usize;
+        {
+            let mut mapping = self.card.map_dumb_buffer(&mut frame.buffer)?;
+            mapping.as_mut().fill(0);
+            paint(&mut Canvas {
+                pixels: mapping.as_mut(),
+                pitch,
+                width,
+                height,
+                fonts: &mut self.fonts,
+            });
         }
+        let framebuffer = frame.framebuffer;
+        self.present(framebuffer)?;
+        self.front = Some(next);
         Ok(())
+    }
+
+    fn present(&mut self, framebuffer: framebuffer::Handle) -> io::Result<()> {
+        if !self.needs_modeset && self.page_flips {
+            // Modifying the current scanout buffer in place is not a KMS
+            // update. Submit a different framebuffer on every redraw.
+            match self
+                .card
+                .page_flip(self.output.crtc, framebuffer, PageFlipFlags::EVENT, None)
+            {
+                Ok(()) => return self.wait_for_flip(),
+                Err(error)
+                    if matches!(
+                        error.raw_os_error(),
+                        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+                    ) =>
+                {
+                    self.page_flips = false;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        self.card.set_crtc(
+            self.output.crtc,
+            Some(framebuffer),
+            (0, 0),
+            &[self.output.connector],
+            Some(self.output.mode),
+        )?;
+        self.needs_modeset = false;
+        Ok(())
+    }
+
+    fn wait_for_flip(&self) -> io::Result<()> {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let mut event_fd = [PollFd::new(&self.card, PollFlags::IN)];
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "DRM page flip did not complete",
+                ));
+            }
+            let timeout = remaining.as_millis().max(1) as i32;
+            match poll(&mut event_fd, timeout) {
+                Ok(0) | Err(rustix::io::Errno::INTR) => continue,
+                Ok(_) => {}
+                Err(error) => return Err(error.into()),
+            }
+            if event_fd[0]
+                .revents()
+                .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+            {
+                return Err(io::Error::other(
+                    "DRM device disconnected during a page flip",
+                ));
+            }
+            if event_fd[0].revents().contains(PollFlags::IN)
+                && self
+                    .card
+                    .receive_events()?
+                    .any(|event| matches!(event, Event::PageFlip(_)))
+            {
+                return Ok(());
+            }
+        }
     }
 }
 
 impl Drop for Display {
     fn drop(&mut self) {
-        let _ = self.card.destroy_framebuffer(self.framebuffer);
-        let _ = self.card.destroy_dumb_buffer(self.buffer);
+        for frame in &self.frames {
+            frame.destroy(&self.card);
+        }
         if self.active {
             let _ = self.card.release_master_lock();
         }
