@@ -9,6 +9,7 @@ Build and boot the DRM greeter's demo in a disposable Arch kernel/initramfs.
   --build-only             Generate the initramfs without launching QEMU.
   GREETER_QEMU_KERNEL      Path to vmlinuz (default: matching installed kernel).
   GREETER_QEMU_KVER        Installed module version (default: uname -r).
+  GREETER_FONT             Host Fontconfig pattern (default: monospace).
 USAGE
 }
 
@@ -30,7 +31,7 @@ die() {
 }
 
 [[ $(uname -m) == x86_64 ]] || die 'this script requires an x86_64 host'
-tools=(cargo mkinitcpio setsid mount kmod fc-match date)
+tools=(cargo mkinitcpio setsid mount kmod fc-conflist fc-match date zstd)
 if ! "$build_only"; then
     tools+=(qemu-system-x86_64)
 fi
@@ -42,9 +43,7 @@ kernel_version=${GREETER_QEMU_KVER:-$(uname -r)}
 kernel=${GREETER_QEMU_KERNEL:-/usr/lib/modules/$kernel_version/vmlinuz}
 [[ -r "$kernel" ]] || die "kernel image not readable: $kernel"
 [[ -d "/usr/lib/modules/$kernel_version" ]] || die "modules not found for $kernel_version"
-font=/usr/share/fonts/TTF/DejaVuSansMono.ttf
 busybox=/usr/lib/initcpio/busybox
-[[ -r "$font" ]] || die 'DejaVu Sans Mono not found (install ttf-dejavu)'
 [[ -x "$busybox" ]] || die 'initramfs BusyBox not found (install mkinitcpio)'
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -56,16 +55,44 @@ trap 'rm -rf -- "$work"' EXIT
 cargo build --locked --release --manifest-path "$root/Cargo.toml" --target-dir "$output/cargo"
 export GREETER_QEMU_PAYLOAD="$work"
 export GREETER_QEMU_BINARY="$output/cargo/release/greeter-rust"
-export GREETER_QEMU_FONT="$font"
 export GREETER_QEMU_BUSYBOX="$busybox"
+export GREETER_QEMU_HOST_CWD="$PWD"
+
+# Preserve absolute paths so Fontconfig's includes and font directories
+# resolve inside the guest the same way they do on the host.
+font_pattern=${GREETER_FONT:-monospace}
+fc-conflist > "$work/config-list"
+fc-match --sort --format '%{file}\n' -- "$font_pattern" > "$work/font-list"
+[[ -s "$work/font-list" ]] || die "Fontconfig found no fonts for $font_pattern"
+{
+    while IFS= read -r entry; do
+        [[ "$entry" == "+ /"* ]] || continue
+        file=${entry#"+ "}
+        printf '%s\n' "${file%%: *}"
+    done < "$work/config-list"
+    cat "$work/font-list"
+} | sort -u > "$work/font-files"
+printf '%s\n' "$HOME" "${XDG_CONFIG_HOME:-}" "${XDG_CONFIG_DIRS:-}" \
+    "${XDG_DATA_HOME:-}" "${XDG_DATA_DIRS:-}" "${FONTCONFIG_FILE:-}" "${FONTCONFIG_PATH:-}" \
+    "${FC_LANG:-${LC_ALL:-${LC_CTYPE:-${LANG:-C.UTF-8}}}}" "$font_pattern" "$PWD" > "$work/font-env"
 
 cat > "$work/init" <<'GUEST_INIT'
 #!/bin/sh
 export PATH=/usr/bin
-export HOME=/root
 export LANG=C.UTF-8
 export TERM=linux
-export FONTCONFIG_FILE=/etc/greeter-fonts.conf
+{
+    IFS= read -r HOME
+    for name in XDG_CONFIG_HOME XDG_CONFIG_DIRS XDG_DATA_HOME XDG_DATA_DIRS FONTCONFIG_FILE FONTCONFIG_PATH FC_LANG GREETER_FONT; do
+        IFS= read -r value
+        if [ -n "$value" ]; then
+            export "$name=$value"
+        fi
+    done
+    IFS= read -r host_cwd
+} < /etc/greeter-font-env
+export HOME
+cd "$host_cwd"
 
 fail() {
     printf 'QEMU greeter: %s\n' "$*" >&2
@@ -82,6 +109,8 @@ done
 [ -c /dev/tty1 ] || fail 'guest has no Linux VT'
 [ -e /dev/dri/card0 ] || fail 'virtio-gpu did not create a DRM card'
 
+fc-match --format 'QEMU greeter: Fontconfig matched %{family} (%{file})\n' -- "$GREETER_FONT"
+
 while :; do
     printf 'QEMU greeter: starting DRM preview on tty1\n'
     status=0
@@ -92,19 +121,6 @@ while :; do
 done
 GUEST_INIT
 chmod 755 "$work/init"
-
-cat > "$work/fonts.conf" <<'FONT_CONFIG'
-<?xml version="1.0"?>
-<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-<fontconfig>
-  <dir>/usr/share/fonts/TTF</dir>
-  <cachedir>/var/cache/fontconfig</cachedir>
-  <alias>
-    <family>monospace</family>
-    <prefer><family>DejaVu Sans Mono</family></prefer>
-  </alias>
-</fontconfig>
-FONT_CONFIG
 
 mkdir -- "$work/install"
 cat > "$work/install/greeter-qemu" <<'HOOK'
@@ -121,8 +137,13 @@ build() {
     add_binary date
     add_binary "$GREETER_QEMU_BINARY" /usr/bin/greeter-rust
     add_file "$GREETER_QEMU_PAYLOAD/init" /greeter-init 755
-    add_file "$GREETER_QEMU_PAYLOAD/fonts.conf" /etc/greeter-fonts.conf
-    add_file "$GREETER_QEMU_FONT" /usr/share/fonts/TTF/DejaVuSansMono.ttf
+    add_file "$GREETER_QEMU_PAYLOAD/font-env" /etc/greeter-font-env
+    local file
+    while IFS= read -r file; do
+        [[ "$file" == /* && -f "$file" ]] || return 1
+        add_file "$(realpath -e -- "$file")" "$file" 644 || return 1
+    done < "$GREETER_QEMU_PAYLOAD/font-files"
+    add_dir "$GREETER_QEMU_HOST_CWD"
     add_dir /var/cache/fontconfig
 }
 HOOK
@@ -135,7 +156,7 @@ HOOKS=(greeter-qemu)
 CONFIG
 
 mkinitcpio -k "$kernel_version" -D "$work" -c "$work/mkinitcpio.conf" \
-    --nopost -z cat -g "$work/initramfs.img"
+    --nopost -z zstd -g "$work/initramfs.img"
 image="$output/greeter-initramfs.img"
 mv -- "$work/initramfs.img" "$image"
 printf 'QEMU initramfs: %s\n' "$image"
