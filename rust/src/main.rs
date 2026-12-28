@@ -516,7 +516,7 @@ impl Screen<'_> {
         if height >= 6 {
             line(
                 &mut out,
-                "Tab / Left / Right: focus   Up / Down: choose   Enter: next",
+                "Tab / Up / Down: focus   Left / Right: choose   Enter: next",
                 i32::from(height) - 1,
                 height,
                 width,
@@ -693,8 +693,8 @@ fn login(
             KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 Some(form.focus.step(false))
             }
-            KeyCode::Left | KeyCode::BackTab => Some(form.focus.step(false)),
-            KeyCode::Right | KeyCode::Tab => Some(form.focus.step(true)),
+            KeyCode::Up | KeyCode::BackTab => Some(form.focus.step(false)),
+            KeyCode::Down | KeyCode::Tab => Some(form.focus.step(true)),
             KeyCode::Enter if form.focus != Field::Password => Some(form.focus.step(true)),
             KeyCode::Enter if form.session.is_none() => Some(Field::Session),
             KeyCode::Enter if form.user.is_empty() => Some(Field::User),
@@ -713,14 +713,14 @@ fn login(
         }
 
         match (form.focus, key.code) {
-            (Field::Session, KeyCode::Up | KeyCode::Down) => {
-                form.session = cycle(form.session, sessions.len(), key.code == KeyCode::Down);
+            (Field::Session, KeyCode::Left | KeyCode::Right) => {
+                form.session = cycle(form.session, sessions.len(), key.code == KeyCode::Right);
                 form.session_picked = true;
             }
-            (Field::User, KeyCode::Up | KeyCode::Down) => {
+            (Field::User, KeyCode::Left | KeyCode::Right) => {
                 form.user_edit = None;
                 let index = accounts.iter().position(|user| user == &form.user);
-                if let Some(index) = cycle(index, accounts.len(), key.code == KeyCode::Down) {
+                if let Some(index) = cycle(index, accounts.len(), key.code == KeyCode::Right) {
                     form.change_user(accounts[index].clone(), &mut send)?;
                     if !form.session_picked {
                         form.session = preferred(&form.user);
