@@ -31,9 +31,12 @@ type settings struct {
 	greeting, timeFormat, defaultSession, state string
 }
 
-func loadSettings() (settings, error) {
-	path := os.Getenv("GREETER_STATE")
-	if path == "" {
+func loadSettings(preview bool) (settings, error) {
+	path := ""
+	if !preview {
+		path = os.Getenv("GREETER_STATE")
+	}
+	if path == "" && !preview {
 		cache, err := os.UserCacheDir()
 		if err != nil {
 			return settings{}, err
@@ -313,11 +316,16 @@ func (s screen) read(lines []string, prompt string, secret bool) (input, error) 
 		if redraw {
 			var frame strings.Builder
 			fmt.Fprintf(&frame, "\x1b[H\x1b[2J %s  %s\r\n\r\n", safe(s.settings.greeting), clock)
+			reserved := 4
+			if s.settings.state == "" {
+				fmt.Fprint(&frame, " Preview: demo password is demo\r\n")
+				reserved++
+			}
 			start := 0
 			if data, err := stty("size"); err == nil {
 				var height int
 				if _, err := fmt.Sscan(string(data), &height); err == nil && height > 0 {
-					start = max(0, len(lines)-max(0, height-4))
+					start = max(0, len(lines)-max(0, height-reserved))
 				}
 			}
 			for _, line := range lines[start:] {
@@ -437,12 +445,16 @@ func (s screen) chooseSession(sessions []session) (int, error) {
 	return index - 1, err
 }
 
-func (s screen) login(socket net.Conn, sessions []session, history state) error {
+func (s screen) login(send func(string, map[string]any) (response, error), sessions []session, history state) error {
 	user, notice := history.LastUser, ""
 	for {
 		if user == "" {
 			var err error
-			user, err = s.menu(users(), "User", notice, true)
+			accounts := []string{"demo", "guest"}
+			if s.settings.state != "" {
+				accounts = users()
+			}
+			user, err = s.menu(accounts, "User", notice, true)
 			if err != nil {
 				return err
 			}
@@ -467,7 +479,7 @@ func (s screen) login(socket net.Conn, sessions []session, history state) error 
 				continue
 			}
 		}
-		reply, err := request(socket, "create_session", map[string]any{"username": user})
+		reply, err := send("create_session", map[string]any{"username": user})
 		for err == nil {
 			item := sessions[selected]
 			current := fmt.Sprintf("%s / %s   (Esc: user, Ctrl-S: session)", user, item.name)
@@ -477,15 +489,17 @@ func (s screen) login(socket net.Conn, sessions []session, history state) error 
 				if item.desktop != "" {
 					env = append(env, "XDG_CURRENT_DESKTOP="+item.desktop)
 				}
-				reply, err = request(socket, "start_session", map[string]any{"cmd": item.argv, "env": env})
+				reply, err = send("start_session", map[string]any{"cmd": item.argv, "env": env})
 				if err != nil {
 					return err
 				}
 				if reply.Type == "success" {
 					history.LastUser = user
 					history.Sessions[user] = item.id
-					if err := history.save(s.settings.state); err != nil {
-						fmt.Fprintln(os.Stderr, "could not remember session:", err)
+					if s.settings.state != "" {
+						if err := history.save(s.settings.state); err != nil {
+							fmt.Fprintln(os.Stderr, "could not remember session:", err)
+						}
 					}
 					return nil
 				}
@@ -493,7 +507,7 @@ func (s screen) login(socket net.Conn, sessions []session, history state) error 
 					return errors.New("unexpected start_session response")
 				}
 			case "error":
-				if _, err := request(socket, "cancel_session", nil); err != nil {
+				if _, err := send("cancel_session", nil); err != nil {
 					return err
 				}
 				notice = reply.Description
@@ -518,7 +532,7 @@ func (s screen) login(socket net.Conn, sessions []session, history state) error 
 					}
 				}
 				notice = ""
-				reply, err = request(socket, "create_session", map[string]any{"username": user})
+				reply, err = send("create_session", map[string]any{"username": user})
 				if err != nil {
 					return err
 				}
@@ -537,7 +551,7 @@ func (s screen) login(socket net.Conn, sessions []session, history state) error 
 				}
 				answer, err := s.read(lines, prompt, reply.MessageType == "secret")
 				if err != nil {
-					_, _ = request(socket, "cancel_session", nil)
+					_, _ = send("cancel_session", nil)
 					return err
 				}
 				switch answer.kind {
@@ -546,13 +560,13 @@ func (s screen) login(socket net.Conn, sessions []session, history state) error 
 					if !informational {
 						text = answer.text
 					}
-					reply, err = request(socket, "post_auth_message_response", map[string]any{"response": text})
+					reply, err = send("post_auth_message_response", map[string]any{"response": text})
 					if err != nil {
 						return err
 					}
 					notice = ""
 				case backInput:
-					if _, err := request(socket, "cancel_session", nil); err != nil {
+					if _, err := send("cancel_session", nil); err != nil {
 						return err
 					}
 					user, notice = "", ""
@@ -578,28 +592,57 @@ func (s screen) login(socket net.Conn, sessions []session, history state) error 
 	}
 }
 
-func run() error {
-	socketPath := os.Getenv("GREETD_SOCK")
-	if socketPath == "" {
-		return errors.New("GREETD_SOCK is not set")
+func previewReply(kind string, fields map[string]any) (response, error) {
+	switch kind {
+	case "create_session":
+		return response{Type: "auth_message", MessageType: "secret", Message: "Password:"}, nil
+	case "post_auth_message_response":
+		if fields["response"] != "demo" {
+			return response{Type: "error", Description: "Demo password is demo."}, nil
+		}
+	case "start_session", "cancel_session":
+	default:
+		return response{}, errors.New("unknown preview request")
 	}
-	socket, err := net.Dial("unix", socketPath)
+	return response{Type: "success"}, nil
+}
+
+func run(preview bool) error {
+	settings, err := loadSettings(preview)
 	if err != nil {
 		return err
 	}
-	defer socket.Close()
-	settings, err := loadSettings()
-	if err != nil {
-		return err
+	send := previewReply
+	var sessions []session
+	if preview {
+		sessions = []session{
+			{id: "hyprland", name: "Hyprland", desktop: "Hyprland", argv: []string{"hyprland"}},
+			{id: "sway", name: "Sway", desktop: "Sway", argv: []string{"sway"}},
+		}
+	} else {
+		socketPath := os.Getenv("GREETD_SOCK")
+		if socketPath == "" {
+			return errors.New("GREETD_SOCK is not set")
+		}
+		socket, err := net.Dial("unix", socketPath)
+		if err != nil {
+			return err
+		}
+		defer socket.Close()
+		send = func(kind string, fields map[string]any) (response, error) {
+			return request(socket, kind, fields)
+		}
+		sessions = readSessions()
 	}
-	sessions := readSessions()
 	if len(sessions) == 0 {
 		return errors.New("no Wayland sessions found")
 	}
 	var history state
-	if data, err := os.ReadFile(settings.state); err == nil {
-		if json.Unmarshal(data, &history) != nil {
-			history = state{}
+	if !preview {
+		if data, err := os.ReadFile(settings.state); err == nil {
+			if json.Unmarshal(data, &history) != nil {
+				history = state{}
+			}
 		}
 	}
 	if history.Sessions == nil {
@@ -618,12 +661,20 @@ func run() error {
 	}
 	fmt.Print("\x1b[?1049h")
 	defer fmt.Print("\x1b[H\x1b[2J\x1b[?1049l")
-	return (screen{settings, stop}).login(socket, sessions, history)
+	return (screen{settings, stop}).login(send, sessions, history)
 }
 
 func main() {
-	if err := run(); err != nil {
+	preview := len(os.Args) == 2 && os.Args[1] == "--preview"
+	if len(os.Args) != 1 && !preview {
+		fmt.Fprintln(os.Stderr, "Usage: greeter [--preview]")
+		os.Exit(2)
+	}
+	if err := run(preview); err != nil {
 		fmt.Fprintln(os.Stderr, "greeter:", err)
 		os.Exit(1)
+	}
+	if preview {
+		fmt.Println("Preview: demo login accepted. No session started.")
 	}
 }
