@@ -24,7 +24,13 @@ impl Settings {
                                     env::var_os("HOME")
                                         .map(|home| PathBuf::from(home).join(".cache"))
                                 })?;
-                        Some(cache.join("minimal-greeter/state.json"))
+                        let state = cache.join("drmgreet/state.json");
+                        let legacy = cache.join("minimal-greeter/state.json");
+                        Some(if !state.exists() && legacy.is_file() {
+                            legacy
+                        } else {
+                            state
+                        })
                     })
                     .ok_or("set GREETER_STATE or HOME")?,
             )

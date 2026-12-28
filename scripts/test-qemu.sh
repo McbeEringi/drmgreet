@@ -54,7 +54,7 @@ trap 'rm -rf -- "$work"' EXIT
 
 cargo build --locked --release --manifest-path "$root/Cargo.toml" --target-dir "$output/cargo"
 export GREETER_QEMU_PAYLOAD="$work"
-export GREETER_QEMU_BINARY="$output/cargo/release/greeter-rust"
+export GREETER_QEMU_BINARY="$output/cargo/release/drmgreet"
 export GREETER_QEMU_BUSYBOX="$busybox"
 export GREETER_QEMU_HOST_CWD="$PWD"
 
@@ -90,12 +90,12 @@ export TERM=linux
         fi
     done
     IFS= read -r host_cwd
-} < /etc/greeter-font-env
+} < /etc/drmgreet-font-env
 export HOME
 cd "$host_cwd"
 
 fail() {
-    printf 'QEMU greeter: %s\n' "$*" >&2
+    printf 'QEMU drmgreet: %s\n' "$*" >&2
     poweroff -f
     while :; do sleep 60; done
 }
@@ -109,13 +109,13 @@ done
 [ -c /dev/tty1 ] || fail 'guest has no Linux VT'
 [ -e /dev/dri/card0 ] || fail 'virtio-gpu did not create a DRM card'
 
-fc-match --format 'QEMU greeter: Fontconfig matched %{family} (%{file})\n' -- "$GREETER_FONT"
+fc-match --format 'QEMU drmgreet: Fontconfig matched %{family} (%{file})\n' -- "$GREETER_FONT"
 
 while :; do
-    printf 'QEMU greeter: starting DRM preview on tty1\n'
+    printf 'QEMU drmgreet: starting DRM preview on tty1\n'
     status=0
-    setsid --ctty --wait /usr/bin/greeter-rust --preview </dev/tty1 >/dev/tty1 2>&1 || status=$?
-    printf 'QEMU greeter: preview exited with status %s\n' "$status"
+    setsid --ctty --wait /usr/bin/drmgreet --preview </dev/tty1 >/dev/tty1 2>&1 || status=$?
+    printf 'QEMU drmgreet: preview exited with status %s\n' "$status"
     printf '\nEnter: run the preview again. Close the QEMU window to quit.\n' >/dev/tty1
     setsid --ctty --wait /bin/sh -c 'read -r unused' </dev/tty1 >/dev/tty1 2>&1
 done
@@ -123,7 +123,7 @@ GUEST_INIT
 chmod 755 "$work/init"
 
 mkdir -- "$work/install"
-cat > "$work/install/greeter-qemu" <<'HOOK'
+cat > "$work/install/drmgreet-qemu" <<'HOOK'
 build() {
     add_binary "$GREETER_QEMU_BUSYBOX" /usr/bin/busybox
     add_symlink /usr/bin/sh busybox
@@ -135,9 +135,9 @@ build() {
     add_symlink /usr/bin/modprobe kmod
     add_binary fc-match
     add_binary date
-    add_binary "$GREETER_QEMU_BINARY" /usr/bin/greeter-rust
-    add_file "$GREETER_QEMU_PAYLOAD/init" /greeter-init 755
-    add_file "$GREETER_QEMU_PAYLOAD/font-env" /etc/greeter-font-env
+    add_binary "$GREETER_QEMU_BINARY" /usr/bin/drmgreet
+    add_file "$GREETER_QEMU_PAYLOAD/init" /drmgreet-init 755
+    add_file "$GREETER_QEMU_PAYLOAD/font-env" /etc/drmgreet-font-env
     local file
     while IFS= read -r file; do
         [[ "$file" == /* && -f "$file" ]] || return 1
@@ -152,12 +152,12 @@ cat > "$work/mkinitcpio.conf" <<'CONFIG'
 MODULES=(virtio_pci virtio_gpu i8042 atkbd)
 BINARIES=()
 FILES=()
-HOOKS=(greeter-qemu)
+HOOKS=(drmgreet-qemu)
 CONFIG
 
 mkinitcpio -k "$kernel_version" -D "$work" -c "$work/mkinitcpio.conf" \
     --nopost -z zstd -g "$work/initramfs.img"
-image="$output/greeter-initramfs.img"
+image="$output/drmgreet-initramfs.img"
 mv -- "$work/initramfs.img" "$image"
 printf 'QEMU initramfs: %s\n' "$image"
 
@@ -165,7 +165,7 @@ if ! "$build_only"; then
     qemu-system-x86_64 \
         -machine q35,accel=kvm:tcg -m 512 \
         -kernel "$kernel" -initrd "$image" \
-        -append 'rdinit=/greeter-init console=tty0 console=ttyS0 quiet' \
+        -append 'rdinit=/drmgreet-init console=tty0 console=ttyS0 quiet' \
         -vga none -device virtio-vga -display gtk \
         -nic none -serial stdio -monitor none -no-reboot
 fi

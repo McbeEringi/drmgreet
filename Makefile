@@ -4,7 +4,7 @@ BINDIR ?= $(PREFIX)/bin
 DESTDIR ?=
 QEMU_ARGS ?=
 
-BINARY := target/release/greeter-rust
+BINARY := target/release/drmgreet
 
 .PHONY: all build test-qemu install
 
@@ -18,4 +18,4 @@ test-qemu:
 
 install:
 	@test -x "$(BINARY)" || { printf '%s\n' 'Run make to build the release binary before installing.' >&2; exit 1; }
-	install -D -m 0755 "$(BINARY)" "$(DESTDIR)$(BINDIR)/minimal-greeter"
+	install -D -m 0755 "$(BINARY)" "$(DESTDIR)$(BINDIR)/drmgreet"

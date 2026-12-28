@@ -125,6 +125,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "drmgreet"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "drm",
+ "fontdue",
+ "libc",
+ "rustix",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "unicode-width",
+]
+
+[[package]]
 name = "errno"
 version = "0.3.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -166,21 +181,6 @@ dependencies = [
  "libc",
  "r-efi",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "greeter-rust"
-version = "0.1.0"
-dependencies = [
- "crossterm",
- "drm",
- "fontdue",
- "libc",
- "rustix",
- "serde",
- "serde_json",
- "signal-hook",
- "unicode-width",
 ]
 
 [[package]]

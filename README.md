@@ -1,4 +1,4 @@
-# greetd 用 DRM/KMS greeter
+# drmgreet
 
 `main` は Linux の仮想コンソール上で DRM/KMS に直接描画します。描画は Fontconfig で解決したフォントを CPU でラスタライズし、1 つの接続済み出力に XRGB8888 のバッファを表示します。入力などで画面が変わるたび、描画済みのバッファを KMS のページフリップで表示に反映します。背景シェーダは今回の比較対象外です。
 
@@ -10,14 +10,14 @@
 make
 ```
 
-実行ファイルは `target/release/greeter-rust` です。
+実行ファイルは `target/release/drmgreet` です。
 
 ## ターミナルで試す
 
 Ctrl+Alt+F キーで空いている Linux の仮想コンソールへ移動し、ログインしてからリポジトリのルートで実行します。通常のデスクトップ上の端末エミュレーターや SSH には DRM 描画を出しません。起動ユーザーには対象の `/dev/dri/card*` の読み書き権限が必要で、起動時にそのカードの DRM master を取得できる必要があります。
 
 ```sh
-./target/release/greeter-rust --preview
+./target/release/drmgreet --preview
 ```
 
 ユーザー欄で左右矢印を使って `demo` または `guest` を選び、Enter でパスワード欄に進みます。`demo` と入力して Enter を押すと成功します。別の入力で再試行を確認できます。プレビューはデモ用のユーザーとセッションを使い、greetd への接続、実際のセッション起動、ログイン履歴の読み書きを行いません。
@@ -56,11 +56,11 @@ git switch main
 cargo build --release --target-dir target/drm
 ```
 
-同じ Linux VT で `./target/tui/release/greeter-rust --preview` と `./target/drm/release/greeter-rust --preview` を順に実行できます。デモログイン後または Ctrl-C で終了します。
+同じ Linux VT で `./target/tui/release/greeter-rust --preview` と `./target/drm/release/drmgreet --preview` を順に実行できます。デモログイン後または Ctrl-C で終了します。
 
 ## greetd から起動する
 
-手元のユーザーでビルドし、作成済みのバイナリを `/usr/local/bin/minimal-greeter` にインストールします。
+手元のユーザーでビルドし、作成済みのバイナリを `/usr/local/bin/drmgreet` にインストールします。
 
 ```sh
 make
@@ -69,14 +69,14 @@ sudo make install
 
 インストール先は `PREFIX` で変更できます。パッケージング用に一時ディレクトリへ配置する場合は `DESTDIR` を指定できます。
 
-以下は `/etc/greetd/config.toml` の例です。状態ファイルの親ディレクトリは、専用ユーザー `greeter` が読み書きできるように用意してください。
+以下は `/etc/greetd/config.toml` の例です。既存のインストールを更新するときは実行ファイル名を `drmgreet` に変更してください。既存の履歴を使う場合は `GREETER_STATE` に設定済みのパスを指定できます。状態ファイルの親ディレクトリは、専用ユーザー `greeter` が読み書きできるように用意してください。
 
 ```toml
 [terminal]
 vt = 1
 
 [default_session]
-command = "/usr/bin/env GREETER_STATE=/var/lib/minimal-greeter/state.json /usr/local/bin/minimal-greeter"
+command = "/usr/bin/env GREETER_STATE=/var/lib/drmgreet/state.json /usr/local/bin/drmgreet"
 user = "greeter"
 ```
 
@@ -88,7 +88,7 @@ user = "greeter"
 | `GREETER_TIME_FORMAT` | `%F %R`。秒も表示する場合は `%F %T` |
 | `GREETER_DEFAULT_SESSION` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
 | `GREETER_SESSION_DIRS` | Wayland の `.desktop` を探すディレクトリのコロン区切りリスト。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
-| `GREETER_STATE` | 状態ファイルのパス。既定は `$XDG_CACHE_HOME/minimal-greeter/state.json` または `$HOME/.cache/minimal-greeter/state.json` |
+| `GREETER_STATE` | 状態ファイルのパス。既定は `$XDG_CACHE_HOME/drmgreet/state.json` または `$HOME/.cache/drmgreet/state.json`。新しいパスに履歴がなく旧名の `minimal-greeter/state.json` が存在する場合は、旧ファイルを引き続き使います。 |
 
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
 

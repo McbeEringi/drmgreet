@@ -45,12 +45,12 @@ fn main() {
         [] => false,
         [arg] if arg == "--preview" => true,
         _ => {
-            eprintln!("Usage: greeter-rust [--preview]");
+            eprintln!("Usage: drmgreet [--preview]");
             std::process::exit(2);
         }
     };
     if let Err(error) = run(preview) {
-        let _ = writeln!(io::stderr().lock(), "greeter: {error}");
+        let _ = writeln!(io::stderr().lock(), "drmgreet: {error}");
         std::process::exit(1);
     }
     if preview {
