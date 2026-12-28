@@ -1,13 +1,6 @@
 # greetd 用の最小 TUI greeter
 
-同じ greetd IPC と操作を使う Rust 版と Go 版です。初版は背景なしの固定 TUI です。要件は [REQUIREMENTS.md](REQUIREMENTS.md) を参照してください。
-
-| | Rust | Go |
-| --- | --- | --- |
-| 端末 | Crossterm でキー入力、サイズ変更、端末モードを扱う | 標準ライブラリと `stty` で端末モードを切り替え、ANSI エスケープで描画する |
-| IPC | `UnixStream` と `serde_json` | `net.UnixConn` と `encoding/json` |
-| ビルド依存 | Cargo と Cargo.toml のクレート | Go 1.22 以降。外部モジュール不要 |
-| 実行時のコマンド | `getent`、`date` | `getent`、`date`、`stty` |
+Rust で実装した greetd 用の TUI greeter です。初版は背景なしの固定 TUI です。要件は [REQUIREMENTS.md](REQUIREMENTS.md) を参照してください。
 
 ## ビルド
 
@@ -17,7 +10,7 @@
 cargo build --release --manifest-path rust/Cargo.toml
 ```
 
-実行ファイルは `rust/target/release/greeter-rust` です。Go 版は `go` ブランチにあります。
+実行ファイルは `rust/target/release/greeter-rust` です。比較用の Go 版は `go` ブランチにあります。
 
 ## ターミナルで試す
 
@@ -27,11 +20,11 @@ cargo build --release --manifest-path rust/Cargo.toml
 ./rust/target/release/greeter-rust --preview
 ```
 
-ユーザー一覧から `demo` または `guest` を選び、パスワードに `demo` と入力すると成功します。別の入力で再試行を確認できます。Ctrl-S でセッション選択、Esc でユーザー選択、Ctrl-C で終了します。プレビューはデモ用のユーザーとセッションを使い、greetd への接続、実際のセッション起動、ログイン履歴の読み書きを行いません。
+ユーザー欄で上下矢印を使って `demo` または `guest` を選び、Enter でパスワード欄に進みます。`demo` と入力して Enter を押すと成功します。別の入力で再試行を確認できます。プレビューはデモ用のユーザーとセッションを使い、greetd への接続、実際のセッション起動、ログイン履歴の読み書きを行いません。
 
 ## greetd から起動する
 
-使う方の実行ファイルを `/usr/local/bin/minimal-greeter` などに配置します。以下は `/etc/greetd/config.toml` の例です。状態ファイルの親ディレクトリは、専用ユーザー `greeter` が読み書きできるように用意してください。２版で同じ状態ファイルを使えます。
+実行ファイルを `/usr/local/bin/minimal-greeter` などに配置します。以下は `/etc/greetd/config.toml` の例です。状態ファイルの親ディレクトリは、専用ユーザー `greeter` が読み書きできるように用意してください。
 
 ```toml
 [terminal]
@@ -54,6 +47,8 @@ user = "greeter"
 
 ## 操作
 
-- メニューでは番号を入力して Enter。ユーザー名は直接入力でき、番号と区別したいときは `@` を前置します。項目が多い場合は `[` または `]` に続けて Enter でページを切り替えます。
-- 認証画面では Ctrl-S でセッション選択、Esc でユーザー選択に戻ります。失敗した場合は Enter で再試行します。
-- Ctrl-C で終了します。
+セッション、ユーザー、パスワードの順に、画面中央に３つの欄が並びます。`>` が現在の欄です。
+
+- 左右矢印、Tab、Shift-Tab で欄を切り替えます。Ctrl-S でセッション欄に移動できます。
+- セッション欄とユーザー欄では上下矢印で候補を切り替え、Enter で次の欄へ進みます。ユーザー欄は手入力もできます。
+- パスワード欄では Enter で認証を送信します。失敗した場合は Enter で再試行します。Esc でユーザー欄へ戻り、Ctrl-C で終了します。

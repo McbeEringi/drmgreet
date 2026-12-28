@@ -1,5 +1,5 @@
-use crossterm::{cursor, event, execute, terminal};
-use event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::{cursor, event, execute, queue, style, terminal};
+use event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -14,6 +14,7 @@ use std::sync::{
     Arc,
 };
 use std::time::{Duration, Instant};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -279,21 +280,96 @@ fn safe(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
-enum Input {
-    Text(String),
-    Back,
-    Sessions,
+#[derive(Clone, Copy, PartialEq)]
+enum Field {
+    Session,
+    User,
+    Password,
+}
+
+impl Field {
+    fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Session, true) | (Self::Password, false) => Self::User,
+            (Self::User, true) | (Self::Session, false) => Self::Password,
+            (Self::Password, true) | (Self::User, false) => Self::Session,
+        }
+    }
+}
+
+enum Prompt {
+    Text { label: String, secret: bool },
+    Notice,
+}
+
+struct Form {
+    focus: Field,
+    session: Option<usize>,
+    session_picked: bool,
+    user: String,
+    user_edit: Option<String>,
+    answer: String,
+    prompt: Option<Prompt>,
+    notice: String,
+    retry: bool,
+}
+
+impl Form {
+    fn change_user(
+        &mut self,
+        user: String,
+        send: &mut impl FnMut(Value) -> Result<Value>,
+    ) -> Result<()> {
+        if self.user != user {
+            self.cancel(send)?;
+            self.user = user;
+        }
+        Ok(())
+    }
+
+    fn cancel(&mut self, send: &mut impl FnMut(Value) -> Result<Value>) -> Result<()> {
+        if self.prompt.take().is_some() {
+            send(json!({"type":"cancel_session"}))?;
+        }
+        self.answer.clear();
+        self.notice.clear();
+        self.retry = false;
+        Ok(())
+    }
+
+    fn show_prompt(&mut self, reply: &Value) -> Result<()> {
+        let message = reply["auth_message"].as_str().unwrap_or("").trim_end();
+        self.prompt = Some(match reply["auth_message_type"].as_str() {
+            Some("info" | "error") => {
+                self.notice = message.into();
+                Prompt::Notice
+            }
+            Some(kind @ ("secret" | "visible")) => {
+                let (notice, label) = message.rsplit_once('\n').unwrap_or(("", message));
+                self.notice = notice.into();
+                Prompt::Text {
+                    label: label.trim_end_matches(':').into(),
+                    secret: kind == "secret",
+                }
+            }
+            _ => return Err("unknown PAM message type".into()),
+        });
+        Ok(())
+    }
 }
 
 struct Screen<'a> {
     settings: &'a Settings,
     stopping: Arc<AtomicBool>,
+    clock: String,
+    clock_updated: Option<Instant>,
 }
 
 impl Drop for Screen<'_> {
     fn drop(&mut self) {
         let _ = execute!(
             io::stdout(),
+            cursor::Show,
             terminal::Clear(terminal::ClearType::All),
             cursor::MoveTo(0, 0),
             terminal::LeaveAlternateScreen
@@ -302,17 +378,165 @@ impl Drop for Screen<'_> {
     }
 }
 
+fn line(
+    out: &mut impl Write,
+    text: &str,
+    row: i32,
+    height: u16,
+    width: u16,
+    centered: bool,
+) -> io::Result<()> {
+    if !(0..i32::from(height)).contains(&row) || width < 2 {
+        return Ok(());
+    }
+    let limit = if centered {
+        width - 1
+    } else {
+        width.saturating_sub(2).min(40)
+    };
+    let text = safe(text);
+    let mut cells = 0;
+    let visible: String = text
+        .chars()
+        .take_while(|ch| {
+            cells += UnicodeWidthChar::width(*ch).unwrap_or(0) as u16;
+            cells <= limit
+        })
+        .collect();
+    let cells = UnicodeWidthStr::width(visible.as_str()) as u16;
+    let x = (width - if centered { cells } else { limit }) / 2;
+    queue!(out, cursor::MoveTo(x, row as u16), style::Print(visible))
+}
+
 impl Screen<'_> {
-    fn input(&self, lines: &[String], prompt: &str, secret: bool) -> Result<Input> {
-        let mut value = String::new();
-        let mut clock = String::new();
-        let mut updated = None;
+    fn draw(&self, form: &Form, sessions: &[Session]) -> Result<()> {
+        let (width, height) = terminal::size()?;
+        let middle = i32::from(height) / 2;
+        let mut out = io::stdout().lock();
+        queue!(out, terminal::Clear(terminal::ClearType::All))?;
+        line(
+            &mut out,
+            &self.settings.greeting,
+            middle - 4,
+            height,
+            width,
+            true,
+        )?;
+        line(&mut out, &self.clock, middle - 3, height, width, true)?;
+        let rows = [
+            (
+                Field::Session,
+                "Session",
+                form.session
+                    .map_or("Choose a session", |index| &sessions[index].name)
+                    .into(),
+            ),
+            (
+                Field::User,
+                "User",
+                form.user_edit
+                    .as_deref()
+                    .unwrap_or(if form.user.is_empty() {
+                        "Choose or type a user"
+                    } else {
+                        &form.user
+                    })
+                    .into(),
+            ),
+            match &form.prompt {
+                Some(Prompt::Text { label, secret }) => {
+                    let label = if label.is_empty() {
+                        if *secret {
+                            "Password"
+                        } else {
+                            "Response"
+                        }
+                    } else {
+                        label
+                    };
+                    let answer = if *secret {
+                        "*".repeat(form.answer.chars().count())
+                    } else {
+                        form.answer.clone()
+                    };
+                    (Field::Password, label, answer)
+                }
+                Some(Prompt::Notice) => (
+                    Field::Password,
+                    "Response",
+                    "Press Enter to continue".into(),
+                ),
+                None if form.retry => (Field::Password, "Password", "Press Enter to retry".into()),
+                None if form.focus == Field::Password && form.session.is_none() => {
+                    (Field::Password, "Password", "Choose a session first".into())
+                }
+                None if form.focus == Field::Password && form.user.is_empty() => {
+                    (Field::Password, "Password", "Choose a user first".into())
+                }
+                None => (Field::Password, "Password", String::new()),
+            },
+        ];
+        for (index, (field, label, value)) in rows.into_iter().enumerate() {
+            let marker = if form.focus == field { '>' } else { ' ' };
+            let title = if value.is_empty() {
+                String::new()
+            } else {
+                format!(" {value}")
+            };
+            line(
+                &mut out,
+                &format!("{marker} {label}:{title}"),
+                middle - 1 + index as i32,
+                height,
+                width,
+                false,
+            )?;
+        }
+
+        for (index, text) in form.notice.lines().enumerate() {
+            line(
+                &mut out,
+                text,
+                middle + 3 + index as i32,
+                height.saturating_sub(2),
+                width,
+                true,
+            )?;
+        }
+        if height >= 8 && self.settings.state.is_none() {
+            line(
+                &mut out,
+                "Preview: demo password is demo",
+                i32::from(height) - 2,
+                height,
+                width,
+                true,
+            )?;
+        }
+        if height >= 6 {
+            line(
+                &mut out,
+                "Tab / Left / Right: focus   Up / Down: choose   Enter: next",
+                i32::from(height) - 1,
+                height,
+                width,
+                true,
+            )?;
+        }
+        out.flush()?;
+        Ok(())
+    }
+
+    fn key(&mut self, form: &Form, sessions: &[Session]) -> Result<KeyEvent> {
         let mut redraw = true;
         loop {
             if self.stopping.load(Ordering::Relaxed) {
                 return Err("interrupted".into());
             }
-            if updated.is_none_or(|time: Instant| time.elapsed() >= Duration::from_secs(1)) {
+            if self
+                .clock_updated
+                .is_none_or(|time| time.elapsed() >= Duration::from_secs(1))
+            {
                 let next = Command::new("date")
                     .arg(format!("+{}", self.settings.time_format))
                     .output()
@@ -320,267 +544,225 @@ impl Screen<'_> {
                     .filter(|out| out.status.success())
                     .map(|out| safe(&String::from_utf8_lossy(&out.stdout)))
                     .unwrap_or_default();
-                redraw |= next != clock;
-                clock = next;
-                updated = Some(Instant::now());
+                redraw |= next != self.clock;
+                self.clock = next;
+                self.clock_updated = Some(Instant::now());
             }
             if redraw {
-                let (_, height) = terminal::size()?;
-                let mut out = io::stdout().lock();
-                execute!(
-                    out,
-                    cursor::MoveTo(0, 0),
-                    terminal::Clear(terminal::ClearType::All)
-                )?;
-                write!(out, " {}  {}\r\n\r\n", safe(&self.settings.greeting), clock)?;
-                if self.settings.state.is_none() {
-                    write!(out, " Preview: demo password is demo\r\n")?;
-                }
-                let start = lines.len().saturating_sub(usize::from(
-                    height.saturating_sub(if self.settings.state.is_none() { 5 } else { 4 }),
-                ));
-                for line in &lines[start..] {
-                    write!(out, " {}\r\n", safe(line))?;
-                }
-                let shown = if secret {
-                    "*".repeat(value.chars().count())
-                } else {
-                    safe(&value)
-                };
-                write!(out, " {} {}", safe(prompt), shown)?;
-                out.flush()?;
+                self.draw(form, sessions)?;
                 redraw = false;
             }
-            if !event::poll(Duration::from_millis(250))? {
-                continue;
-            }
-            let key = match event::read()? {
-                Event::Key(key) if key.kind != KeyEventKind::Release => key,
-                Event::Resize(..) => {
-                    redraw = true;
-                    continue;
+            if event::poll(Duration::from_millis(250))? {
+                match event::read()? {
+                    Event::Key(key)
+                        if key.kind == KeyEventKind::Press
+                            || (key.kind == KeyEventKind::Repeat && key.code != KeyCode::Enter) =>
+                    {
+                        return Ok(key)
+                    }
+                    Event::Resize(..) => redraw = true,
+                    _ => {}
                 }
-                _ => continue,
-            };
-            match (key.code, key.modifiers.contains(KeyModifiers::CONTROL)) {
-                (KeyCode::Char('c'), true) => return Err("interrupted".into()),
-                (KeyCode::Char('s'), true) => return Ok(Input::Sessions),
-                (KeyCode::Esc, _) => return Ok(Input::Back),
-                (KeyCode::Enter, _) => return Ok(Input::Text(value)),
-                (KeyCode::Backspace, _) => {
-                    value.pop();
-                }
-                (KeyCode::Char(c), false) if value.len() < 4096 => value.push(c),
-                _ => continue,
             }
-            redraw = true;
         }
     }
 }
 
-fn menu(
-    screen: &Screen,
-    labels: &[String],
-    title: &str,
-    manual: bool,
-    notice: &str,
-) -> Result<Option<String>> {
-    let mut page = 0;
-    let mut message = notice.to_owned();
-    let count = labels.len().div_ceil(5).max(1);
-    loop {
-        let mut lines = vec![message.clone(), format!("{title} ({}/{count})", page + 1)];
-        lines.extend(
-            labels
-                .iter()
-                .enumerate()
-                .skip(page * 5)
-                .take(5)
-                .map(|(i, label)| format!("{}  {label}", i + 1)),
-        );
-        let prompt = if manual {
-            "Number or username ([ / ] page):"
-        } else {
-            "Number ([ / ] page, Esc back):"
-        };
-        match screen.input(&lines, prompt, false)? {
-            Input::Text(text) => match text.trim() {
-                "[" => page = page.saturating_sub(1),
-                "]" => page = (page + 1).min(count - 1),
-                entry => {
-                    if let Ok(index) = entry.parse::<usize>() {
-                        if (1..=labels.len()).contains(&index) {
-                            return Ok(Some(if manual {
-                                labels[index - 1].clone()
-                            } else {
-                                entry.into()
-                            }));
-                        }
-                    }
-                    if manual && !entry.is_empty() {
-                        return Ok(Some(entry.strip_prefix('@').unwrap_or(entry).into()));
-                    }
-                    message = "Choose a number from the list.".into();
-                }
-            },
-            Input::Back if !manual => return Ok(None),
-            _ => {}
-        }
+fn cycle(current: Option<usize>, count: usize, forward: bool) -> Option<usize> {
+    if count == 0 {
+        return None;
     }
-}
-
-fn choose_session(screen: &Screen, sessions: &[Session]) -> Result<Option<usize>> {
-    let labels: Vec<_> = sessions.iter().map(|s| s.name.clone()).collect();
-    Ok(menu(screen, &labels, "Wayland session", false, "")?
-        .and_then(|n| n.parse::<usize>().ok())
-        .map(|n| n - 1))
+    Some(match (current, forward) {
+        (None, true) => 0,
+        (None, false) | (Some(0), false) => count - 1,
+        (Some(index), false) => index - 1,
+        (Some(index), true) => (index + 1) % count,
+    })
 }
 
 fn login(
-    screen: &Screen,
+    screen: &mut Screen,
     mut send: impl FnMut(Value) -> Result<Value>,
     sessions: &[Session],
     mut state: State,
 ) -> Result<()> {
-    let mut user = std::mem::take(&mut state.last_user);
-    let mut notice = String::new();
-    loop {
-        if user.is_empty() {
-            let accounts = if screen.settings.state.is_none() {
-                vec!["demo".into(), "guest".into()]
-            } else {
-                users()
-            };
-            user = menu(screen, &accounts, "User", true, &notice)?.unwrap_or_default();
-            if user.is_empty() {
-                continue;
-            }
-        }
-        let mut selected = state
+    let accounts = if screen.settings.state.is_none() {
+        vec!["demo".into(), "guest".into()]
+    } else {
+        users()
+    };
+    let default_session = sessions
+        .iter()
+        .position(|s| s.id.eq_ignore_ascii_case(&screen.settings.default_session));
+    let preferred = |user: &str| {
+        state
             .sessions
-            .get(&user)
-            .and_then(|id| sessions.iter().position(|s| &s.id == id))
-            .or_else(|| {
-                sessions
-                    .iter()
-                    .position(|s| s.id.eq_ignore_ascii_case(&screen.settings.default_session))
-            });
-        if selected.is_none() {
-            selected = choose_session(screen, sessions)?;
-            if selected.is_none() {
-                user.clear();
-                continue;
-            }
+            .get(user)
+            .and_then(|id| sessions.iter().position(|session| &session.id == id))
+            .or(default_session)
+    };
+    let mut form = Form {
+        focus: if state.last_user.is_empty() {
+            Field::User
+        } else if preferred(&state.last_user).is_none() {
+            Field::Session
+        } else {
+            Field::Password
+        },
+        session: preferred(&state.last_user),
+        session_picked: false,
+        user: state.last_user.clone(),
+        user_edit: None,
+        answer: String::new(),
+        prompt: None,
+        notice: String::new(),
+        retry: false,
+    };
+    let mut reply = None;
+    loop {
+        if form.focus == Field::Password
+            && form.prompt.is_none()
+            && !form.retry
+            && reply.is_none()
+            && form.session.is_some()
+            && !form.user.is_empty()
+        {
+            reply = Some(send(json!({"type":"create_session","username":form.user}))?);
         }
-        let mut response = send(json!({"type":"create_session","username":user}))?;
-        loop {
-            let session = &sessions[selected.ok_or("missing session")?];
-            let current = format!("{user} / {}   (Esc: user, Ctrl-S: session)", session.name);
-            match response["type"].as_str() {
-                Some("success") => {
-                    let mut env = vec![
-                        "XDG_SESSION_TYPE=wayland".into(),
-                        format!("XDG_SESSION_DESKTOP={}", session.id),
-                    ];
-                    if !session.desktop.is_empty() {
-                        env.push(format!("XDG_CURRENT_DESKTOP={}", session.desktop));
-                    }
-                    let reply = send(json!({"type":"start_session","cmd":session.argv,"env":env}))?;
-                    if reply["type"] == "success" {
-                        state.last_user = user;
+        if let Some(mut reply) = reply.take() {
+            if reply["type"] == "success" {
+                let session = &sessions[form.session.ok_or("missing session")?];
+                let mut env = vec![
+                    "XDG_SESSION_TYPE=wayland".into(),
+                    format!("XDG_SESSION_DESKTOP={}", session.id),
+                ];
+                if !session.desktop.is_empty() {
+                    env.push(format!("XDG_CURRENT_DESKTOP={}", session.desktop));
+                }
+                reply = send(json!({"type":"start_session","cmd":session.argv,"env":env}))?;
+                if reply["type"] == "success" {
+                    if let Some(path) = &screen.settings.state {
+                        state.last_user = form.user;
                         state
                             .sessions
                             .insert(state.last_user.clone(), session.id.clone());
-                        if let Some(path) = &screen.settings.state {
-                            if let Err(error) = state.save(path) {
-                                eprintln!("could not remember session: {error}");
-                            }
+                        if let Err(error) = state.save(path) {
+                            eprintln!("could not remember session: {error}");
                         }
-                        return Ok(());
                     }
-                    response = reply;
-                    if response["type"] != "error" {
-                        return Err("unexpected start_session response".into());
-                    }
+                    return Ok(());
                 }
+                if reply["type"] != "error" {
+                    return Err("unexpected start_session response".into());
+                }
+            }
+            match reply["type"].as_str() {
+                Some("auth_message") => form.show_prompt(&reply)?,
                 Some("error") => {
-                    notice = response["description"]
+                    send(json!({"type":"cancel_session"}))?;
+                    form.notice = reply["description"]
                         .as_str()
                         .unwrap_or("Login failed.")
                         .into();
-                    send(json!({"type":"cancel_session"}))?;
-                    match screen.input(
-                        &[current, notice.clone()],
-                        "Enter to retry or Esc to choose user:",
-                        false,
-                    )? {
-                        Input::Back => {
-                            user.clear();
-                            break;
-                        }
-                        Input::Sessions => {
-                            if let Some(index) = choose_session(screen, sessions)? {
-                                selected = Some(index);
-                            }
-                        }
-                        Input::Text(_) => {}
-                    }
-                    notice.clear();
-                    response = send(json!({"type":"create_session","username":user}))?;
-                }
-                Some("auth_message") => {
-                    let kind = response["auth_message_type"]
-                        .as_str()
-                        .ok_or("missing PAM message type")?;
-                    let message = response["auth_message"].as_str().unwrap_or("");
-                    let informational = matches!(kind, "info" | "error");
-                    if !informational && !matches!(kind, "visible" | "secret") {
-                        return Err("unknown PAM message type".into());
-                    }
-                    let mut lines = vec![current, notice.clone()];
-                    if informational {
-                        lines.extend(message.lines().map(str::to_owned));
-                    }
-                    let prompt = if informational {
-                        "Enter to continue"
-                    } else if let Some((leading, prompt)) =
-                        message.trim_end_matches('\n').rsplit_once('\n')
-                    {
-                        lines.extend(leading.lines().map(str::to_owned));
-                        prompt
-                    } else {
-                        message
-                    };
-                    let answer = match screen.input(&lines, prompt, kind == "secret") {
-                        Ok(answer) => answer,
-                        Err(error) => {
-                            let _ = send(json!({"type":"cancel_session"}));
-                            return Err(error);
-                        }
-                    };
-                    match answer {
-                        Input::Text(text) => {
-                            let answer = (!informational).then_some(text);
-                            response = send(
-                                json!({"type":"post_auth_message_response","response":answer}),
-                            )?;
-                            notice.clear();
-                        }
-                        Input::Back => {
-                            send(json!({"type":"cancel_session"}))?;
-                            user.clear();
-                            notice.clear();
-                            break;
-                        }
-                        Input::Sessions => {
-                            if let Some(index) = choose_session(screen, sessions)? {
-                                selected = Some(index);
-                            }
-                        }
-                    }
+                    form.retry = true;
                 }
                 _ => return Err("unexpected greetd response".into()),
             }
+        }
+
+        let key = match screen.key(&form, sessions) {
+            Ok(key) => key,
+            Err(error) => {
+                let _ = form.cancel(&mut send);
+                return Err(error);
+            }
+        };
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let next = match key.code {
+            KeyCode::Char('c') if control => {
+                form.cancel(&mut send)?;
+                return Err("interrupted".into());
+            }
+            KeyCode::Char('s') if control => Some(Field::Session),
+            KeyCode::Esc => {
+                if form.user_edit.take().is_none() {
+                    form.cancel(&mut send)?;
+                }
+                Some(Field::User)
+            }
+            KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                Some(form.focus.step(false))
+            }
+            KeyCode::Left | KeyCode::BackTab => Some(form.focus.step(false)),
+            KeyCode::Right | KeyCode::Tab => Some(form.focus.step(true)),
+            KeyCode::Enter if form.focus != Field::Password => Some(form.focus.step(true)),
+            KeyCode::Enter if form.session.is_none() => Some(Field::Session),
+            KeyCode::Enter if form.user.is_empty() => Some(Field::User),
+            _ => None,
+        };
+        if let Some(target) = next {
+            if let Some(draft) = form.user_edit.take() {
+                let old_user = form.user.clone();
+                form.change_user(draft.trim().into(), &mut send)?;
+                if form.user != old_user && !form.session_picked {
+                    form.session = preferred(&form.user);
+                }
+            }
+            form.focus = target;
+            continue;
+        }
+
+        match (form.focus, key.code) {
+            (Field::Session, KeyCode::Up | KeyCode::Down) => {
+                form.session = cycle(form.session, sessions.len(), key.code == KeyCode::Down);
+                form.session_picked = true;
+            }
+            (Field::User, KeyCode::Up | KeyCode::Down) => {
+                form.user_edit = None;
+                let index = accounts.iter().position(|user| user == &form.user);
+                if let Some(index) = cycle(index, accounts.len(), key.code == KeyCode::Down) {
+                    form.change_user(accounts[index].clone(), &mut send)?;
+                    if !form.session_picked {
+                        form.session = preferred(&form.user);
+                    }
+                }
+            }
+            (Field::User, KeyCode::Backspace) => {
+                form.user_edit
+                    .get_or_insert_with(|| form.user.clone())
+                    .pop();
+            }
+            (Field::User, KeyCode::Char(ch)) if !control && !ch.is_control() => {
+                let draft = form.user_edit.get_or_insert_with(String::new);
+                if draft.len() < 4096 {
+                    draft.push(ch);
+                }
+            }
+            (Field::Password, KeyCode::Enter) if form.retry => {
+                form.retry = false;
+                form.notice.clear();
+            }
+            (Field::Password, KeyCode::Enter) => {
+                if let Some(prompt) = form.prompt.take() {
+                    let text = std::mem::take(&mut form.answer);
+                    let answer = matches!(prompt, Prompt::Text { .. }).then_some(text);
+                    reply = Some(send(
+                        json!({"type":"post_auth_message_response","response":answer}),
+                    )?);
+                }
+            }
+            (Field::Password, KeyCode::Backspace) => {
+                form.answer.pop();
+            }
+            (Field::Password, KeyCode::Char(ch))
+                if !control
+                    && !ch.is_control()
+                    && form.answer.len() < 4096
+                    && matches!(form.prompt, Some(Prompt::Text { .. })) =>
+            {
+                form.answer.push(ch)
+            }
+            _ => {}
         }
     }
 }
@@ -640,13 +822,15 @@ fn run(preview: bool) -> Result<()> {
         signal_hook::flag::register(signal, stopping.clone())?;
     }
     terminal::enable_raw_mode()?;
-    let screen = Screen {
+    let mut screen = Screen {
         settings: &settings,
         stopping,
+        clock: String::new(),
+        clock_updated: None,
     };
-    execute!(io::stdout(), terminal::EnterAlternateScreen)?;
+    execute!(io::stdout(), terminal::EnterAlternateScreen, cursor::Hide)?;
     login(
-        &screen,
+        &mut screen,
         |message| match &mut socket {
             Some(socket) => request(socket, message),
             None => preview_reply(message),
