@@ -11,7 +11,10 @@ use ipc::Connection;
 use login::login;
 use screen::Screen;
 use state::State;
-use std::env;
+use std::{
+    env,
+    io::{self, Write},
+};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -44,7 +47,7 @@ fn main() {
         }
     };
     if let Err(error) = run(preview) {
-        eprintln!("greeter: {error}");
+        let _ = writeln!(io::stderr().lock(), "greeter: {error}");
         std::process::exit(1);
     }
     if preview {

@@ -9,6 +9,7 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
     execute, queue, style, terminal,
 };
+use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     io::{self, Write},
     process::Command,
@@ -218,6 +219,20 @@ impl<'a> Screen<'a> {
         loop {
             if self.stopping.load(Ordering::Relaxed) {
                 return Err("interrupted".into());
+            }
+            // A PTY can hang up without sending SIGHUP to this process.
+            let stdin = io::stdin();
+            let mut input = [PollFd::new(&stdin, PollFlags::IN)];
+            match poll(&mut input, 0) {
+                Ok(_) => {}
+                Err(rustix::io::Errno::INTR) => continue,
+                Err(error) => return Err(error.into()),
+            }
+            if input[0]
+                .revents()
+                .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+            {
+                return Err("terminal disconnected".into());
             }
             if self
                 .clock_updated
