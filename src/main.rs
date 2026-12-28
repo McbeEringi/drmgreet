@@ -1,0 +1,53 @@
+mod config;
+mod form;
+mod ipc;
+mod login;
+mod screen;
+mod sessions;
+mod state;
+
+use config::Settings;
+use ipc::Connection;
+use login::login;
+use screen::Screen;
+use state::State;
+use std::env;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn run(preview: bool) -> Result<()> {
+    let settings = Settings::load(preview)?;
+    let mut connection = Connection::open(preview)?;
+    let sessions = sessions::load(preview);
+    if sessions.is_empty() {
+        return Err("no Wayland sessions found".into());
+    }
+    let state = State::load(settings.state.as_deref());
+    let mut screen = Screen::open(&settings)?;
+    login(
+        &mut screen,
+        &settings,
+        |message| connection.send(message),
+        &sessions,
+        state,
+    )
+}
+
+fn main() {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let preview = match args.as_slice() {
+        [] => false,
+        [arg] if arg == "--preview" => true,
+        _ => {
+            eprintln!("Usage: greeter-rust [--preview]");
+            std::process::exit(2);
+        }
+    };
+    if let Err(error) = run(preview) {
+        eprintln!("greeter: {error}");
+        std::process::exit(1);
+    }
+    if preview {
+        println!("Preview: demo login accepted. No session started.");
+    }
+}

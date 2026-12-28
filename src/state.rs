@@ -1,0 +1,39 @@
+use crate::Result;
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, fs, os::unix::fs::OpenOptionsExt, path::Path};
+
+#[derive(Default, Deserialize, Serialize)]
+pub(crate) struct State {
+    pub(crate) last_user: String,
+    pub(crate) sessions: HashMap<String, String>,
+}
+
+impl State {
+    pub(crate) fn load(path: Option<&Path>) -> Self {
+        path.and_then(|path| fs::read(path).ok())
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn save(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)?;
+        }
+        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)?;
+        let result = (|| {
+            serde_json::to_writer(&mut file, self)?;
+            drop(file);
+            fs::rename(&temp, path)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        result
+    }
+}

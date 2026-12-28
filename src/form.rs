@@ -1,0 +1,80 @@
+use crate::Result;
+use serde_json::{json, Value};
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Field {
+    Session,
+    User,
+    Password,
+}
+
+impl Field {
+    pub(crate) fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Session, true) | (Self::Password, false) => Self::User,
+            (Self::User, true) | (Self::Session, false) => Self::Password,
+            (Self::Password, true) | (Self::User, false) => Self::Session,
+        }
+    }
+}
+
+pub(crate) enum Prompt {
+    Text { label: String, secret: bool },
+    Notice,
+}
+
+pub(crate) struct Form {
+    pub(crate) focus: Field,
+    pub(crate) session: Option<usize>,
+    pub(crate) session_picked: bool,
+    pub(crate) user: String,
+    pub(crate) user_edit: Option<String>,
+    pub(crate) answer: String,
+    pub(crate) prompt: Option<Prompt>,
+    pub(crate) notice: String,
+    pub(crate) retry: bool,
+}
+
+impl Form {
+    pub(crate) fn change_user(
+        &mut self,
+        user: String,
+        send: &mut impl FnMut(Value) -> Result<Value>,
+    ) -> Result<()> {
+        if self.user != user {
+            self.cancel(send)?;
+            self.user = user;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn cancel(&mut self, send: &mut impl FnMut(Value) -> Result<Value>) -> Result<()> {
+        if self.prompt.take().is_some() {
+            send(json!({"type":"cancel_session"}))?;
+        }
+        self.answer.clear();
+        self.notice.clear();
+        self.retry = false;
+        Ok(())
+    }
+
+    pub(crate) fn show_prompt(&mut self, reply: &Value) -> Result<()> {
+        let message = reply["auth_message"].as_str().unwrap_or("").trim_end();
+        self.prompt = Some(match reply["auth_message_type"].as_str() {
+            Some("info" | "error") => {
+                self.notice = message.into();
+                Prompt::Notice
+            }
+            Some(kind @ ("secret" | "visible")) => {
+                let (notice, label) = message.rsplit_once('\n').unwrap_or(("", message));
+                self.notice = notice.into();
+                Prompt::Text {
+                    label: label.trim_end_matches(':').into(),
+                    secret: kind == "secret",
+                }
+            }
+            _ => return Err("unknown PAM message type".into()),
+        });
+        Ok(())
+    }
+}

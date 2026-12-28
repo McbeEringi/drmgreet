@@ -7,17 +7,17 @@ Rust で実装した greetd 用の TUI greeter です。初版は背景なしの
 このブランチのビルドはリポジトリのルートで実行します。
 
 ```sh
-cargo build --release --manifest-path rust/Cargo.toml
+cargo build --release
 ```
 
-実行ファイルは `rust/target/release/greeter-rust` です。比較用の Go 版は `go` ブランチにあります。
+実行ファイルは `target/release/greeter-rust` です。比較用の Go 版は `go` ブランチにあります。
 
 ## ターミナルで試す
 
 ビルドした実行ファイルに `--preview` を付けます。
 
 ```sh
-./rust/target/release/greeter-rust --preview
+./target/release/greeter-rust --preview
 ```
 
 ユーザー欄で左右矢印を使って `demo` または `guest` を選び、Enter でパスワード欄に進みます。`demo` と入力して Enter を押すと成功します。別の入力で再試行を確認できます。プレビューはデモ用のユーザーとセッションを使い、greetd への接続、実際のセッション起動、ログイン履歴の読み書きを行いません。
