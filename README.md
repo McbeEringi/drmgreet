@@ -11,14 +11,23 @@
 
 ## ビルド
 
-リポジトリのルートで実行します。
+このブランチのビルドはリポジトリのルートで実行します。
 
 ```sh
 cargo build --release --manifest-path rust/Cargo.toml
-(cd go && go build -buildvcs=false -o greeter .)
 ```
 
-実行ファイルは `rust/target/release/greeter-rust` と `go/greeter` です。
+実行ファイルは `rust/target/release/greeter-rust` です。Go 版は `go` ブランチにあります。
+
+## ターミナルで試す
+
+ビルドした実行ファイルに `--preview` を付けます。
+
+```sh
+./rust/target/release/greeter-rust --preview
+```
+
+ユーザー一覧から `demo` または `guest` を選び、パスワードに `demo` と入力すると成功します。別の入力で再試行を確認できます。Ctrl-S でセッション選択、Esc でユーザー選択、Ctrl-C で終了します。プレビューはデモ用のユーザーとセッションを使い、greetd への接続、実際のセッション起動、ログイン履歴の読み書きを行いません。
 
 ## greetd から起動する
 

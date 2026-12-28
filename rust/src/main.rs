@@ -21,22 +21,30 @@ struct Settings {
     greeting: String,
     time_format: String,
     default_session: String,
-    state: PathBuf,
+    state: Option<PathBuf>,
 }
 
 impl Settings {
-    fn load() -> Result<Self> {
-        let state = env::var_os("GREETER_STATE")
-            .map(PathBuf::from)
-            .or_else(|| {
-                let cache = env::var_os("XDG_CACHE_HOME")
+    fn load(preview: bool) -> Result<Self> {
+        let state = if preview {
+            None
+        } else {
+            Some(
+                env::var_os("GREETER_STATE")
                     .map(PathBuf::from)
                     .or_else(|| {
-                        env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache"))
-                    })?;
-                Some(cache.join("minimal-greeter/state.json"))
-            })
-            .ok_or("set GREETER_STATE or HOME")?;
+                        let cache =
+                            env::var_os("XDG_CACHE_HOME")
+                                .map(PathBuf::from)
+                                .or_else(|| {
+                                    env::var_os("HOME")
+                                        .map(|home| PathBuf::from(home).join(".cache"))
+                                })?;
+                        Some(cache.join("minimal-greeter/state.json"))
+                    })
+                    .ok_or("set GREETER_STATE or HOME")?,
+            )
+        };
         Ok(Self {
             greeting: env::var("GREETER_GREETING").unwrap_or_else(|_| "Welcome back!".into()),
             time_format: env::var("GREETER_TIME_FORMAT").unwrap_or_else(|_| "%F %R".into()),
@@ -325,9 +333,12 @@ impl Screen<'_> {
                     terminal::Clear(terminal::ClearType::All)
                 )?;
                 write!(out, " {}  {}\r\n\r\n", safe(&self.settings.greeting), clock)?;
-                let start = lines
-                    .len()
-                    .saturating_sub(usize::from(height.saturating_sub(4)));
+                if self.settings.state.is_none() {
+                    write!(out, " Preview: demo password is demo\r\n")?;
+                }
+                let start = lines.len().saturating_sub(usize::from(
+                    height.saturating_sub(if self.settings.state.is_none() { 5 } else { 4 }),
+                ));
                 for line in &lines[start..] {
                     write!(out, " {}\r\n", safe(line))?;
                 }
@@ -427,7 +438,7 @@ fn choose_session(screen: &Screen, sessions: &[Session]) -> Result<Option<usize>
 
 fn login(
     screen: &Screen,
-    mut socket: UnixStream,
+    mut send: impl FnMut(Value) -> Result<Value>,
     sessions: &[Session],
     mut state: State,
 ) -> Result<()> {
@@ -435,7 +446,12 @@ fn login(
     let mut notice = String::new();
     loop {
         if user.is_empty() {
-            user = menu(screen, &users(), "User", true, &notice)?.unwrap_or_default();
+            let accounts = if screen.settings.state.is_none() {
+                vec!["demo".into(), "guest".into()]
+            } else {
+                users()
+            };
+            user = menu(screen, &accounts, "User", true, &notice)?.unwrap_or_default();
             if user.is_empty() {
                 continue;
             }
@@ -456,10 +472,7 @@ fn login(
                 continue;
             }
         }
-        let mut response = request(
-            &mut socket,
-            json!({"type":"create_session","username":user}),
-        )?;
+        let mut response = send(json!({"type":"create_session","username":user}))?;
         loop {
             let session = &sessions[selected.ok_or("missing session")?];
             let current = format!("{user} / {}   (Esc: user, Ctrl-S: session)", session.name);
@@ -472,18 +485,16 @@ fn login(
                     if !session.desktop.is_empty() {
                         env.push(format!("XDG_CURRENT_DESKTOP={}", session.desktop));
                     }
-                    let reply = request(
-                        &mut socket,
-                        json!({"type":"start_session","cmd":session.argv,"env":env}),
-                    )?;
+                    let reply = send(json!({"type":"start_session","cmd":session.argv,"env":env}))?;
                     if reply["type"] == "success" {
                         state.last_user = user;
                         state
                             .sessions
                             .insert(state.last_user.clone(), session.id.clone());
-                        if let Err(error) = state.save(&screen.settings.state) {
-                            // The session is already committed by greetd.
-                            eprintln!("could not remember session: {error}");
+                        if let Some(path) = &screen.settings.state {
+                            if let Err(error) = state.save(path) {
+                                eprintln!("could not remember session: {error}");
+                            }
                         }
                         return Ok(());
                     }
@@ -497,7 +508,7 @@ fn login(
                         .as_str()
                         .unwrap_or("Login failed.")
                         .into();
-                    request(&mut socket, json!({"type":"cancel_session"}))?;
+                    send(json!({"type":"cancel_session"}))?;
                     match screen.input(
                         &[current, notice.clone()],
                         "Enter to retry or Esc to choose user:",
@@ -515,10 +526,7 @@ fn login(
                         Input::Text(_) => {}
                     }
                     notice.clear();
-                    response = request(
-                        &mut socket,
-                        json!({"type":"create_session","username":user}),
-                    )?;
+                    response = send(json!({"type":"create_session","username":user}))?;
                 }
                 Some("auth_message") => {
                     let kind = response["auth_message_type"]
@@ -546,21 +554,20 @@ fn login(
                     let answer = match screen.input(&lines, prompt, kind == "secret") {
                         Ok(answer) => answer,
                         Err(error) => {
-                            let _ = request(&mut socket, json!({"type":"cancel_session"}));
+                            let _ = send(json!({"type":"cancel_session"}));
                             return Err(error);
                         }
                     };
                     match answer {
                         Input::Text(text) => {
                             let answer = (!informational).then_some(text);
-                            response = request(
-                                &mut socket,
+                            response = send(
                                 json!({"type":"post_auth_message_response","response":answer}),
                             )?;
                             notice.clear();
                         }
                         Input::Back => {
-                            request(&mut socket, json!({"type":"cancel_session"}))?;
+                            send(json!({"type":"cancel_session"}))?;
                             user.clear();
                             notice.clear();
                             break;
@@ -578,15 +585,50 @@ fn login(
     }
 }
 
-fn run() -> Result<()> {
-    let socket = UnixStream::connect(env::var_os("GREETD_SOCK").ok_or("GREETD_SOCK is not set")?)?;
-    let settings = Settings::load()?;
-    let sessions = read_sessions();
+fn preview_reply(message: Value) -> Result<Value> {
+    Ok(match message["type"].as_str() {
+        Some("create_session") => json!({
+            "type":"auth_message","auth_message_type":"secret","auth_message":"Password:"
+        }),
+        Some("post_auth_message_response") if message["response"] != "demo" => json!({
+            "type":"error","error_type":"auth_error","description":"Demo password is demo."
+        }),
+        Some("post_auth_message_response" | "start_session" | "cancel_session") => {
+            json!({"type":"success"})
+        }
+        _ => return Err("unknown preview request".into()),
+    })
+}
+
+fn run(preview: bool) -> Result<()> {
+    let settings = Settings::load(preview)?;
+    let mut socket = if preview {
+        None
+    } else {
+        Some(UnixStream::connect(
+            env::var_os("GREETD_SOCK").ok_or("GREETD_SOCK is not set")?,
+        )?)
+    };
+    let sessions = if preview {
+        [("hyprland", "Hyprland"), ("sway", "Sway")]
+            .into_iter()
+            .map(|(id, name)| Session {
+                id: id.into(),
+                name: name.into(),
+                argv: vec![id.into()],
+                desktop: name.into(),
+            })
+            .collect()
+    } else {
+        read_sessions()
+    };
     if sessions.is_empty() {
         return Err("no Wayland sessions found".into());
     }
-    let state = fs::read(&settings.state)
-        .ok()
+    let state = settings
+        .state
+        .as_ref()
+        .and_then(|path| fs::read(path).ok())
         .and_then(|data| serde_json::from_slice(&data).ok())
         .unwrap_or_default();
     let stopping = Arc::new(AtomicBool::new(false));
@@ -603,12 +645,32 @@ fn run() -> Result<()> {
         stopping,
     };
     execute!(io::stdout(), terminal::EnterAlternateScreen)?;
-    login(&screen, socket, &sessions, state)
+    login(
+        &screen,
+        |message| match &mut socket {
+            Some(socket) => request(socket, message),
+            None => preview_reply(message),
+        },
+        &sessions,
+        state,
+    )
 }
 
 fn main() {
-    if let Err(error) = run() {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let preview = match args.as_slice() {
+        [] => false,
+        [arg] if arg == "--preview" => true,
+        _ => {
+            eprintln!("Usage: greeter-rust [--preview]");
+            std::process::exit(2);
+        }
+    };
+    if let Err(error) = run(preview) {
         eprintln!("greeter: {error}");
         std::process::exit(1);
+    }
+    if preview {
+        println!("Preview: demo login accepted. No session started.");
     }
 }
