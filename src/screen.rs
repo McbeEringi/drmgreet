@@ -47,17 +47,15 @@ fn line(
     row: i32,
     height: u16,
     width: u16,
-    centered: bool,
+    focused: bool,
     brightness: u8,
 ) {
     if !(0..i32::from(height)).contains(&row) || width < 2 {
         return;
     }
-    let limit = if centered {
-        width - 1
-    } else {
-        width.saturating_sub(2).min(40)
-    };
+    let markers = focused && width >= 5;
+    let padding = if markers { 4 } else { 0 };
+    let limit = width - padding;
     let text = safe(text);
     let mut cells = 0;
     let visible: String = text
@@ -68,8 +66,13 @@ fn line(
         })
         .collect();
     let cells = UnicodeWidthStr::width(visible.as_str()) as u16;
-    let x = (width - if centered { cells } else { limit }) / 2;
-    out.text(x, row as u16, &visible, brightness);
+    let start = (width - cells - padding) / 2;
+    let row = row as u16;
+    if markers {
+        out.text(start, row, ">", 255);
+        out.text(start + cells + 3, row, "<", 255);
+    }
+    out.text(start + padding / 2, row, &visible, brightness);
 }
 
 fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessions: &[Session]) {
@@ -81,10 +84,10 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
         middle - 4,
         height,
         width,
-        true,
+        false,
         255,
     );
-    line(out, clock, middle - 3, height, width, true, 255);
+    line(out, clock, middle - 3, height, width, false, 255);
     let (auth_label, auth_value) = match &form.prompt {
         Some(Prompt::Text { label, secret }) => {
             let label = if label.is_empty() {
@@ -129,16 +132,13 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
         };
         line(
             out,
-            &format!("  {text}"),
+            text,
             row,
             height,
             width,
-            false,
+            form.focus == field,
             brightness,
         );
-        if form.focus == field {
-            line(out, ">", row, height, width, false, 255);
-        }
     }
 
     for (index, text) in form.notice.lines().enumerate() {
@@ -148,7 +148,7 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
             middle + 3 + index as i32,
             height.saturating_sub(2),
             width,
-            true,
+            false,
             255,
         );
     }
@@ -159,7 +159,7 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
             i32::from(height) - 2,
             height,
             width,
-            true,
+            false,
             255,
         );
     }
@@ -170,7 +170,7 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
             i32::from(height) - 1,
             height,
             width,
-            true,
+            false,
             255,
         );
     }
