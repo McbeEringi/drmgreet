@@ -96,7 +96,7 @@ impl Canvas<'_> {
         )
     }
 
-    pub(crate) fn text(&mut self, x: u16, y: u16, text: &str) {
+    pub(crate) fn text(&mut self, x: u16, y: u16, text: &str, brightness: u8) {
         use unicode_width::UnicodeWidthChar;
         let (columns, rows) = self.dimensions();
         let inset_x = (usize::from(self.width) - usize::from(columns) * CELL_WIDTH) / 2;
@@ -123,7 +123,8 @@ impl Canvas<'_> {
                         && py < i32::from(self.height)
                     {
                         let pixel = py as usize * self.pitch + px as usize * 4;
-                        self.pixels[pixel..pixel + 4].copy_from_slice(&[alpha, alpha, alpha, 0]);
+                        let value = (u16::from(alpha) * u16::from(brightness) / 255) as u8;
+                        self.pixels[pixel..pixel + 4].copy_from_slice(&[value, value, value, 0]);
                     }
                 }
             }

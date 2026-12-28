@@ -126,6 +126,7 @@ pub(crate) fn login(
                         .as_str()
                         .unwrap_or("Login failed.")
                         .into();
+                    form.answer.clear();
                     form.retry = true;
                 }
                 _ => return Err("unexpected greetd response".into()),
@@ -206,8 +207,8 @@ pub(crate) fn login(
             }
             (Field::Password, KeyCode::Enter) => {
                 if let Some(prompt) = form.prompt.take() {
-                    let text = std::mem::take(&mut form.answer);
-                    let answer = matches!(prompt, Prompt::Text { .. }).then_some(text);
+                    let answer = matches!(prompt, Prompt::Text { .. })
+                        .then(|| std::mem::take(&mut form.answer));
                     reply = Some(send(
                         json!({"type":"post_auth_message_response","response":answer}),
                     )?);
@@ -220,7 +221,8 @@ pub(crate) fn login(
                 if !control
                     && !ch.is_control()
                     && form.answer.len() < 4096
-                    && matches!(form.prompt, Some(Prompt::Text { .. })) =>
+                    && !form.retry
+                    && !matches!(form.prompt, Some(Prompt::Notice)) =>
             {
                 form.answer.push(ch)
             }

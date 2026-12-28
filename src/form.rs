@@ -42,7 +42,10 @@ impl Form {
         send: &mut impl FnMut(Value) -> Result<Value>,
     ) -> Result<()> {
         if self.user != user {
-            self.cancel(send)?;
+            // A password typed before any user selection belongs to the first user.
+            if !self.user.is_empty() {
+                self.cancel(send)?;
+            }
             self.user = user;
         }
         Ok(())
@@ -66,6 +69,10 @@ impl Form {
                 Prompt::Notice
             }
             Some(kind @ ("secret" | "visible")) => {
+                if kind == "visible" {
+                    // A password draft must never become a visible PAM response.
+                    self.answer.clear();
+                }
                 let (notice, label) = message.rsplit_once('\n').unwrap_or(("", message));
                 self.notice = notice.into();
                 Prompt::Text {

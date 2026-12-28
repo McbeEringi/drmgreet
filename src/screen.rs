@@ -41,7 +41,15 @@ impl Drop for Screen<'_> {
     }
 }
 
-fn line(out: &mut Canvas, text: &str, row: i32, height: u16, width: u16, centered: bool) {
+fn line(
+    out: &mut Canvas,
+    text: &str,
+    row: i32,
+    height: u16,
+    width: u16,
+    centered: bool,
+    brightness: u8,
+) {
     if !(0..i32::from(height)).contains(&row) || width < 2 {
         return;
     }
@@ -61,82 +69,76 @@ fn line(out: &mut Canvas, text: &str, row: i32, height: u16, width: u16, centere
         .collect();
     let cells = UnicodeWidthStr::width(visible.as_str()) as u16;
     let x = (width - if centered { cells } else { limit }) / 2;
-    out.text(x, row as u16, &visible);
+    out.text(x, row as u16, &visible, brightness);
 }
 
 fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessions: &[Session]) {
     let (width, height) = out.dimensions();
     let middle = i32::from(height) / 2;
-    line(out, &settings.greeting, middle - 4, height, width, true);
-    line(out, clock, middle - 3, height, width, true);
+    line(
+        out,
+        &settings.greeting,
+        middle - 4,
+        height,
+        width,
+        true,
+        255,
+    );
+    line(out, clock, middle - 3, height, width, true, 255);
+    let (auth_label, auth_value) = match &form.prompt {
+        Some(Prompt::Text { label, secret }) => {
+            let label = if label.is_empty() {
+                if *secret {
+                    "Password"
+                } else {
+                    "Response"
+                }
+            } else {
+                label
+            };
+            let value = if *secret {
+                "*".repeat(form.answer.chars().count())
+            } else {
+                form.answer.clone()
+            };
+            (label, value)
+        }
+        Some(Prompt::Notice) => ("Response", "Press Enter to continue".into()),
+        None if form.retry => ("Password", "Press Enter to retry".into()),
+        None => ("Password", "*".repeat(form.answer.chars().count())),
+    };
     let rows = [
         (
             Field::Session,
             "Session",
-            form.session
-                .map_or("Choose a session", |index| &sessions[index].name)
-                .into(),
+            form.session.map_or("", |index| &sessions[index].name),
         ),
         (
             Field::User,
             "User",
-            form.user_edit
-                .as_deref()
-                .unwrap_or(if form.user.is_empty() {
-                    "Choose or type a user"
-                } else {
-                    &form.user
-                })
-                .into(),
+            form.user_edit.as_deref().unwrap_or(&form.user),
         ),
-        match &form.prompt {
-            Some(Prompt::Text { label, secret }) => {
-                let label = if label.is_empty() {
-                    if *secret {
-                        "Password"
-                    } else {
-                        "Response"
-                    }
-                } else {
-                    label
-                };
-                let answer = if *secret {
-                    "*".repeat(form.answer.chars().count())
-                } else {
-                    form.answer.clone()
-                };
-                (Field::Password, label, answer)
-            }
-            Some(Prompt::Notice) => (
-                Field::Password,
-                "Response",
-                "Press Enter to continue".into(),
-            ),
-            None if form.retry => (Field::Password, "Password", "Press Enter to retry".into()),
-            None if form.focus == Field::Password && form.session.is_none() => {
-                (Field::Password, "Password", "Choose a session first".into())
-            }
-            None if form.focus == Field::Password && form.user.is_empty() => {
-                (Field::Password, "Password", "Choose a user first".into())
-            }
-            None => (Field::Password, "Password", String::new()),
-        },
+        (Field::Password, auth_label, &auth_value),
     ];
     for (index, (field, label, value)) in rows.into_iter().enumerate() {
-        let marker = if form.focus == field { '>' } else { ' ' };
-        let title = if value.is_empty() {
-            String::new()
+        let row = middle - 1 + index as i32;
+        let (text, brightness) = if value.is_empty() {
+            (label, 128)
         } else {
-            format!(" {value}")
+            (value, 255)
         };
         line(
             out,
-            &format!("{marker} {label}:{title}"),
-            middle - 1 + index as i32,
+            &format!("  {text}"),
+            row,
             height,
             width,
             false,
+            brightness,
         );
+        if form.focus == field {
+            line(out, ">", row, height, width, false, 255);
+        }
     }
 
     for (index, text) in form.notice.lines().enumerate() {
@@ -147,6 +149,7 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
             height.saturating_sub(2),
             width,
             true,
+            255,
         );
     }
     if height >= 8 && settings.state.is_none() {
@@ -157,6 +160,7 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
             height,
             width,
             true,
+            255,
         );
     }
     if height >= 6 {
@@ -167,6 +171,7 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
             height,
             width,
             true,
+            255,
         );
     }
 }
@@ -277,13 +282,10 @@ mod tests {
             focus: Field::Password,
             session: Some(0),
             session_picked: false,
-            user: "demo".into(),
+            user: String::new(),
             user_edit: None,
             answer: "test".into(),
-            prompt: Some(Prompt::Text {
-                label: "Password".into(),
-                secret: true,
-            }),
+            prompt: None,
             notice: String::new(),
             retry: false,
         };
@@ -309,8 +311,16 @@ mod tests {
         assert!(first.iter().any(|&byte| byte != 0));
         form.answer = "pass".into();
         assert_eq!(first, render(&form));
+        form.user = "demo".into();
+        form.prompt = Some(Prompt::Text {
+            label: "Password".into(),
+            secret: true,
+        });
+        let after_selection = render(&form);
+        form.answer = "test".into();
+        assert_eq!(after_selection, render(&form));
         form.answer.clear();
-        assert_ne!(first, render(&form));
+        assert_ne!(after_selection, render(&form));
         Ok(())
     }
 }
