@@ -41,7 +41,6 @@ for tool in "${tools[@]}"; do
 done
 
 video_device=virtio-vga
-display=gtk
 kernel_args='rdinit=/drmgreet-init console=tty0 console=ttyS0 quiet'
 if ! "$build_only"; then
     resolution=${GREETER_QEMU_RESOLUTION:-auto}
@@ -59,7 +58,6 @@ if ! "$build_only"; then
             die 'GREETER_QEMU_RESOLUTION must be auto, default, or WIDTHxHEIGHT (for example 1920x1200)'
         video_device+=",xres=${BASH_REMATCH[1]},yres=${BASH_REMATCH[2]}"
         kernel_args+=" video=Virtual-1:$resolution"
-        display+=',full-screen=on,zoom-to-fit=off'
     fi
 fi
 
@@ -190,6 +188,6 @@ if ! "$build_only"; then
         -machine q35,accel=kvm:tcg -m 512 \
         -kernel "$kernel" -initrd "$image" \
         -append "$kernel_args" \
-        -vga none -device "$video_device" -display "$display" \
+        -vga none -device "$video_device" -display gtk \
         -nic none -serial stdio -monitor none -no-reboot
 fi
