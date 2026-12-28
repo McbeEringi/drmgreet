@@ -22,6 +22,27 @@ Ctrl+Alt+F キーで空いている Linux の仮想コンソールへ移動し�
 
 ユーザー欄で左右矢印を使って `demo` または `guest` を選び、Enter でパスワード欄に進みます。`demo` と入力して Enter を押すと成功します。別の入力で再試行を確認できます。プレビューはデモ用のユーザーとセッションを使い、greetd への接続、実際のセッション起動、ログイン履歴の読み書きを行いません。
 
+## Wayland 上で QEMU テスト
+
+Arch Linux の x86_64 ホスト向けです。必要な追加パッケージは次のとおりです。Cargo がすでに入っている環境では、今の Rust ツールチェーンを使えます。
+
+```sh
+sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga mkinitcpio fontconfig ttf-dejavu
+```
+
+`qemu-desktop` を導入済みなら QEMU 関連の４つは揃っています。ゲスト用には、起動中のカーネルに対応するインストール済みイメージとモジュールを使用します。
+
+```sh
+./scripts/test-qemu.sh
+```
+
+GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示されます。矢印キーで候補や欄を変え、パスワード入力に合わせて `*` が増えることを確認できます。デモ用パスワードは `demo` です。終了後に Enter でプレビューを再実行でき、ウィンドウを閉じると VM が終了します。
+
+VM はディスクイメージやネットワークを使わず、`target/qemu/` に生成した initramfs から起動します。ホストの greetd 設定は使いません。KVM が利用できない環境では QEMU のソフトウェアエミュレーションに切り替わります。
+
+- QEMU を開かずに生成する場合は `./scripts/test-qemu.sh --build-only`。
+- 別のインストール済みカーネルを使う場合は `GREETER_QEMU_KVER` にモジュールのバージョンを指定します。カーネルイメージの場所が異なる場合は `GREETER_QEMU_KERNEL` も指定します。
+
 ## TUI 版と比較する
 
 両方のバイナリを残すには、ブランチごとにビルド先を分けます。
