@@ -3,7 +3,7 @@ use crate::{
     display::Display,
     form::{Field, Form, Prompt},
     sessions::Session,
-    text::Canvas,
+    text::{Canvas, CELL_WIDTH},
     Result,
 };
 use crossterm::{
@@ -21,7 +21,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 fn safe(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
@@ -41,53 +40,46 @@ impl Drop for Screen<'_> {
     }
 }
 
-fn line(
-    out: &mut Canvas,
-    text: &str,
-    row: i32,
-    height: u16,
-    width: u16,
-    focused: bool,
-    brightness: u8,
-) {
-    if !(0..i32::from(height)).contains(&row) || width < 2 {
+const FOCUS_WIDTH: i32 = 440;
+const FOCUS_GAP: i32 = CELL_WIDTH as i32;
+
+fn line(out: &mut Canvas, text: &str, row: i32, height: u16, focused: bool, brightness: u8) {
+    if !(0..i32::from(height)).contains(&row) {
         return;
     }
-    let markers = focused && width >= 5;
-    let padding = if markers { 4 } else { 0 };
-    let limit = width - padding;
+    let width = i32::from(out.width);
+    let baseline = out.baseline(row);
     let text = safe(text);
-    let mut cells = 0;
-    let visible: String = text
-        .chars()
-        .take_while(|ch| {
-            cells += UnicodeWidthChar::width(*ch).unwrap_or(0) as u16;
-            cells <= limit
-        })
-        .collect();
-    let cells = UnicodeWidthStr::width(visible.as_str()) as u16;
-    let start = (width - cells - padding) / 2;
-    let row = row as u16;
-    if markers {
-        out.text(start, row, ">", 255);
-        out.text(start + cells + 3, row, "<", 255);
+    let markers = if focused {
+        let (_, left) = out.measure(">", width);
+        let (_, right) = out.measure("<", width);
+        let side = (left.end - left.start).max(right.end - right.start) + FOCUS_GAP;
+        (!left.is_empty() && !right.is_empty() && width > 2 * side).then_some((left, right, side))
+    } else {
+        None
+    };
+    let padding = markers.as_ref().map_or(0, |(_, _, side)| 2 * side);
+    let (visible, bounds) = out.measure(&text, width - padding);
+    let text_width = bounds.end - bounds.start;
+    out.text(
+        (width - text_width) / 2 - bounds.start,
+        baseline,
+        visible,
+        brightness,
+    );
+    if let Some((left, right, _)) = markers {
+        let span = FOCUS_WIDTH.max(text_width + padding).min(width);
+        let start = (width - span) / 2;
+        out.text(start - left.start, baseline, ">", 255);
+        out.text(start + span - right.end, baseline, "<", 255);
     }
-    out.text(start + padding / 2, row, &visible, brightness);
 }
 
 fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessions: &[Session]) {
-    let (width, height) = out.dimensions();
+    let height = out.rows();
     let middle = i32::from(height) / 2;
-    line(
-        out,
-        &settings.greeting,
-        middle - 4,
-        height,
-        width,
-        false,
-        255,
-    );
-    line(out, clock, middle - 3, height, width, false, 255);
+    line(out, &settings.greeting, middle - 4, height, false, 255);
+    line(out, clock, middle - 3, height, false, 255);
     let (auth_label, auth_value) = match &form.prompt {
         Some(Prompt::Text { label, secret }) => {
             let label = if label.is_empty() {
@@ -130,15 +122,7 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
         } else {
             (value, 255)
         };
-        line(
-            out,
-            text,
-            row,
-            height,
-            width,
-            form.focus == field,
-            brightness,
-        );
+        line(out, text, row, height, form.focus == field, brightness);
     }
 
     for (index, text) in form.notice.lines().enumerate() {
@@ -147,7 +131,6 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
             text,
             middle + 3 + index as i32,
             height.saturating_sub(2),
-            width,
             false,
             255,
         );
@@ -158,7 +141,6 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
             "Preview: demo password is demo",
             i32::from(height) - 2,
             height,
-            width,
             false,
             255,
         );
@@ -169,7 +151,6 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
             "Tab / Up / Down: focus   Left / Right: choose   Enter: next",
             i32::from(height) - 1,
             height,
-            width,
             false,
             255,
         );
@@ -268,6 +249,50 @@ impl<'a> Screen<'a> {
 mod tests {
     use super::*;
     use crate::text::Fonts;
+
+    #[test]
+    #[ignore = "requires a system Fontconfig installation and a font"]
+    fn centers_glyph_ink_and_expands_focus_markers_only_for_long_text() -> Result<()> {
+        let width = 801u16;
+        let height = 48u16;
+        let pitch = usize::from(width) * 4;
+        let mut pixels = vec![0; pitch * usize::from(height)];
+        let mut fonts = Fonts::load()?;
+        let mut render = |text: &str, focused| {
+            pixels.fill(0);
+            line(
+                &mut Canvas {
+                    pixels: &mut pixels,
+                    pitch,
+                    width,
+                    height,
+                    fonts: &mut fonts,
+                },
+                text,
+                0,
+                2,
+                focused,
+                255,
+            );
+            let mut columns = (0..width).filter(|&x| {
+                pixels
+                    .chunks_exact(pitch)
+                    .any(|row| row[usize::from(x) * 4] != 0)
+            });
+            let left = columns.next().expect("text is visible");
+            let right = columns.next_back().unwrap_or(left) + 1;
+            assert!((i32::from(left) + i32::from(right) - i32::from(width)).abs() <= 1);
+            left..right
+        };
+        render("Odd", false);
+        render("Even", false);
+        let short = render("Odd", true);
+        assert_eq!(short, render("Even", true));
+        assert_eq!(i32::from(short.end - short.start), FOCUS_WIDTH);
+        let long = render(&"W".repeat(50), true);
+        assert!(long.start < short.start && long.end > short.end);
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires a system Fontconfig installation and a font"]

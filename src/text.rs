@@ -1,12 +1,45 @@
 use crate::Result;
 use fontdue::{Font, FontSettings, Metrics};
-use std::{collections::HashMap, env, fs, path::PathBuf, process::Command};
+use std::{collections::HashMap, env, fs, ops::Range, path::PathBuf, process::Command};
 
 const FONT_SIZE: f32 = 18.0;
-pub(crate) const CELL_HEIGHT: usize = 24;
+const CELL_HEIGHT: usize = 24;
 pub(crate) const CELL_WIDTH: usize = 11;
 
-type Glyph = (Metrics, Vec<u8>);
+struct Glyph {
+    metrics: Metrics,
+    pixels: Vec<u8>,
+    ink: Range<i32>,
+}
+
+impl Glyph {
+    fn new((metrics, pixels): (Metrics, Vec<u8>)) -> Self {
+        let mut left = metrics.width;
+        let mut right = 0;
+        for (index, &coverage) in pixels.iter().enumerate() {
+            if coverage != 0 {
+                let x = index % metrics.width;
+                left = left.min(x);
+                right = right.max(x + 1);
+            }
+        }
+        let ink = if left < right {
+            metrics.xmin + left as i32..metrics.xmin + right as i32
+        } else {
+            0..0
+        };
+        Self {
+            metrics,
+            pixels,
+            ink,
+        }
+    }
+}
+
+fn advance(ch: char) -> i32 {
+    use unicode_width::UnicodeWidthChar;
+    (ch.width().unwrap_or(0) * CELL_WIDTH) as i32
+}
 
 pub(crate) struct Fonts {
     candidates: Vec<(PathBuf, u32)>,
@@ -74,7 +107,7 @@ impl Fonts {
                 Some(index) => self.fonts[index].rasterize(ch, FONT_SIZE),
                 None => self.fonts[0].rasterize('?', FONT_SIZE),
             };
-            self.glyphs.insert(ch, glyph);
+            self.glyphs.insert(ch, Glyph::new(glyph));
         }
         &self.glyphs[&ch]
     }
@@ -89,27 +122,51 @@ pub(crate) struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
-    pub(crate) fn dimensions(&self) -> (u16, u16) {
-        (
-            self.width / CELL_WIDTH as u16,
-            self.height / CELL_HEIGHT as u16,
-        )
+    pub(crate) fn rows(&self) -> u16 {
+        self.height / CELL_HEIGHT as u16
     }
 
-    pub(crate) fn text(&mut self, x: u16, y: u16, text: &str, brightness: u8) {
-        use unicode_width::UnicodeWidthChar;
-        let (columns, rows) = self.dimensions();
-        let inset_x = (usize::from(self.width) - usize::from(columns) * CELL_WIDTH) / 2;
-        let inset_y = (usize::from(self.height) - usize::from(rows) * CELL_HEIGHT) / 2;
-        let mut column = usize::from(x);
-        let baseline = inset_y + usize::from(y) * CELL_HEIGHT + 18;
-        for ch in text.chars() {
-            let cells = ch.width().unwrap_or(0);
+    pub(crate) fn baseline(&self, row: i32) -> i32 {
+        let inset = (i32::from(self.height) - i32::from(self.rows()) * CELL_HEIGHT as i32) / 2;
+        inset + row * CELL_HEIGHT as i32 + 18
+    }
+
+    pub(crate) fn measure<'a>(&mut self, text: &'a str, max_width: i32) -> (&'a str, Range<i32>) {
+        let mut origin = 0;
+        let mut end = 0;
+        let mut bounds = 0..0;
+        for (index, ch) in text.char_indices() {
             if ch != ' ' {
-                let (metrics, bitmap) = self.fonts.glyph(ch);
-                let glyph_x = inset_x as i32 + (column * CELL_WIDTH) as i32 + metrics.xmin;
-                let glyph_y = baseline as i32 - metrics.ymin - metrics.height as i32;
-                for (offset, alpha) in bitmap
+                let ink = &self.fonts.glyph(ch).ink;
+                if !ink.is_empty() {
+                    let left = origin + ink.start;
+                    let right = origin + ink.end;
+                    let next = if bounds.is_empty() {
+                        left..right
+                    } else {
+                        bounds.start.min(left)..bounds.end.max(right)
+                    };
+                    if next.end - next.start > max_width {
+                        break;
+                    }
+                    bounds = next;
+                }
+            }
+            origin += advance(ch);
+            end = index + ch.len_utf8();
+        }
+        (&text[..end], bounds)
+    }
+
+    pub(crate) fn text(&mut self, mut x: i32, baseline: i32, text: &str, brightness: u8) {
+        for ch in text.chars() {
+            if ch != ' ' {
+                let glyph = self.fonts.glyph(ch);
+                let metrics = &glyph.metrics;
+                let glyph_x = x + metrics.xmin;
+                let glyph_y = baseline - metrics.ymin - metrics.height as i32;
+                for (offset, alpha) in glyph
+                    .pixels
                     .iter()
                     .copied()
                     .enumerate()
@@ -123,12 +180,12 @@ impl Canvas<'_> {
                         && py < i32::from(self.height)
                     {
                         let pixel = py as usize * self.pitch + px as usize * 4;
-                        let value = (u16::from(alpha) * u16::from(brightness) / 255) as u8;
+                        let value = (u16::from(alpha) * u16::from(brightness)).div_ceil(255) as u8;
                         self.pixels[pixel..pixel + 4].copy_from_slice(&[value, value, value, 0]);
                     }
                 }
             }
-            column += cells;
+            x += advance(ch);
         }
     }
 }
