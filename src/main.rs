@@ -1,10 +1,13 @@
 mod config;
+mod display;
 mod form;
 mod ipc;
 mod login;
 mod screen;
 mod sessions;
 mod state;
+mod text;
+mod vt;
 
 use config::Settings;
 use ipc::Connection;

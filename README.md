@@ -1,26 +1,39 @@
-# greetd 用の最小 TUI greeter
+# greetd 用 DRM/KMS greeter
 
-Rust で実装した greetd 用の TUI greeter です。初版は背景なしの固定 TUI です。要件は [REQUIREMENTS.md](REQUIREMENTS.md) を参照してください。
+`drm` ブランチは Linux の仮想コンソール上で DRM/KMS に直接描画する比較用実装です。`main` の TUI と同じログイン処理、キー操作、セッション検出、状態ファイルを使います。描画は Fontconfig で解決したフォントを CPU でラスタライズし、1 つの接続済み出力に XRGB8888 のバッファを表示します。背景シェーダは今回の比較対象外です。
 
 ## ビルド
 
-このブランチのビルドはリポジトリのルートで実行します。
+リポジトリのルートで実行します。実行時は `getent`、`date`、`fc-match` とシステムフォントが必要です。
 
 ```sh
 cargo build --release
 ```
 
-実行ファイルは `target/release/greeter-rust` です。比較用の Go 版は `go` ブランチにあります。
+実行ファイルは `target/release/greeter-rust` です。
 
 ## ターミナルで試す
 
-ビルドした実行ファイルに `--preview` を付けます。
+Ctrl+Alt+F キーで空いている Linux の仮想コンソールへ移動し、ログインしてからリポジトリのルートで実行します。通常のデスクトップ上の端末エミュレーターや SSH には DRM 描画を出しません。起動ユーザーには対象の `/dev/dri/card*` の読み書き権限が必要で、起動時にそのカードの DRM master を取得できる必要があります。
 
 ```sh
 ./target/release/greeter-rust --preview
 ```
 
 ユーザー欄で左右矢印を使って `demo` または `guest` を選び、Enter でパスワード欄に進みます。`demo` と入力して Enter を押すと成功します。別の入力で再試行を確認できます。プレビューはデモ用のユーザーとセッションを使い、greetd への接続、実際のセッション起動、ログイン履歴の読み書きを行いません。
+
+## TUI 版と比較する
+
+両方のバイナリを残すには、ブランチごとにビルド先を分けます。
+
+```sh
+git switch main
+cargo build --release --target-dir target/tui
+git switch drm
+cargo build --release --target-dir target/drm
+```
+
+同じ Linux VT で `./target/tui/release/greeter-rust --preview` と `./target/drm/release/greeter-rust --preview` を順に実行できます。デモログイン後または Ctrl-C で終了します。
 
 ## greetd から起動する
 
@@ -37,6 +50,8 @@ user = "greeter"
 
 | 環境変数 | 既定値・動作 |
 | --- | --- |
+| `GREETER_DRM_DEVICE` | DRM デバイスを指定する場合のパス。例は `/dev/dri/card1`。既定では接続中の出力を持つカードを探します。 |
+| `GREETER_FONT` | Fontconfig のフォント指定。既定は `monospace` |
 | `GREETER_GREETING` | `Welcome back!` |
 | `GREETER_TIME_FORMAT` | `%F %R`。秒も表示する場合は `%F %T` |
 | `GREETER_DEFAULT_SESSION` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
@@ -52,3 +67,5 @@ user = "greeter"
 - 上下矢印、Tab、Shift-Tab で欄を切り替えます。Ctrl-S でセッション欄に移動できます。
 - セッション欄とユーザー欄では左右矢印で候補を切り替え、Enter で次の欄へ進みます。ユーザー欄は手入力もできます。
 - パスワード欄では Enter で認証を送信します。失敗した場合は Enter で再試行します。Esc でユーザー欄へ戻り、Ctrl-C で終了します。
+
+この実装は Linux VT のキーマップで入力を受け取り、VT の切り替え時に DRM master を解放・再取得します。実際の出力と Hyprland への引き渡しには DRM デバイスが見える実機での確認が必要です。
