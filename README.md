@@ -4,10 +4,10 @@
 
 ## ビルド
 
-リポジトリのルートで実行します。実行時は `getent`、`date`、`fc-match` とシステムフォントが必要です。
+リポジトリのルートで実行します。ビルドには `make` と Cargo が必要です。実行時は `getent`、`date`、`fc-match` とシステムフォントが必要です。
 
 ```sh
-cargo build --release
+make
 ```
 
 実行ファイルは `target/release/greeter-rust` です。
@@ -33,7 +33,7 @@ sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu q
 `qemu-desktop` を導入済みなら QEMU 関連の４つは揃っています。Fontconfig で選べるフォントが少なくとも１つ必要です。ゲスト用には、起動中のカーネルに対応するインストール済みイメージとモジュールを使用します。
 
 ```sh
-./scripts/test-qemu.sh
+make test-qemu
 ```
 
 GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示されます。矢印キーで候補や欄を変え、パスワード入力に合わせて `*` が増えることを確認できます。デモ用パスワードは `demo` です。終了後に Enter でプレビューを再実行でき、ウィンドウを閉じると VM が終了します。
@@ -42,7 +42,7 @@ GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示され
 
 VM はディスクイメージやネットワークを使わず、`target/qemu/` に生成した initramfs から起動します。ホストの greetd 設定は使いません。KVM が利用できない環境では QEMU のソフトウェアエミュレーションに切り替わります。
 
-- QEMU を開かずに生成する場合は `./scripts/test-qemu.sh --build-only`。
+- QEMU を開かずに生成する場合は `make test-qemu QEMU_ARGS=--build-only`。
 - 別のインストール済みカーネルを使う場合は `GREETER_QEMU_KVER` にモジュールのバージョンを指定します。カーネルイメージの場所が異なる場合は `GREETER_QEMU_KERNEL` も指定します。
 
 ## TUI 版と比較する
@@ -60,7 +60,16 @@ cargo build --release --target-dir target/drm
 
 ## greetd から起動する
 
-実行ファイルを `/usr/local/bin/minimal-greeter` などに配置します。以下は `/etc/greetd/config.toml` の例です。状態ファイルの親ディレクトリは、専用ユーザー `greeter` が読み書きできるように用意してください。
+手元のユーザーでビルドし、作成済みのバイナリを `/usr/local/bin/minimal-greeter` にインストールします。
+
+```sh
+make
+sudo make install
+```
+
+インストール先は `PREFIX` で変更できます。パッケージング用に一時ディレクトリへ配置する場合は `DESTDIR` を指定できます。
+
+以下は `/etc/greetd/config.toml` の例です。状態ファイルの親ディレクトリは、専用ユーザー `greeter` が読み書きできるように用意してください。
 
 ```toml
 [terminal]
