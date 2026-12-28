@@ -9,6 +9,7 @@ Build and boot the DRM greeter's demo in a disposable Arch kernel/initramfs.
   --build-only             Generate the initramfs without launching QEMU.
   GREETER_QEMU_KERNEL      Path to vmlinuz (default: matching installed kernel).
   GREETER_QEMU_KVER        Installed module version (default: uname -r).
+  GREETER_QEMU_RESOLUTION  auto (Hyprland), default (windowed), or WIDTHxHEIGHT.
   GREETER_FONT             Host Fontconfig pattern (default: monospace).
 USAGE
 }
@@ -38,6 +39,29 @@ fi
 for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || die "missing command: $tool (see README.md)"
 done
+
+video_device=virtio-vga
+display=gtk
+kernel_args='rdinit=/drmgreet-init console=tty0 console=ttyS0 quiet'
+if ! "$build_only"; then
+    resolution=${GREETER_QEMU_RESOLUTION:-auto}
+    if [[ "$resolution" == auto ]]; then
+        resolution=default
+        if command -v hyprctl >/dev/null && command -v jq >/dev/null; then
+            if native=$(hyprctl -j monitors 2>/dev/null |
+                jq -er 'map(select(.focused))[0] // .[0] // empty | "\(.width)x\(.height)"' 2>/dev/null); then
+                resolution=$native
+            fi
+        fi
+    fi
+    if [[ "$resolution" != default ]]; then
+        [[ "$resolution" =~ ^([1-9][0-9]{0,3})x([1-9][0-9]{0,3})$ ]] ||
+            die 'GREETER_QEMU_RESOLUTION must be auto, default, or WIDTHxHEIGHT (for example 1920x1200)'
+        video_device+=",xres=${BASH_REMATCH[1]},yres=${BASH_REMATCH[2]}"
+        kernel_args+=" video=Virtual-1:$resolution"
+        display+=',full-screen=on,zoom-to-fit=off'
+    fi
+fi
 
 kernel_version=${GREETER_QEMU_KVER:-$(uname -r)}
 kernel=${GREETER_QEMU_KERNEL:-/usr/lib/modules/$kernel_version/vmlinuz}
@@ -165,7 +189,7 @@ if ! "$build_only"; then
     qemu-system-x86_64 \
         -machine q35,accel=kvm:tcg -m 512 \
         -kernel "$kernel" -initrd "$image" \
-        -append 'rdinit=/drmgreet-init console=tty0 console=ttyS0 quiet' \
-        -vga none -device virtio-vga -display gtk \
+        -append "$kernel_args" \
+        -vga none -device "$video_device" -display "$display" \
         -nic none -serial stdio -monitor none -no-reboot
 fi
