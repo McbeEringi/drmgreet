@@ -5,10 +5,12 @@ DATADIR ?= /usr/share
 TMPFILESDIR ?= /usr/lib/tmpfiles.d
 DESTDIR ?=
 QEMU_ARGS ?=
+AUR_DIR ?= target/aur/drmgreet-git
+AUR_REF ?= origin/main
 
 BINARY := target/release/drmgreet
 
-.PHONY: all test-qemu test-qemu-hyprland install
+.PHONY: all test-qemu test-qemu-hyprland install aur
 
 all: build
 
@@ -39,3 +41,10 @@ install: build config.toml
 	install -D -m 0755 "$(BINARY)" "$(DESTDIR)$(BINDIR)/drmgreet"
 	install -D -m 0644 config.toml "$(DESTDIR)$(DATADIR)/drmgreet/config.toml"
 	install -D -m 0644 drmgreet.tmpfiles "$(DESTDIR)$(TMPFILESDIR)/drmgreet.conf"
+
+aur:
+	@command -v makepkg >/dev/null || { printf '%s\n' 'make aur requires makepkg.' >&2; exit 1; }
+	@revision=$$(git rev-list --count "$(AUR_REF)") && commit=$$(git rev-parse --short=12 "$(AUR_REF)") && \
+	  mkdir -p -- "$(AUR_DIR)" && \
+	  sed "s/@PKGVER@/r$$revision.g$$commit/" packaging/aur/PKGBUILD.in > "$(AUR_DIR)/PKGBUILD" && \
+	  cd "$(AUR_DIR)" && makepkg --printsrcinfo > .SRCINFO

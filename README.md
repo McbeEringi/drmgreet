@@ -150,6 +150,12 @@ user = "greeter"
 
 CJK と Nerd Fonts を使うには、対応するフォントをシステムに入れてください。Arch Linux では `noto-fonts-cjk` と `ttf-nerd-fonts-symbols` が候補です。Nerd Fonts の補助私用領域（BMP 外）も描画できます。
 
+## AUR 用ファイルの生成
+
+Arch Linux 上で `make aur` を実行すると、`target/aur/drmgreet-git/` に `PKGBUILD` と `.SRCINFO` を生成します。生成には `makepkg` と Git が必要です。`AUR_DIR` で出力先を指定できます。
+
+パッケージ名は `drmgreet-git` で、GitHub の `main` からビルドします。初期のパッケージバージョンはローカルの `origin/main` から算出します。公開前に `git fetch origin main` で更新し、生成したファイルを AUR のパッケージリポジトリに入れます。別の Git 参照から初期バージョンを算出する場合は `AUR_REF` を指定できます。
+
 ## 操作
 
 セッション、ユーザー、パスワードの順に、画面中央に３つの欄が並びます。空欄の名前は薄く表示され、入力すると値に置き換わります。各欄の文字はピクセル単位で中央揃えにし、選択中の欄を `> … <` で囲みます。左右の印の外端間は通常 440 ピクセルで、長い値は文字幅に合わせて広げます。
