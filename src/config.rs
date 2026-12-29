@@ -10,6 +10,7 @@ const CONFIG_PATH: &str = "/etc/drmgreet/config.toml";
 pub(crate) struct Settings {
     pub(crate) greeting: String,
     pub(crate) time_format: String,
+    pub(crate) show_startup_time: bool,
     pub(crate) default_session: String,
     pub(crate) font: String,
     pub(crate) drm_device: Option<PathBuf>,
@@ -22,6 +23,7 @@ impl Default for Settings {
         Self {
             greeting: "Welcome back!".into(),
             time_format: "%F %R".into(),
+            show_startup_time: false,
             default_session: "hyprland".into(),
             font: "monospace".into(),
             drm_device: None,
@@ -77,12 +79,13 @@ mod tests {
     #[test]
     fn a_partial_config_keeps_omitted_defaults() -> Result<()> {
         let settings: Settings = toml::from_str(
-            "greeting = 'こんにちは'\nsession_dirs = ['/usr/share/wayland-sessions']",
+            "greeting = 'こんにちは'\nshow_startup_time = true\nsession_dirs = ['/usr/share/wayland-sessions']",
         )?;
         assert_eq!(
             settings,
             Settings {
                 greeting: "こんにちは".into(),
+                show_startup_time: true,
                 session_dirs: Some(vec!["/usr/share/wayland-sessions".into()]),
                 ..Settings::default()
             }

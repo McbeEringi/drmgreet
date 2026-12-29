@@ -203,7 +203,7 @@ impl<'a> Screen<'a> {
             })
         };
         present(&mut self.display, self.startup.as_deref())?;
-        if self.startup.is_none() {
+        if settings.show_startup_time && self.startup.is_none() {
             // The first DRM commit has returned. Show the time in the next frame.
             self.startup = Some(format!(
                 "Startup: {} ms",

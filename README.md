@@ -2,7 +2,7 @@
 
 drmgreet は Linux の仮想コンソール上で EGL + GBM 上の OpenGL ES 3.0 を使い、DRM/KMS に直接描画します。Fontconfig で解決したフォントから必要な字形を `ab_glyph` でラスタライズし、GPU の単色アトラスに載せて合成します。入力などで画面が変わるたび、KMS のページフリップで描画を反映します。
 
-画面左下の `Startup: … ms` は、プロセスの開始から初回の DRM 描画要求が完了するまでの時間です。
+`config.toml` で `show_startup_time = true` にすると、画面左下に `Startup: … ms` を表示します。表示する値は、プロセスの開始から初回の DRM 描画要求が完了するまでの時間です。
 
 ## ビルド
 
@@ -141,6 +141,7 @@ user = "greeter"
 | `drm_device` | DRM デバイスを指定する場合のパス。例は `/dev/dri/card1`。既定では接続中の出力を持つカードを探します。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
 | `greeting` | `Welcome back!` |
+| `show_startup_time` | `false`。初回の DRM 描画要求が完了するまでの時間を表示するには `true` にします。 |
 | `time_format` | `%F %R`。秒も表示する場合は `%F %T` |
 | `default_session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
 | `session_dirs` | Wayland の `.desktop` を探すディレクトリの文字列の配列。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
