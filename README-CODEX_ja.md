@@ -150,13 +150,13 @@ user = "greeter"
 | `session_dirs` | Wayland の `.desktop` を探すディレクトリの文字列の配列。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
 | `state` | 状態ファイルのパス。既定は `/var/cache/drmgreet/state.json`。 |
 
-背景をカスタマイズするには、組み込みシェーダーを出力して編集します。
+`make default.frag` は `--print-default-shader` で組み込みシェーダーを出力します。`make install` で `/usr/share/drmgreet/default.frag` に配置されます。背景をカスタマイズするには、このファイルをコピーして編集します。
 
 ```sh
-drmgreet --print-default-shader > background.frag
+sudo install -D -m 0644 /usr/share/drmgreet/default.frag /etc/drmgreet/background.frag
 ```
 
-ファイルを `config.toml` と同じディレクトリに置き、`shader_path = "background.frag"` を設定します。シェーダーは GLSL ES 3.00 で記述します。`gl_FragCoord` はピクセル座標で、`uniform vec2 resolution` で描画先の画面サイズを取得できます。ログイン画面の文字は背景の上に描画されます。パスが空の場合や、読み込み・コンパイル・リンクに失敗した場合は、組み込みの黒い背景を使います。CPU 描画では黒い背景を使います。
+`config.toml` で `shader_path = "background.frag"` を設定します。シェーダーは GLSL ES 3.00 で記述します。`gl_FragCoord` はピクセル座標で、`uniform vec2 resolution` で描画先の画面サイズを取得できます。ログイン画面の文字は背景の上に描画されます。パスが空の場合や、読み込み・コンパイル・リンクに失敗した場合は、組み込みの黒い背景を使います。CPU 描画では黒い背景を使います。
 
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
 

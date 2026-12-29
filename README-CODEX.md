@@ -150,13 +150,13 @@ user = "greeter"
 | `session_dirs` | An array of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
 | `state` | Path to the state file. Defaults to `/var/cache/drmgreet/state.json`. |
 
-To customize the background, export the built-in shader and edit it.
+`make default.frag` exports the built-in shader using `--print-default-shader`. The install target places it at `/usr/share/drmgreet/default.frag`. Copy that file to customize the background.
 
 ```sh
-drmgreet --print-default-shader > background.frag
+sudo install -D -m 0644 /usr/share/drmgreet/default.frag /etc/drmgreet/background.frag
 ```
 
-Place the file beside `config.toml` and set `shader_path = "background.frag"`. The shader uses GLSL ES 3.00, with `gl_FragCoord` in pixels and an optional `uniform vec2 resolution` for the current output size. The login UI is drawn over it. An empty path or a shader that cannot be read, compiled, or linked uses the built-in black background. The CPU renderer uses a black background.
+Set `shader_path = "background.frag"`. The shader uses GLSL ES 3.00, with `gl_FragCoord` in pixels and an optional `uniform vec2 resolution` for the current output size. The login UI is drawn over it. An empty path or a shader that cannot be read, compiled, or linked uses the built-in black background. The CPU renderer uses a black background.
 
 drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user.
 

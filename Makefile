@@ -38,9 +38,13 @@ config.toml: $(BINARY) Makefile
 	  printf '%s\n' "$$config" | sed 's/^/# /'; \
 	} > "$@"
 
-install: build config.toml
+default.frag: $(BINARY) Makefile
+	"$(BINARY)" --print-default-shader > "$@"
+
+install: build config.toml default.frag
 	install -D -m 0755 "$(BINARY)" "$(DESTDIR)$(BINDIR)/drmgreet"
 	install -D -m 0644 config.toml "$(DESTDIR)$(DATADIR)/drmgreet/config.toml"
+	install -D -m 0644 default.frag "$(DESTDIR)$(DATADIR)/drmgreet/default.frag"
 	install -D -m 0644 drmgreet.tmpfiles "$(DESTDIR)$(TMPFILESDIR)/drmgreet.conf"
 
 aur: aur-files
