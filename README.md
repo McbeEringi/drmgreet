@@ -1,175 +1,34 @@
 # drmgreet
 
-drmgreet は Linux の仮想コンソール上で EGL + GBM 上の OpenGL ES 3.0 を使い、DRM/KMS に直接描画します。Fontconfig で解決したフォントから必要な字形を `ab_glyph` でラスタライズし、GPU の単色アトラスに載せて合成します。入力などで画面が変わるたび、KMS のページフリップで描画を反映します。
+implemented by GPT-6.2 Sol low
 
-`config.toml` で `show_startup_time = true` にすると、画面左下に `Startup: … ms` を表示します。表示する値は、プロセスの開始から初回の DRM 描画要求が完了するまでの時間です。
+Fast simple and customizable greeter for greetd
 
-## ビルド
+## Features
+- DRM/KMS
+	- no compositor
+	- CJK, Nerd Fonts
+- OpenGL ES
+	- 🔜™️ ~~customize with glsl shader~~
 
-リポジトリのルートで実行します。ビルドには `make`、Cargo、`pkg-config`、Fontconfig と、EGL・GBM を提供する Mesa などのドライバーが必要です。Arch Linux では `mesa` と `libglvnd` を使います。実行時は `getent`、`date`、`libfontconfig` とシステムフォントが必要です。
+## Install
 
-```sh
-make
-```
-
-実行ファイルは `target/release/drmgreet` です。
-
-## ターミナルで試す
-
-Ctrl+Alt+F キーで空いている Linux の仮想コンソールへ移動し、ログインしてからリポジトリのルートで実行します。通常のデスクトップ上の端末エミュレーターや SSH には DRM 描画を出しません。起動ユーザーには対象の `/dev/dri/card*` の読み書き権限が必要で、起動時にそのカードの DRM master を取得できる必要があります。
-
-```sh
-./target/release/drmgreet --preview
-```
-
-ユーザー欄で左右矢印を使って `demo` または `guest` を選び、Enter でパスワード欄に進みます。`demo` と入力して Enter を押すと成功します。別の入力で再試行を確認できます。プレビューはデモ用のユーザーとセッションを使い、greetd への接続、実際のセッション起動、ログイン履歴の読み書きを行いません。
-
-## Wayland 上で QEMU テスト
-
-x86_64 Linux と Python 3.11 以降、Rust ツールチェーンが必要です。initramfs はホストのカーネルモジュールとライブラリから組み立てます。
-
-```sh
-sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga busybox cpio kmod fontconfig zstd tzdata mesa libglvnd python pkgconf
-```
-
-Arch Linux で `qemu-desktop` を導入済みなら QEMU 関連の４つは揃っています。Ubuntu 24.04 のパッケージ例は次のとおりです。
-
-```sh
-sudo apt install build-essential pkg-config python3 qemu-system-x86 qemu-system-gui \
-  busybox-static cpio kmod fontconfig libfontconfig-dev zstd tzdata \
-  libgbm-dev libegl-dev libegl-mesa0 libgl1-mesa-dri
-```
-
-Fontconfig で選べるフォントが少なくとも１つ必要です。ゲスト用には、起動中のカーネルに対応するインストール済みイメージとモジュールを使用します。
-
-```sh
-make test-qemu
-```
-
-既定では 2D virtio-vga 上で Mesa のソフトウェア GLES を使います。CPU 描画を試す場合は `make test-qemu GREETER_QEMU_RENDERER=cpu` を実行します。
-
-GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示されます。矢印キーで候補や欄を変え、パスワード入力に合わせて `*` が増えることを確認できます。デモ用パスワードは `demo` です。終了後に Enter でプレビューを再実行でき、ウィンドウを閉じると VM が終了します。
-
-QEMU で設定を試すには、TOML ファイルをゲストに渡します。
-
-```sh
-make config.toml
-cp config.toml preview.toml
-# preview.toml を編集
-make test-qemu GREETER_QEMU_CONFIG=preview.toml
-```
-
-デモのセッション ID は `hyprland` と `sway` です。
-
-ゲストの時計は既定でホストの `/etc/localtime` を使います。別のタイムゾーンを試す場合は `GREETER_QEMU_TIMEZONE` に IANA 名を指定します。
-
-```sh
-make test-qemu GREETER_QEMU_TIMEZONE=Asia/Tokyo
-```
-
-Hyprland でフォーカス中の出力の解像度を使う場合は、`hyprctl` と `jq` が使える環境で専用ターゲットを実行します。
-
-```sh
-make test-qemu-hyprland
-```
-
-通常の `make test-qemu` はゲスト解像度の指定なしで起動します。明示する場合は次のように指定します。
-
-```sh
-make test-qemu GREETER_QEMU_RESOLUTION=1920x1200
-```
-
-ゲストはホストの有効な Fontconfig 設定を使います。システム設定とユーザー設定、および TOML の `font`（既定は `monospace`）の候補フォントと、ホストの Nerd Fonts を initramfs に同梱します。ホストで別のフォントや設定を試す場合は、TOML の `font` やホストの `FONTCONFIG_FILE` を変更できます。ゲストが選んだフォントは起動元のターミナルに表示されます。
-
-VM はディスクイメージやネットワークを使わず、`target/qemu/` に生成した initramfs から起動します。ホストの greetd 設定は使いません。KVM が利用できない環境では QEMU のソフトウェアエミュレーションに切り替わります。
-
-- QEMU を開かずに生成する場合は `make test-qemu QEMU_ARGS=--build-only`。
-- 別のインストール済みカーネルを使う場合は `GREETER_QEMU_KVER` にモジュールのバージョンを指定します。カーネルイメージはモジュールディレクトリの `vmlinuz` と `/boot/vmlinuz-<バージョン>` から探します。別の場所にある場合や読み取り権限がない場合は、同じバージョンの読み取り可能なイメージを `GREETER_QEMU_KERNEL` で指定します。
-
-## TUI 版と比較する
-
-両方のバイナリを残すには、ブランチごとにビルド先を分けます。
-
-```sh
-git switch --detach 17ccb31
-cargo build --release --target-dir target/tui
-git switch main
-cargo build --release --target-dir target/drm
-```
-
-同じ Linux VT で `./target/tui/release/greeter-rust --preview` と `./target/drm/release/drmgreet --preview` を順に実行できます。デモログイン後または Ctrl-C で終了します。
-
-## greetd から起動する
-
-ビルドしてから `/usr/bin/drmgreet` にインストールします。`make install` は必要に応じてビルドと設定テンプレートの生成を行います。
-
-```sh
-make
-sudo make install
-```
-
-`make install` は `/usr/lib/tmpfiles.d/drmgreet.conf` に定義を配置します。systemd は起動時に、定義に従って `/var/cache/drmgreet` を `greeter` 所有で作成します。再起動前に適用する場合は、`greeter` アカウントがある状態で次を実行します。
-
-```sh
-sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
-```
-
-バイナリのインストール先は `PREFIX` で、テンプレートのデータディレクトリは `DATADIR` で変更できます。パッケージング用に一時ディレクトリへ配置する場合は `DESTDIR` を指定します。
-
-`make config.toml` は、バイナリの `--print-default-config` が標準出力に出す既定設定を、リポジトリ直下の `config.toml` に全項目をコメントアウトしたテンプレートとして保存します。`drm_device` と `session_dirs` には指定例を出力します。
-
-drmgreet は `/etc/drmgreet/config.toml` を読み込みます。ファイルや項目を省略すると既定値を使います。インストールしたテンプレートを基に設定するには、初回のみ以下を実行します。
-
-```sh
-sudo install -D -m 0644 /usr/share/drmgreet/config.toml /etc/drmgreet/config.toml
-sudoedit /etc/drmgreet/config.toml
-```
-
-以前に環境変数で指定していた値は TOML に移してください。保存先を変更する場合は `state` を指定し、その親ディレクトリを `greeter` ユーザーが書き込めるようにします。以下は `/etc/greetd/config.toml` の例です。
-
-```toml
-[terminal]
-vt = 1
-
-[default_session]
-command = "/usr/bin/drmgreet"
-user = "greeter"
-```
-
-| TOML キー | 既定値・動作 |
-| --- | --- |
-| `drm_device` | DRM デバイスを指定する場合のパス。例は `/dev/dri/card1`。既定では接続中の出力を持つカードを探します。 |
-| `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
-| `greeting` | `Welcome back!` |
-| `show_startup_time` | `false`。初回の DRM 描画要求が完了するまでの時間を表示するには `true` にします。 |
-| `time_format` | `%F %R`。秒も表示する場合は `%F %T` |
-| `default_session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
-| `session_dirs` | Wayland の `.desktop` を探すディレクトリの文字列の配列。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
-| `state` | 状態ファイルのパス。既定は `/var/cache/drmgreet/state.json`。 |
-
-`.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
-
-CJK と Nerd Fonts を使うには、対応するフォントをシステムに入れてください。Arch Linux では `noto-fonts-cjk` と `ttf-nerd-fonts-symbols` が候補です。Nerd Fonts の補助私用領域（BMP 外）も描画できます。
-
-## AUR パッケージの更新
-
-Arch Linux 上の `make aur` は `PKGBUILD` と `.SRCINFO` を生成し、`aur:greetd-drmgreet-git.git` を一時ディレクトリに clone して、変更をコミット・push します。`aur` は AUR の SSH ホスト別名です。AUR の書き込み権限と Git のコミット名義が必要です。
-
-```sh
-git fetch origin main
-make aur
-```
-
-`greetd-drmgreet-git` は GitHub の `main` をビルドします。ソースのコミットが進んで `pkgver` だけが変わった場合は push を省きます。パッケージ定義に変更があり、既存の `pkgver` と同じ場合は `pkgrel` を増やします。
-
-公開せずに生成する場合は `make aur-files` を使います。既定の出力先は `target/aur/greetd-drmgreet-git/`、初期バージョンの参照先は `origin/main` です。`AUR_DIR`、`AUR_REF`、`AUR_REMOTE` で出力先、Git 参照、公開先を指定できます。
-
-## 操作
-
-セッション、ユーザー、パスワードの順に、画面中央に３つの欄が並びます。空欄の名前は薄く表示され、入力すると値に置き換わります。各欄の文字はピクセル単位で中央揃えにし、選択中の欄を `> … <` で囲みます。左右の印の外端間は通常 440 ピクセルで、長い値は文字幅に合わせて広げます。
-
-- 上下矢印、Tab、Shift-Tab で欄を切り替えます。Ctrl-S でセッション欄に移動できます。
-- セッション欄とユーザー欄では左右矢印で候補を切り替え、Enter で次の欄へ進みます。ユーザー欄は手入力もできます。
-- ユーザーを選ぶ前でもパスワード欄に入力できます。入力はマスクされ、ユーザーとセッションが決まったあと、パスワード欄で Enter を押すと送信されます。失敗した場合は Enter で再試行します。Esc でユーザー欄へ戻り、Ctrl-C で終了します。
-
-この実装は Linux VT のキーマップで入力を受け取り、VT の切り替え時に DRM master を解放・再取得します。実際の出力と Hyprland への引き渡しには DRM デバイスが見える実機での確認が必要です。
+1. Install
+	- Arch Linux (AUR)
+		```sh
+		yay -S greetd-drmgreet-git
+		```
+	- Build (MakeFile)
+		```sh
+		sudo make install
+		```
+1. Edit `/etc/greetd/config.toml`
+	```toml
+		command="drmgreet"
+	```
+1. (Optional) Edit `/etc/drmgreet/config.toml`
+	> Template at `/usr/share/drmgreet/config.toml`
+1. Enable greetd
+	```sh
+	systemctl enable greetd
+	```

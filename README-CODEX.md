@@ -1,0 +1,175 @@
+# drmgreet
+
+drmgreet renders directly to DRM/KMS on a Linux virtual console using OpenGL ES 3.0 with EGL and GBM. It uses `ab_glyph` to rasterize the glyphs it needs from fonts resolved by Fontconfig, then composites them using a monochrome GPU atlas. When input or another event changes the screen, a KMS page flip presents the new frame.
+
+Set `show_startup_time = true` in `config.toml` to show `Startup: … ms` in the bottom-left corner. The value measures the time from process start until the first DRM drawing request completes.
+
+## Build
+
+Run this from the repository root. The build requires `make`, Cargo, `pkg-config`, Fontconfig, and drivers that provide EGL and GBM, such as Mesa. On Arch Linux, use `mesa` and `libglvnd`. At runtime, drmgreet requires `getent`, `date`, `libfontconfig`, and system fonts.
+
+```sh
+make
+```
+
+The executable is `target/release/drmgreet`.
+
+## Try it in a virtual console
+
+Press a shortcut such as Ctrl+Alt+F2 to switch to an unused Linux virtual console, log in, and run the following from the repository root. DRM output is only visible on the virtual console. The user running drmgreet needs read and write access to the relevant `/dev/dri/card*` device and must be able to acquire DRM master on that card at startup.
+
+```sh
+./target/release/drmgreet --preview
+```
+
+In the user field, use the left and right arrow keys to select `demo` or `guest`, then press Enter to move to the password field. Enter `demo` as the password and press Enter to log in. Enter a different password to test the retry behavior. Preview mode uses demo users and sessions. It skips the greetd connection, actual session startup, and login history reads and writes.
+
+## Test with QEMU on Wayland
+
+You need an x86_64 Linux host, Python 3.11 or later, and a Rust toolchain. The initramfs is assembled from the host's kernel modules and libraries.
+
+```sh
+sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga busybox cpio kmod fontconfig zstd tzdata mesa libglvnd python pkgconf
+```
+
+On Arch Linux, `qemu-desktop` includes all four QEMU packages listed above. For Ubuntu 24.04, install the following packages:
+
+```sh
+sudo apt install build-essential pkg-config python3 qemu-system-x86 qemu-system-gui \
+  busybox-static cpio kmod fontconfig libfontconfig-dev zstd tzdata \
+  libgbm-dev libegl-dev libegl-mesa0 libgl1-mesa-dri
+```
+
+At least one font must be available through Fontconfig. The guest uses the installed kernel image and modules that match the running host kernel.
+
+```sh
+make test-qemu
+```
+
+The default uses Mesa software GLES with a 2D virtio-vga device. To try CPU rendering, run `make test-qemu GREETER_QEMU_RENDERER=cpu`.
+
+The DRM preview appears on the guest's VT1 in a GTK window. Use the arrow keys to change fields or cycle through options. Each character typed in the password field adds an asterisk. The demo password is `demo`. After exiting the preview, press Enter to run it again. Close the window to stop the VM.
+
+To try a configuration in QEMU, pass a TOML file to the guest.
+
+```sh
+make config.toml
+cp config.toml preview.toml
+# Edit preview.toml
+make test-qemu GREETER_QEMU_CONFIG=preview.toml
+```
+
+The demo session IDs are `hyprland` and `sway`.
+
+The guest clock uses the host's `/etc/localtime` by default. To try a different time zone, set `GREETER_QEMU_TIMEZONE` to an IANA time zone name.
+
+```sh
+make test-qemu GREETER_QEMU_TIMEZONE=Asia/Tokyo
+```
+
+To use the resolution of the focused output in Hyprland, run this target with `hyprctl` and `jq` available.
+
+```sh
+make test-qemu-hyprland
+```
+
+By default, `make test-qemu` leaves the guest resolution unspecified. To set it explicitly, run the following.
+
+```sh
+make test-qemu GREETER_QEMU_RESOLUTION=1920x1200
+```
+
+The guest uses the host's active Fontconfig settings. The initramfs includes system and user settings, candidate fonts for the TOML `font` pattern (default `monospace`), and Nerd Fonts installed on the host. To try a different font or configuration, change `font` in the TOML file or set `FONTCONFIG_FILE` on the host. The terminal that launched QEMU shows which font the guest selected.
+
+The VM boots from the initramfs generated in `target/qemu/`. It runs without a disk image or network connection and runs independently of the host’s greetd settings. QEMU falls back to software emulation when KVM is unavailable.
+
+- To generate the initramfs without opening QEMU, run `make test-qemu QEMU_ARGS=--build-only`.
+- To use another installed kernel, set `GREETER_QEMU_KVER` to its module version. The script looks for `vmlinuz` in the module directory and for `/boot/vmlinuz-<version>`. If the image is elsewhere or unreadable, set `GREETER_QEMU_KERNEL` to a readable image of the same version.
+
+## Compare with the TUI version
+
+Use separate build directories to keep both binaries.
+
+```sh
+git switch --detach 17ccb31
+cargo build --release --target-dir target/tui
+git switch main
+cargo build --release --target-dir target/drm
+```
+
+On the same Linux VT, run `./target/tui/release/greeter-rust --preview` and then `./target/drm/release/drmgreet --preview`. Each preview exits after a successful demo login or when you press Ctrl-C.
+
+## Run from greetd
+
+Build drmgreet and install it to `/usr/bin/drmgreet`. The `make install` target builds the executable and generates the configuration template as needed.
+
+```sh
+make
+sudo make install
+```
+
+`make install` places the tmpfiles definition at `/usr/lib/tmpfiles.d/drmgreet.conf`. At boot, systemd uses it to create `/var/cache/drmgreet` with `greeter` as its owner. To apply the definition before rebooting, run the following once the `greeter` account exists.
+
+```sh
+sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
+```
+
+Use `PREFIX` to change the binary installation prefix and `DATADIR` to change the template's data directory. Use `DESTDIR` to stage files in a temporary directory for packaging.
+
+`make config.toml` takes the built-in settings printed by `--print-default-config` and saves a fully commented template as `config.toml` at the repository root. The template includes example values for `drm_device` and `session_dirs`.
+
+drmgreet reads `/etc/drmgreet/config.toml`. If the file or any setting is omitted, drmgreet uses the defaults. To start from the installed template, run the following once.
+
+```sh
+sudo install -D -m 0644 /usr/share/drmgreet/config.toml /etc/drmgreet/config.toml
+sudoedit /etc/drmgreet/config.toml
+```
+
+Move any settings you previously supplied through environment variables into the TOML file. To change the history file location, set `state` and give the `greeter` user write access to its parent directory. Here is an example `/etc/greetd/config.toml`.
+
+```toml
+[terminal]
+vt = 1
+
+[default_session]
+command = "/usr/bin/drmgreet"
+user = "greeter"
+```
+
+| TOML key | Default and behavior |
+| --- | --- |
+| `drm_device` | Path to a specific DRM device, such as `/dev/dri/card1`. By default, drmgreet looks for a card with a connected output. |
+| `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
+| `greeting` | `Welcome back!` |
+| `show_startup_time` | `false`. Set to `true` to show the time until the first DRM drawing request completes. |
+| `time_format` | `%F %R`. Use `%F %T` to include seconds. |
+| `default_session` | `hyprland`. Use the `.desktop` filename without its extension. |
+| `session_dirs` | An array of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
+| `state` | Path to the state file. Defaults to `/var/cache/drmgreet/state.json`. |
+
+drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user.
+
+To use CJK and Nerd Fonts glyphs, install fonts that include them. On Arch Linux, examples include `noto-fonts-cjk` and `ttf-nerd-fonts-symbols`. drmgreet can also render Nerd Fonts glyphs from supplementary private-use areas outside the Basic Multilingual Plane (BMP).
+
+## Update the AUR package
+
+On Arch Linux, `make aur` generates `PKGBUILD` and `.SRCINFO`, clones `aur:greetd-drmgreet-git.git` into a temporary directory, and commits and pushes the changes. Here, `aur` is the SSH host alias for the AUR. You need write access to the AUR repository and a configured Git commit identity.
+
+```sh
+git fetch origin main
+make aur
+```
+
+`greetd-drmgreet-git` builds from GitHub's `main` branch. If new source commits only change `pkgver`, the target skips the push. If the package definition changes while `pkgver` stays the same, the target increments `pkgrel`.
+
+Use `make aur-files` to generate the files without publishing. The default output directory is `target/aur/greetd-drmgreet-git/`, and the initial package version is derived from `origin/main`. Use `AUR_DIR` to change the output directory, `AUR_REF` to select a Git reference, and `AUR_REMOTE` to change the publication destination.
+
+## Controls
+
+Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered to the pixel, and the focused field is framed by `> … <`. The distance between the outer edges of the markers is normally 440 pixels and expands to accommodate longer values.
+
+- Use Up, Down, Tab, or Shift-Tab to move between fields. Ctrl-S jumps to the session field.
+- In the session and user fields, use Left and Right to cycle through the options. Press Enter to advance to the next field. You can also type the username directly.
+- You can start typing a masked password before selecting a user. Once the user and session are set, press Enter in the password field to submit it. If login fails, press Enter to try again. Press Esc to return to the user field or Ctrl-C to exit.
+
+drmgreet uses the Linux VT keymap for input and releases or reacquires DRM master when switching VTs. Verify physical display output and the handoff to Hyprland on a machine with an accessible DRM device.
