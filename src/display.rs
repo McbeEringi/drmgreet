@@ -1,6 +1,7 @@
 #[cfg(feature = "gles")]
 use crate::gles::Renderer;
 use crate::{
+    hotplug::Monitor,
     text::{Canvas, Fonts, Target},
     vt::Vt,
     Result,
@@ -20,12 +21,13 @@ use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     fs::{self, File},
     io,
-    os::fd::{AsFd, BorrowedFd},
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::fs::MetadataExt,
+    },
     path::Path,
     time::{Duration, Instant},
 };
-
-const OUTPUT_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 
 struct Card(File);
 
@@ -277,7 +279,8 @@ pub(crate) struct Display {
     renderer: Option<Renderer>,
     fonts: Fonts,
     active: bool,
-    last_output_check: Instant,
+    hotplug: Monitor,
+    card_device: libc::dev_t,
     needs_modeset: bool,
     // Restore the VT after releasing the DRM device.
     vt: Vt,
@@ -292,7 +295,9 @@ impl Display {
                 format!("DRM needs a controlling Linux text VT: {error}"),
             )
         })?;
+        let hotplug = Monitor::open()?;
         let (card, outputs) = open_card(device)?;
+        let card_device = card.0.metadata()?.rdev();
         let mut display = Self {
             card,
             outputs: Vec::new(),
@@ -300,7 +305,8 @@ impl Display {
             renderer: None,
             fonts,
             active: true,
-            last_output_check: Instant::now(),
+            hotplug,
+            card_device,
             needs_modeset: false,
             vt,
         };
@@ -357,8 +363,8 @@ impl Display {
             self.active = true;
             self.needs_modeset = !self.outputs.is_empty();
         }
-        if self.active && (acquired || self.last_output_check.elapsed() >= OUTPUT_CHECK_INTERVAL) {
-            self.last_output_check = Instant::now();
+        let outputs_changed = self.hotplug.changed(self.card_device)?;
+        if self.active && (acquired || outputs_changed) {
             self.configure(Output::find(&self.card)?)?;
         }
         Ok(self.active)

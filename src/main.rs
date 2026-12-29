@@ -4,6 +4,7 @@ mod font_match;
 mod form;
 #[cfg(feature = "gles")]
 mod gles;
+mod hotplug;
 mod ipc;
 mod login;
 mod screen;

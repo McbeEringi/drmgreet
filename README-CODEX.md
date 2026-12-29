@@ -2,7 +2,7 @@
 
 drmgreet renders directly to DRM/KMS on a Linux virtual console using OpenGL ES 3.0 with EGL and GBM. It uses `ab_glyph` to rasterize the glyphs it needs from fonts resolved by Fontconfig, then composites them using a monochrome GPU atlas. When input or another event changes the screen, a KMS page flip presents the new frame.
 
-The greeter displays the same form on each usable output of the selected DRM card, centered at each output’s resolution. It checks for output changes while the greeter is visible and when its VT becomes active again.
+The greeter displays the same form on each usable output of the selected DRM card, centered at each output’s resolution. It updates the outputs on DRM hotplug events and checks them again when its VT becomes active.
 
 Set `show_startup_time = true` in `config.toml` to show `Startup: … ms` in the bottom-left corner. The value measures the time from process start until the first DRM drawing request completes.
 
