@@ -7,10 +7,11 @@ DESTDIR ?=
 QEMU_ARGS ?=
 AUR_DIR ?= target/aur/drmgreet-git
 AUR_REF ?= origin/main
+AUR_REMOTE ?= aur:drmgreet-git.git
 
 BINARY := target/release/drmgreet
 
-.PHONY: all test-qemu test-qemu-hyprland install aur
+.PHONY: all test-qemu test-qemu-hyprland install aur aur-files
 
 all: build
 
@@ -42,8 +43,11 @@ install: build config.toml
 	install -D -m 0644 config.toml "$(DESTDIR)$(DATADIR)/drmgreet/config.toml"
 	install -D -m 0644 drmgreet.tmpfiles "$(DESTDIR)$(TMPFILESDIR)/drmgreet.conf"
 
-aur:
-	@command -v makepkg >/dev/null || { printf '%s\n' 'make aur requires makepkg.' >&2; exit 1; }
+aur: aur-files
+	bash packaging/aur/publish.sh "$(AUR_REMOTE)" "$(AUR_DIR)/PKGBUILD"
+
+aur-files:
+	@command -v makepkg >/dev/null || { printf '%s\n' 'make aur-files requires makepkg.' >&2; exit 1; }
 	@revision=$$(git rev-list --count "$(AUR_REF)") && commit=$$(git rev-parse --short=12 "$(AUR_REF)") && \
 	  mkdir -p -- "$(AUR_DIR)" && \
 	  sed "s/@PKGVER@/r$$revision.g$$commit/" packaging/aur/PKGBUILD.in > "$(AUR_DIR)/PKGBUILD" && \
