@@ -20,10 +20,13 @@ $(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs)
 test-qemu:
 	./scripts/test-qemu.sh $(QEMU_ARGS)
 
-config.toml: $(BINARY)
-	@tmp=$$(mktemp "$@.XXXXXXXX") && \
-	  trap 'rm -f -- "$$tmp"' EXIT && \
-	  "$(BINARY)" --print-default-config > "$$tmp" && chmod 0644 "$$tmp" && mv -f -- "$$tmp" "$@"
+config.toml: $(BINARY) Makefile
+	@config=$$("$(BINARY)" --print-default-config) && { \
+	  printf '%s\n' '# Copy this template to /etc/drmgreet/config.toml.' \
+	    '# Uncomment and edit only the settings you want to override.' \
+	    '# Unset drm_device and session_dirs use automatic discovery. The values below are examples.' ''; \
+	  printf '%s\n' "$$config" | sed 's/^/# /'; \
+	} > "$@"
 
 install: build config.toml
 	install -D -m 0755 "$(BINARY)" "$(DESTDIR)$(BINDIR)/drmgreet"

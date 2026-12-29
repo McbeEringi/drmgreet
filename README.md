@@ -104,7 +104,7 @@ sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
 
 バイナリのインストール先は `PREFIX` で、テンプレートのデータディレクトリは `DATADIR` で変更できます。パッケージング用に一時ディレクトリへ配置する場合は `DESTDIR` を指定します。
 
-`make config.toml` は、バイナリの `--print-default-config` が標準出力に出す既定設定を、リポジトリ直下の `config.toml` に保存します。
+`make config.toml` は、バイナリの `--print-default-config` が標準出力に出す既定設定を、リポジトリ直下の `config.toml` に全項目をコメントアウトしたテンプレートとして保存します。`drm_device` と `session_dirs` には指定例を出力します。
 
 drmgreet は `/etc/drmgreet/config.toml` を読み込みます。ファイルや項目を省略すると既定値を使います。インストールしたテンプレートを基に設定するには、初回のみ以下を実行します。
 

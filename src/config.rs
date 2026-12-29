@@ -32,6 +32,19 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub(crate) fn default_config_toml() -> Result<String> {
+        // TOML has no null value, so show usable examples for optional settings.
+        let template = Self {
+            drm_device: Some("/dev/dri/card0".into()),
+            session_dirs: Some(vec![
+                "/usr/local/share/wayland-sessions".into(),
+                "/usr/share/wayland-sessions".into(),
+            ]),
+            ..Self::default()
+        };
+        Ok(toml::to_string_pretty(&template)?)
+    }
+
     pub(crate) fn load(preview: bool) -> Result<Self> {
         let mut settings: Self = match fs::read_to_string(CONFIG_PATH) {
             Ok(contents) => {
@@ -52,9 +65,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn template_matches_the_builtin_defaults() -> Result<()> {
-        let generated = toml::to_string_pretty(&Settings::default())?;
-        let template: Settings = toml::from_str(&generated)?;
+    fn template_includes_optional_fields_and_keeps_other_defaults() -> Result<()> {
+        let generated = Settings::default_config_toml()?;
+        let mut template: Settings = toml::from_str(&generated)?;
+        assert!(template.drm_device.take().is_some());
+        assert!(template.session_dirs.take().is_some());
         assert_eq!(template, Settings::default());
         Ok(())
     }

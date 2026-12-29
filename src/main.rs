@@ -71,7 +71,7 @@ fn main() {
 }
 
 fn print_default_config() -> Result<()> {
-    let config = toml::to_string_pretty(&Settings::default())?;
+    let config = Settings::default_config_toml()?;
     io::stdout().lock().write_all(config.as_bytes())?;
     Ok(())
 }
