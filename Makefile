@@ -18,7 +18,7 @@ $(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs)
 	$(CARGO) build --locked --release --target-dir target
 
 test-qemu:
-	./test-qemu.sh $(QEMU_ARGS)
+	./test-qemu.py $(QEMU_ARGS)
 
 config.toml: $(BINARY) Makefile
 	@config=$$("$(BINARY)" --print-default-config) && { \

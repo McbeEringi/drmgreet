@@ -26,10 +26,10 @@ Ctrl+Alt+F キーで空いている Linux の仮想コンソールへ移動し�
 
 ## Wayland 上で QEMU テスト
 
-Arch Linux の x86_64 ホスト向けです。必要な追加パッケージは次のとおりです。Cargo がすでに入っている環境では、今の Rust ツールチェーンを使えます。
+Arch Linux の x86_64 ホスト向けです。Python 3.11 以降が必要です。必要な追加パッケージは次のとおりです。Cargo がすでに入っている環境では、今の Rust ツールチェーンを使えます。
 
 ```sh
-sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga mkinitcpio fontconfig zstd tzdata mesa libglvnd
+sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga mkinitcpio fontconfig zstd tzdata mesa libglvnd python
 ```
 
 `qemu-desktop` を導入済みなら QEMU 関連の４つは揃っています。Fontconfig で選べるフォントが少なくとも１つ必要です。ゲスト用には、起動中のカーネルに対応するインストール済みイメージとモジュールを使用します。
@@ -42,7 +42,7 @@ make test-qemu
 
 GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示されます。矢印キーで候補や欄を変え、パスワード入力に合わせて `*` が増えることを確認できます。デモ用パスワードは `demo` です。終了後に Enter でプレビューを再実行でき、ウィンドウを閉じると VM が終了します。
 
-QEMU で設定を試すには、TOML ファイルをゲストに渡します。このオプションには Python 3.11 以降が必要です。
+QEMU で設定を試すには、TOML ファイルをゲストに渡します。
 
 ```sh
 make config.toml
@@ -59,7 +59,7 @@ make test-qemu GREETER_QEMU_CONFIG=preview.toml
 make test-qemu GREETER_QEMU_TIMEZONE=Asia/Tokyo time_format='%F %T %Z'
 ```
 
-Hyprland では `hyprctl` と `jq` が利用できれば、フォーカス中の出力の解像度をゲストに設定し、QEMU をウィンドウで開きます。表示後に全画面が必要なら、QEMU の表示メニューから切り替えられます。解像度を明示したい場合や、ほかのコンポジタを使う場合は次のように指定します。
+Hyprland では `hyprctl` が利用できれば、フォーカス中の出力の解像度をゲストに設定し、QEMU をウィンドウで開きます。表示後に全画面が必要なら、QEMU の表示メニューから切り替えられます。解像度を明示したい場合や、ほかのコンポジタを使う場合は次のように指定します。
 
 ```sh
 make test-qemu GREETER_QEMU_RESOLUTION=1920x1200
