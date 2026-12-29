@@ -8,7 +8,7 @@ QEMU_ARGS ?=
 
 BINARY := target/release/drmgreet
 
-.PHONY: all test-qemu install
+.PHONY: all test-qemu test-qemu-hyprland install
 
 all: build
 
@@ -19,6 +19,13 @@ $(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs)
 
 test-qemu:
 	./test-qemu.py $(QEMU_ARGS)
+
+test-qemu-hyprland:
+	@command -v hyprctl >/dev/null && command -v jq >/dev/null || { \
+	  printf '%s\n' 'test-qemu-hyprland requires hyprctl and jq.' >&2; exit 1; \
+	}
+	@resolution=$$(hyprctl -j monitors | jq -er 'map(select(.focused))[0] // .[0] // empty | "\(.width)x\(.height)"') && \
+	  GREETER_QEMU_RESOLUTION="$$resolution" ./test-qemu.py $(QEMU_ARGS)
 
 config.toml: $(BINARY) Makefile
 	@config=$$("$(BINARY)" --print-default-config) && { \

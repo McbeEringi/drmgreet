@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Build and boot the DRM greeter demo with a disposable Arch initramfs."""
+"""Build and boot the DRM greeter demo with a disposable Linux initramfs."""
 
 import argparse
-import json
 import os
 from pathlib import Path
 import re
@@ -61,74 +60,16 @@ while :; do
 done
 '''
 
-HOOK = r'''build() {
-    add_binary "$GREETER_QEMU_BUSYBOX" /usr/bin/busybox
-    add_symlink /usr/bin/sh busybox
-    add_symlink /usr/bin/poweroff busybox
-    add_symlink /usr/bin/sleep busybox
-    add_binary mount
-    add_binary setsid
-    add_binary kmod
-    add_symlink /usr/bin/modprobe kmod
-    add_binary fc-match
-    add_binary date
-    add_binary "$GREETER_QEMU_BINARY" /usr/bin/drmgreet
-    if [[ "$GREETER_QEMU_RENDERER" == gles ]]; then
-        # These drivers are loaded dynamically and do not appear in drmgreet's ldd output.
-        add_file "$GREETER_QEMU_PAYLOAD/software-gles" /etc/drmgreet-software-gles
-        add_file /usr/share/glvnd/egl_vendor.d/50_mesa.json
-        local driver
-        for driver in /usr/lib/libEGL_mesa.so.0 /usr/lib/gbm/dri_gbm.so \
-            /usr/lib/dri/{kms_swrast,swrast}_dri.so /usr/lib/libgallium-*.so; do
-            [[ -f "$driver" ]] || continue
-            add_binary "$driver" || return 1
-        done
-    fi
-    add_file "$GREETER_QEMU_PAYLOAD/init" /drmgreet-init 755
-    add_file "$GREETER_QEMU_PAYLOAD/font-env" /etc/drmgreet-font-env
-    add_file "$GREETER_QEMU_PAYLOAD/font-pattern" /etc/drmgreet-font-pattern
-    if [[ -f "$GREETER_QEMU_PAYLOAD/config.toml" ]]; then
-        add_file "$GREETER_QEMU_PAYLOAD/config.toml" /etc/drmgreet/config.toml 644
-    fi
-    add_file "$GREETER_QEMU_LOCALTIME" /etc/localtime 644
-    local file
-    while IFS= read -r file; do
-        [[ "$file" == /* && -f "$file" ]] || return 1
-        add_file "$(realpath -e -- "$file")" "$file" 644 || return 1
-    done < "$GREETER_QEMU_PAYLOAD/font-files"
-    add_dir "$GREETER_QEMU_HOST_CWD"
-    add_dir /var/cache/fontconfig
-}
-'''
-
-CONFIG = r'''MODULES=(virtio_pci virtio_gpu i8042 atkbd)
-BINARIES=()
-FILES=()
-HOOKS=(drmgreet-qemu)
-'''
+MODULES = ("virtio_pci", "virtio_gpu", "i8042", "atkbd")
 
 
 def video_options():
-    resolution = os.environ.get("GREETER_QEMU_RESOLUTION") or "auto"
-    if resolution == "auto":
-        resolution = "default"
-        if shutil.which("hyprctl"):
-            try:
-                output = subprocess.check_output(
-                    ["hyprctl", "-j", "monitors"], stderr=subprocess.DEVNULL
-                )
-                monitors = json.loads(output)
-                if isinstance(monitors, list) and monitors:
-                    monitor = next((m for m in monitors if m.get("focused")), monitors[0])
-                    resolution = f"{monitor['width']}x{monitor['height']}"
-            except (subprocess.CalledProcessError, ValueError, TypeError, KeyError, AttributeError):
-                pass
-
+    resolution = os.environ.get("GREETER_QEMU_RESOLUTION") or "default"
     if resolution == "default":
         return "virtio-vga", ""
     match = re.fullmatch(r"([1-9][0-9]{0,3})x([1-9][0-9]{0,3})", resolution)
     if not match:
-        raise ValueError("GREETER_QEMU_RESOLUTION must be auto, default, or WIDTHxHEIGHT")
+        raise ValueError("GREETER_QEMU_RESOLUTION must be default or WIDTHxHEIGHT")
     width, height = match.groups()
     return f"virtio-vga,xres={width},yres={height}", f" video=Virtual-1:{resolution}"
 
@@ -192,6 +133,108 @@ def prepare_fonts(work):
     (work / "font-pattern").write_text(pattern)
 
 
+def copy_into(guest, source, destination=None):
+    target = guest / str(destination or source).lstrip("/")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
+        shutil.copy2(source, target)
+
+
+def add_binary(guest, source, destination=None):
+    copy_into(guest, source, destination)
+    result = subprocess.run(
+        ["ldd", source], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    if result.returncode and not any(
+        message in result.stdout for message in ("not a dynamic executable", "statically linked")
+    ):
+        raise ValueError(f"cannot find dependencies of {source}: {result.stdout.strip()}")
+    for line in result.stdout.splitlines():
+        name, arrow, location = line.strip().partition(" => ")
+        dependency = (location if arrow else name).split(" (", 1)[0]
+        if dependency == "not found":
+            raise ValueError(f"missing library {name} required by {source}")
+        if dependency.startswith("/"):
+            source = Path(dependency)
+            copy_into(guest, source)
+            if arrow and name.startswith("/"):
+                # The ELF interpreter may be listed as an absolute alias.
+                copy_into(guest, source, name)
+
+
+def add_modules(guest, version):
+    module_dir = Path("/lib/modules") / version
+    for name in ("modules.builtin", "modules.builtin.modinfo", "modules.order"):
+        path = module_dir / name
+        if path.is_file():
+            copy_into(guest, path)
+    for driver in MODULES:
+        output = subprocess.check_output(
+            ["modprobe", "--set-version", version, "--show-depends", driver], text=True,
+        )
+        for line in output.splitlines():
+            if line.startswith("insmod "):
+                source = Path(line.split()[1])
+                path = source.resolve().relative_to(module_dir.resolve())
+                copy_into(guest, source, module_dir / path)
+    subprocess.run(["depmod", "-b", guest, version], check=True)
+
+
+def add_mesa(guest):
+    vendor = Path("/usr/share/glvnd/egl_vendor.d/50_mesa.json")
+    library_cache = subprocess.check_output(["ldconfig", "-p"], text=True)
+    drivers = [
+        Path(line.rsplit(" => ", 1)[1]) for line in library_cache.splitlines()
+        if line.strip().startswith("libEGL_mesa.so.0 ") and "x86-64" in line and " => " in line
+    ]
+    if not vendor.is_file() or not drivers:
+        raise ValueError("Mesa EGL and its GLVND vendor configuration are required for GLES")
+    egl = drivers[0]
+    driver_dir = egl.resolve().parent
+    software = driver_dir / "dri/kms_swrast_dri.so"
+    if not software.is_file():
+        raise ValueError(f"missing Mesa software KMS driver: {software}")
+    copy_into(guest, vendor)
+    for path in (egl, software, software.with_name("swrast_dri.so"), driver_dir / "gbm/dri_gbm.so"):
+        if path.is_file():
+            add_binary(guest, path)
+    # Some Mesa builds load libgallium dynamically from the DRI shim.
+    for path in driver_dir.glob("libgallium-*.so"):
+        add_binary(guest, path)
+
+
+def populate_guest(work, guest, binary, renderer, version, busybox, localtime):
+    prepare_fonts(work)
+    for relative in ("proc", "sys", "dev", "var/cache/fontconfig", os.getcwd().lstrip("/")):
+        (guest / relative).mkdir(parents=True, exist_ok=True)
+    for name in ("mount", "setsid", "fc-match", "date", "kmod"):
+        add_binary(guest, Path(shutil.which(name)), f"/usr/bin/{name}")
+    add_binary(guest, busybox, "/usr/bin/busybox")
+    add_binary(guest, binary, "/usr/bin/drmgreet")
+    for name in ("sh", "poweroff", "sleep"):
+        (guest / "usr/bin" / name).symlink_to("busybox")
+    (guest / "usr/bin/modprobe").symlink_to("kmod")
+    (guest / "bin").symlink_to("usr/bin")
+    add_modules(guest, version)
+    if renderer == "gles":
+        add_mesa(guest)
+    copy_into(guest, localtime, "/etc/localtime")
+    if renderer == "gles":
+        (guest / "etc/drmgreet-software-gles").touch()
+    for name in ("font-env", "font-pattern"):
+        copy_into(guest, work / name, f"/etc/drmgreet-{name}")
+    if (work / "config.toml").exists():
+        copy_into(guest, work / "config.toml", "/etc/drmgreet/config.toml")
+    for file in (work / "font-files").read_text().splitlines():
+        path = Path(file)
+        if not path.is_absolute():
+            raise ValueError(f"Fontconfig returned a relative path: {file}")
+        copy_into(guest, path)
+    (guest / "drmgreet-init").write_text(GUEST_INIT)
+    (guest / "drmgreet-init").chmod(0o755)
+
+
 def build_image(root, output, renderer, kernel_version, busybox, localtime):
     cargo_target = output / "cargo"
     features = ["--no-default-features"]
@@ -207,28 +250,20 @@ def build_image(root, output, renderer, kernel_version, busybox, localtime):
     image = output / "drmgreet-initramfs.img"
     with tempfile.TemporaryDirectory(prefix="build.", dir=output) as directory:
         work = Path(directory)
-        prepare_fonts(work)
-        (work / "software-gles").touch()
-        (work / "init").write_text(GUEST_INIT)
-        (work / "init").chmod(0o755)
-        (work / "install").mkdir()
-        (work / "install/drmgreet-qemu").write_text(HOOK)
-        (work / "mkinitcpio.conf").write_text(CONFIG)
-        env = {
-            **os.environ,
-            "GREETER_QEMU_PAYLOAD": str(work),
-            "GREETER_QEMU_RENDERER": renderer,
-            "GREETER_QEMU_BINARY": str(cargo_target / "release/drmgreet"),
-            "GREETER_QEMU_BUSYBOX": str(busybox),
-            "GREETER_QEMU_HOST_CWD": os.getcwd(),
-            "GREETER_QEMU_LOCALTIME": str(localtime),
-        }
-        subprocess.run(
-            ["mkinitcpio", "-k", kernel_version, "-D", work, "-c", work / "mkinitcpio.conf",
-             "--nopost", "-z", "zstd", "-g", work / "initramfs.img"],
-            env=env, check=True,
-        )
-        (work / "initramfs.img").replace(image)
+        guest = work / "root"
+        populate_guest(work, guest, cargo_target / "release/drmgreet",
+                       renderer, kernel_version, busybox, localtime)
+        names = b"".join(os.fsencode(path.relative_to(guest)) + b"\0"
+                         for path in sorted(guest.rglob("*")))
+        archive = work / "initramfs.cpio"
+        with archive.open("wb") as stream:
+            subprocess.run(
+                ["cpio", "--quiet", "--null", "-o", "-H", "newc", "--owner=0:0"],
+                cwd=guest, input=names, stdout=stream, check=True,
+            )
+        compressed = work / "initramfs.img"
+        subprocess.run(["zstd", "-q", archive, "-o", compressed], check=True)
+        compressed.replace(image)
     return image
 
 
@@ -239,7 +274,7 @@ def main():
         epilog="""Environment:
   GREETER_QEMU_KERNEL      Kernel image (default: matching installed kernel).
   GREETER_QEMU_KVER        Installed module version (default: uname -r).
-  GREETER_QEMU_RESOLUTION  auto (Hyprland), default (windowed), or WIDTHxHEIGHT.
+  GREETER_QEMU_RESOLUTION  default (windowed) or WIDTHxHEIGHT.
   GREETER_QEMU_TIMEZONE    IANA time zone (default: host /etc/localtime).
   GREETER_QEMU_RENDERER    gles (default, software OpenGL ES) or cpu.
   GREETER_QEMU_CONFIG      TOML file to install as /etc/drmgreet/config.toml in the guest.""",
@@ -250,7 +285,8 @@ def main():
     host = os.uname()
     if host.machine != "x86_64":
         raise ValueError("this script requires an x86_64 host")
-    tools = ["cargo", "mkinitcpio", "setsid", "mount", "kmod", "fc-conflist", "fc-match", "fc-list", "date", "zstd"]
+    tools = ["cargo", "cpio", "depmod", "modprobe", "ldd", "setsid", "mount", "kmod",
+             "fc-conflist", "fc-match", "fc-list", "date", "zstd"]
     if not args.build_only:
         tools.append("qemu-system-x86_64")
     for tool in tools:
@@ -260,23 +296,25 @@ def main():
     renderer = os.environ.get("GREETER_QEMU_RENDERER") or "gles"
     if renderer not in ("cpu", "gles"):
         raise ValueError("GREETER_QEMU_RENDERER must be cpu or gles")
-    if renderer == "gles":
-        for file in (
-            "/usr/lib/libEGL_mesa.so.0", "/usr/lib/dri/kms_swrast_dri.so",
-            "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
-        ):
-            if not os.access(file, os.R_OK):
-                raise ValueError(f"missing Mesa component: {file} (install mesa and libglvnd)")
+    if renderer == "gles" and not shutil.which("ldconfig"):
+        raise ValueError("missing command: ldconfig")
     kernel_version = os.environ.get("GREETER_QEMU_KVER") or host.release
-    modules = Path("/usr/lib/modules") / kernel_version
-    kernel = Path(os.environ.get("GREETER_QEMU_KERNEL") or modules / "vmlinuz")
-    if not os.access(kernel, os.R_OK):
-        raise ValueError(f"kernel image not readable: {kernel}")
+    modules = Path("/lib/modules") / kernel_version
     if not modules.is_dir():
         raise ValueError(f"modules not found for {kernel_version}")
-    busybox = Path("/usr/lib/initcpio/busybox")
-    if not os.access(busybox, os.X_OK):
-        raise ValueError("initramfs BusyBox not found (install mkinitcpio)")
+    candidates = (modules / "vmlinuz", Path("/boot") / f"vmlinuz-{kernel_version}")
+    override = os.environ.get("GREETER_QEMU_KERNEL")
+    kernel = Path(override) if override else next(
+        (path for path in candidates if os.access(path, os.R_OK)), candidates[-1]
+    )
+    if not os.access(kernel, os.R_OK):
+        raise ValueError(f"kernel image not readable: {kernel} (set GREETER_QEMU_KERNEL to a readable image)")
+    busybox = next(
+        (Path(path) for path in (shutil.which("busybox"), "/usr/lib/initcpio/busybox")
+         if path and os.access(path, os.X_OK)), None
+    )
+    if busybox is None:
+        raise ValueError("BusyBox not found (install busybox-static or busybox)")
     if not args.build_only:
         device, video_arg = video_options()
 

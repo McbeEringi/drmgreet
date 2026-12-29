@@ -26,13 +26,21 @@ Ctrl+Alt+F キーで空いている Linux の仮想コンソールへ移動し�
 
 ## Wayland 上で QEMU テスト
 
-Arch Linux の x86_64 ホスト向けです。Python 3.11 以降が必要です。必要な追加パッケージは次のとおりです。Cargo がすでに入っている環境では、今の Rust ツールチェーンを使えます。
+x86_64 Linux と Python 3.11 以降、Rust ツールチェーンが必要です。initramfs はホストのカーネルモジュールとライブラリから組み立てます。
 
 ```sh
-sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga mkinitcpio fontconfig zstd tzdata mesa libglvnd python
+sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga busybox cpio kmod fontconfig zstd tzdata mesa libglvnd python pkgconf
 ```
 
-`qemu-desktop` を導入済みなら QEMU 関連の４つは揃っています。Fontconfig で選べるフォントが少なくとも１つ必要です。ゲスト用には、起動中のカーネルに対応するインストール済みイメージとモジュールを使用します。
+Arch Linux で `qemu-desktop` を導入済みなら QEMU 関連の４つは揃っています。Ubuntu 24.04 のパッケージ例は次のとおりです。
+
+```sh
+sudo apt install build-essential pkg-config python3 qemu-system-x86 qemu-system-gui \
+  busybox-static cpio kmod fontconfig libfontconfig-dev zstd tzdata \
+  libgbm-dev libegl-dev libegl-mesa0 libgl1-mesa-dri
+```
+
+Fontconfig で選べるフォントが少なくとも１つ必要です。ゲスト用には、起動中のカーネルに対応するインストール済みイメージとモジュールを使用します。
 
 ```sh
 make test-qemu
@@ -56,23 +64,27 @@ make test-qemu GREETER_QEMU_CONFIG=preview.toml
 ゲストの時計は既定でホストの `/etc/localtime` を使います。別のタイムゾーンを試す場合は `GREETER_QEMU_TIMEZONE` に IANA 名を指定します。
 
 ```sh
-make test-qemu GREETER_QEMU_TIMEZONE=Asia/Tokyo time_format='%F %T %Z'
+make test-qemu GREETER_QEMU_TIMEZONE=Asia/Tokyo
 ```
 
-Hyprland では `hyprctl` が利用できれば、フォーカス中の出力の解像度をゲストに設定し、QEMU をウィンドウで開きます。表示後に全画面が必要なら、QEMU の表示メニューから切り替えられます。解像度を明示したい場合や、ほかのコンポジタを使う場合は次のように指定します。
+Hyprland でフォーカス中の出力の解像度を使う場合は、`hyprctl` と `jq` が使える環境で専用ターゲットを実行します。
+
+```sh
+make test-qemu-hyprland
+```
+
+通常の `make test-qemu` はゲスト解像度の指定なしで起動します。明示する場合は次のように指定します。
 
 ```sh
 make test-qemu GREETER_QEMU_RESOLUTION=1920x1200
 ```
-
-`GREETER_QEMU_RESOLUTION=default` を指定するか、自動取得できなかった場合は、ゲストの解像度を明示せずに QEMU を起動します。
 
 ゲストはホストの有効な Fontconfig 設定を使います。システム設定とユーザー設定、および TOML の `font`（既定は `monospace`）の候補フォントと、ホストの Nerd Fonts を initramfs に同梱します。ホストで別のフォントや設定を試す場合は、TOML の `font` やホストの `FONTCONFIG_FILE` を変更できます。ゲストが選んだフォントは起動元のターミナルに表示されます。
 
 VM はディスクイメージやネットワークを使わず、`target/qemu/` に生成した initramfs から起動します。ホストの greetd 設定は使いません。KVM が利用できない環境では QEMU のソフトウェアエミュレーションに切り替わります。
 
 - QEMU を開かずに生成する場合は `make test-qemu QEMU_ARGS=--build-only`。
-- 別のインストール済みカーネルを使う場合は `GREETER_QEMU_KVER` にモジュールのバージョンを指定します。カーネルイメージの場所が異なる場合は `GREETER_QEMU_KERNEL` も指定します。
+- 別のインストール済みカーネルを使う場合は `GREETER_QEMU_KVER` にモジュールのバージョンを指定します。カーネルイメージはモジュールディレクトリの `vmlinuz` と `/boot/vmlinuz-<バージョン>` から探します。別の場所にある場合や読み取り権限がない場合は、同じバージョンの読み取り可能なイメージを `GREETER_QEMU_KERNEL` で指定します。
 
 ## TUI 版と比較する
 
