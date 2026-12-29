@@ -21,5 +21,5 @@ test-qemu:
 install:
 	@test -x "$(BINARY)" || { printf '%s\n' 'Run make to build the release binary before installing.' >&2; exit 1; }
 	install -D -m 0755 "$(BINARY)" "$(DESTDIR)$(BINDIR)/drmgreet"
-	install -D -m 0644 config.toml "$(DESTDIR)$(DATADIR)/drmgreet/config.toml"
-	install -D -m 0644 drmgreet.tmpfiles "$(DESTDIR)$(TMPFILESDIR)/drmgreet.conf"
+	install -D -m 0644 assets/config.toml "$(DESTDIR)$(DATADIR)/drmgreet/config.toml"
+	install -D -m 0644 assets/drmgreet.tmpfiles "$(DESTDIR)$(TMPFILESDIR)/drmgreet.conf"
