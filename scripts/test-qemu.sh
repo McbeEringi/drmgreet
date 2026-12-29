@@ -10,6 +10,7 @@ Build and boot the DRM greeter's demo in a disposable Arch kernel/initramfs.
   GREETER_QEMU_KERNEL      Path to vmlinuz (default: matching installed kernel).
   GREETER_QEMU_KVER        Installed module version (default: uname -r).
   GREETER_QEMU_RESOLUTION  auto (Hyprland), default (windowed), or WIDTHxHEIGHT.
+  GREETER_QEMU_TIMEZONE    IANA time zone (default: host /etc/localtime).
   GREETER_FONT             Host Fontconfig pattern (default: monospace).
   GREETER_GREETING         Greeting displayed by the guest.
   GREETER_TIME_FORMAT      Guest clock format.
@@ -68,6 +69,19 @@ kernel_version=${GREETER_QEMU_KVER:-$(uname -r)}
 kernel=${GREETER_QEMU_KERNEL:-/usr/lib/modules/$kernel_version/vmlinuz}
 [[ -r "$kernel" ]] || die "kernel image not readable: $kernel"
 [[ -d "/usr/lib/modules/$kernel_version" ]] || die "modules not found for $kernel_version"
+zoneinfo=/usr/share/zoneinfo
+if [[ -n "${GREETER_QEMU_TIMEZONE:-}" ]]; then
+    localtime=$(realpath -e -- "$zoneinfo/$GREETER_QEMU_TIMEZONE") ||
+        die "unknown time zone: $GREETER_QEMU_TIMEZONE"
+    [[ "$localtime" == "$zoneinfo/"* ]] || die "unknown time zone: $GREETER_QEMU_TIMEZONE"
+elif [[ -r /etc/localtime ]]; then
+    localtime=$(realpath -e -- /etc/localtime)
+else
+    localtime=$(realpath -e -- "$zoneinfo/UTC") || die 'install tzdata to use UTC'
+fi
+[[ -f "$localtime" && $(head -c 4 -- "$localtime") == TZif ]] ||
+    die "invalid time zone file: $localtime"
+
 busybox=/usr/lib/initcpio/busybox
 [[ -x "$busybox" ]] || die 'initramfs BusyBox not found (install mkinitcpio)'
 
@@ -82,6 +96,7 @@ export GREETER_QEMU_PAYLOAD="$work"
 export GREETER_QEMU_BINARY="$output/cargo/release/drmgreet"
 export GREETER_QEMU_BUSYBOX="$busybox"
 export GREETER_QEMU_HOST_CWD="$PWD"
+export GREETER_QEMU_LOCALTIME="$localtime"
 
 # Preserve absolute paths so Fontconfig's includes and font directories
 # resolve inside the guest the same way they do on the host.
@@ -176,6 +191,7 @@ build() {
     add_file "$GREETER_QEMU_PAYLOAD/init" /drmgreet-init 755
     add_file "$GREETER_QEMU_PAYLOAD/font-env" /etc/drmgreet-font-env
     add_file "$GREETER_QEMU_PAYLOAD/preview-env" /etc/drmgreet-preview-env
+    add_file "$GREETER_QEMU_LOCALTIME" /etc/localtime 644
     local file
     while IFS= read -r file; do
         [[ "$file" == /* && -f "$file" ]] || return 1
@@ -201,7 +217,7 @@ printf 'QEMU initramfs: %s\n' "$image"
 
 if ! "$build_only"; then
     qemu-system-x86_64 \
-        -machine q35,accel=kvm:tcg -m 512 \
+        -machine q35,accel=kvm:tcg -m 512 -rtc base=utc \
         -kernel "$kernel" -initrd "$image" \
         -append "$kernel_args" \
         -vga none -device "$video_device" -display gtk \
