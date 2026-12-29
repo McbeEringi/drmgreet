@@ -11,7 +11,7 @@ Build and boot the DRM greeter's demo in a disposable Arch kernel/initramfs.
   GREETER_QEMU_KVER        Installed module version (default: uname -r).
   GREETER_QEMU_RESOLUTION  auto (Hyprland), default (windowed), or WIDTHxHEIGHT.
   GREETER_QEMU_TIMEZONE    IANA time zone (default: host /etc/localtime).
-  GREETER_QEMU_RENDERER    cpu (default) or gles (software OpenGL ES).
+  GREETER_QEMU_RENDERER    gles (default, software OpenGL ES) or cpu.
   GREETER_FONT             Host Fontconfig pattern (default: monospace).
   GREETER_GREETING         Greeting displayed by the guest.
   GREETER_TIME_FORMAT      Guest clock format.
@@ -45,7 +45,7 @@ for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || die "missing command: $tool (see README.md)"
 done
 
-renderer=${GREETER_QEMU_RENDERER:-cpu}
+renderer=${GREETER_QEMU_RENDERER:-gles}
 cargo_features=(--no-default-features)
 memory=512
 case "$renderer" in

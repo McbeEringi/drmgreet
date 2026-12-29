@@ -1,35 +1,12 @@
 # drmgreet
 
-`main` は Linux の仮想コンソール上で DRM/KMS に直接描画します。描画は Fontconfig で解決したフォントから必要な字形だけを `ab_glyph` でラスタライズし、1 つの接続済み出力に XRGB8888 のバッファを表示します。入力などで画面が変わるたび、描画済みのバッファを KMS のページフリップで表示に反映します。背景シェーダは今回の比較対象外です。
+drmgreet は Linux の仮想コンソール上で EGL + GBM 上の OpenGL ES 3.0 を使い、DRM/KMS に直接描画します。Fontconfig で解決したフォントから必要な字形を `ab_glyph` でラスタライズし、GPU の単色アトラスに載せて合成します。入力などで画面が変わるたび、KMS のページフリップで描画を反映します。
 
-## GLES 版の起動時間を比較する
-
-`gles` ブランチでは、既定で EGL + GBM 上の OpenGL ES 3.0 を使います。フォントの字形は `ab_glyph` でラスタライズし、GPU の単色アトラスに載せて合成します。背景は比較用に単色です。GLES ビルドには、EGL と GBM を提供する Mesa などのドライバーが必要です。Arch Linux では通常 `mesa` が提供します。
-
-```sh
-cargo build --release --locked --target-dir target/gles
-```
-
-同じ実機の Linux VT、同じ解像度とフォントで、次の２つを順に起動します。それぞれ左下の `Startup: … ms` が、プロセスの開始から最初の DRM 描画要求が完了するまでの時間です。初回と２回目以降は分けて記録すると、初回だけのドライバー準備と定常的な差を見比べられます。
-
-```sh
-./target/gles/release/drmgreet --preview --no-gles
-./target/gles/release/drmgreet --preview
-```
-
-`--no-gles` を指定すると、同じバイナリが EGL を初期化せずに CPU で描画します。greetd から使う場合は `command = "drmgreet --no-gles"` と設定します。CPU 専用バイナリは `cargo build --release --locked --no-default-features` でビルドできます。
-
-QEMU で GLES の動作を試すには、ホストに `mesa` と `libglvnd` を入れて実行します。
-
-```sh
-make test-qemu GREETER_QEMU_RENDERER=gles
-```
-
-このモードは Mesa をゲストに同梱し、2D virtio-vga 上で **ソフトウェア実装の GLES** を使います。EGL、GBM、文字描画、KMS のページフリップを確認できます。実 GPU での起動時間は実機の VT で比較してください。引数なしの `make test-qemu` は従来の CPU 描画版を使います。
+画面左下の `Startup: … ms` は、プロセスの開始から初回の DRM 描画要求が完了するまでの時間です。
 
 ## ビルド
 
-リポジトリのルートで実行します。ビルドには `make`、Cargo、`pkg-config` と Fontconfig が必要です。実行時は `getent`、`date`、`libfontconfig` とシステムフォントが必要です。
+リポジトリのルートで実行します。ビルドには `make`、Cargo、`pkg-config`、Fontconfig と、EGL・GBM を提供する Mesa などのドライバーが必要です。Arch Linux では `mesa` と `libglvnd` を使います。実行時は `getent`、`date`、`libfontconfig` とシステムフォントが必要です。
 
 ```sh
 make
@@ -52,7 +29,7 @@ Ctrl+Alt+F キーで空いている Linux の仮想コンソールへ移動し�
 Arch Linux の x86_64 ホスト向けです。必要な追加パッケージは次のとおりです。Cargo がすでに入っている環境では、今の Rust ツールチェーンを使えます。
 
 ```sh
-sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga mkinitcpio fontconfig zstd tzdata
+sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga mkinitcpio fontconfig zstd tzdata mesa libglvnd
 ```
 
 `qemu-desktop` を導入済みなら QEMU 関連の４つは揃っています。Fontconfig で選べるフォントが少なくとも１つ必要です。ゲスト用には、起動中のカーネルに対応するインストール済みイメージとモジュールを使用します。
@@ -60,6 +37,8 @@ sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu q
 ```sh
 make test-qemu
 ```
+
+既定では 2D virtio-vga 上で Mesa のソフトウェア GLES を使います。CPU 描画を試す場合は `make test-qemu GREETER_QEMU_RENDERER=cpu` を実行します。
 
 GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示されます。矢印キーで候補や欄を変え、パスワード入力に合わせて `*` が増えることを確認できます。デモ用パスワードは `demo` です。終了後に Enter でプレビューを再実行でき、ウィンドウを閉じると VM が終了します。
 

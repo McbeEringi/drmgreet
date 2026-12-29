@@ -170,10 +170,8 @@ impl Fonts {
 }
 
 pub(crate) enum Target<'a> {
-    Pixels {
-        pixels: &'a mut [u8],
-        pitch: usize,
-    },
+    #[cfg(any(not(feature = "gles"), test))]
+    Pixels { pixels: &'a mut [u8], pitch: usize },
     #[cfg(feature = "gles")]
     Gles(&'a mut crate::gles::Painter),
 }
@@ -245,6 +243,7 @@ impl Canvas<'_> {
                         &glyph.pixels,
                         brightness,
                     ),
+                    #[cfg(any(not(feature = "gles"), test))]
                     Target::Pixels { pixels, pitch } => {
                         for (offset, alpha) in glyph
                             .pixels
