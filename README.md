@@ -38,6 +38,15 @@ make test-qemu
 
 GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示されます。矢印キーで候補や欄を変え、パスワード入力に合わせて `*` が増えることを確認できます。デモ用パスワードは `demo` です。終了後に Enter でプレビューを再実行でき、ウィンドウを閉じると VM が終了します。
 
+greeter の設定は `make` の変数として指定できます。挨拶文、日時書式、デモの既定セッション、フォント指定をゲストに渡します。
+
+```sh
+make test-qemu GREETER_GREETING='おかえりなさい' GREETER_TIME_FORMAT='%F %T' \
+  GREETER_DEFAULT_SESSION=sway GREETER_FONT='monospace:lang=ja'
+```
+
+デモのセッション ID は `hyprland` と `sway` です。`GREETER_STATE` と `GREETD_SOCK` はプレビューに不要です。
+
 Hyprland では `hyprctl` と `jq` が利用できれば、フォーカス中の出力の解像度をゲストに設定し、QEMU をウィンドウで開きます。表示後に全画面が必要なら、QEMU の表示メニューから切り替えられます。解像度を明示したい場合や、ほかのコンポジタを使う場合は次のように指定します。
 
 ```sh

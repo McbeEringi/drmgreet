@@ -11,6 +11,9 @@ Build and boot the DRM greeter's demo in a disposable Arch kernel/initramfs.
   GREETER_QEMU_KVER        Installed module version (default: uname -r).
   GREETER_QEMU_RESOLUTION  auto (Hyprland), default (windowed), or WIDTHxHEIGHT.
   GREETER_FONT             Host Fontconfig pattern (default: monospace).
+  GREETER_GREETING         Greeting displayed by the guest.
+  GREETER_TIME_FORMAT      Guest clock format.
+  GREETER_DEFAULT_SESSION  Initially selected demo session.
 USAGE
 }
 
@@ -100,6 +103,13 @@ printf '%s\n' "$HOME" "${XDG_CONFIG_HOME:-}" "${XDG_CONFIG_DIRS:-}" \
     "${XDG_DATA_HOME:-}" "${XDG_DATA_DIRS:-}" "${FONTCONFIG_FILE:-}" "${FONTCONFIG_PATH:-}" \
     "${FC_LANG:-${LC_ALL:-${LC_CTYPE:-${LANG:-C.UTF-8}}}}" "$font_pattern" "$PWD" > "$work/font-env"
 
+# Use NUL separators so spaces, empty strings and newlines survive intact.
+for name in GREETER_GREETING GREETER_TIME_FORMAT GREETER_DEFAULT_SESSION; do
+    if [[ -v $name ]]; then
+        printf '%s\0%s\0' "$name" "${!name}"
+    fi
+done > "$work/preview-env"
+
 cat > "$work/init" <<'GUEST_INIT'
 #!/bin/sh
 export PATH=/usr/bin
@@ -116,6 +126,9 @@ export TERM=linux
     IFS= read -r host_cwd
 } < /etc/drmgreet-font-env
 export HOME
+while IFS= read -r -d '' name && IFS= read -r -d '' value; do
+    export "$name=$value"
+done < /etc/drmgreet-preview-env
 cd "$host_cwd"
 
 fail() {
@@ -162,6 +175,7 @@ build() {
     add_binary "$GREETER_QEMU_BINARY" /usr/bin/drmgreet
     add_file "$GREETER_QEMU_PAYLOAD/init" /drmgreet-init 755
     add_file "$GREETER_QEMU_PAYLOAD/font-env" /etc/drmgreet-font-env
+    add_file "$GREETER_QEMU_PAYLOAD/preview-env" /etc/drmgreet-preview-env
     local file
     while IFS= read -r file; do
         [[ "$file" == /* && -f "$file" ]] || return 1
