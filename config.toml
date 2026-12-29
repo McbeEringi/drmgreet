@@ -11,4 +11,4 @@ font = "monospace"
 # session_dirs = ["/usr/local/share/wayland-sessions", "/usr/share/wayland-sessions"]
 
 # Login history is stored here when running under greetd.
-state = "/var/cache/drmgreet/state.json"
+# state = "/var/cache/drmgreet/state.json"
