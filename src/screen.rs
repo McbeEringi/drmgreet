@@ -135,7 +135,7 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
     if preview_banner {
         line(
             out,
-            "Preview: demo password is demo",
+            "Preview mode",
             i32::from(height) - 3,
             height,
             false,
