@@ -20,7 +20,9 @@ Fast simple and customizable greeter for greetd
 		yay -S greetd-drmgreet-git
 		```
 	- Build (MakeFile)
+		Make sure `cargo` is installed
 		```sh
+		make
 		sudo make install
 		```
 1. Edit `/etc/greetd/config.toml`
