@@ -1,4 +1,4 @@
-pkgname=drmgreet-git
+pkgname=greetd-drmgreet-git
 pkgver=@PKGVER@
 pkgrel=1
 pkgdesc='DRM/KMS greeter for greetd'
@@ -7,8 +7,8 @@ url='https://github.com/McbeEringi/drmgreet'
 license=('MIT')
 depends=('coreutils' 'fontconfig' 'glibc' 'greetd' 'libgcc' 'libglvnd' 'mesa' 'ttf-font')
 makedepends=('cargo' 'git' 'pkgconf')
-provides=('drmgreet')
-conflicts=('drmgreet')
+provides=('drmgreet' 'drmgreet-git')
+conflicts=('drmgreet' 'drmgreet-git')
 source=("drmgreet::git+${url}.git#branch=main")
 sha256sums=('SKIP')
 

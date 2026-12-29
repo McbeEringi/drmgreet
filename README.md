@@ -153,16 +153,16 @@ CJK と Nerd Fonts を使うには、対応するフォントをシステムに�
 
 ## AUR パッケージの更新
 
-Arch Linux 上の `make aur` は `PKGBUILD` と `.SRCINFO` を生成し、`aur:drmgreet-git.git` を一時ディレクトリに clone して、変更をコミット・push します。`aur` は AUR の SSH ホスト別名です。AUR の書き込み権限と Git のコミット名義が必要です。
+Arch Linux 上の `make aur` は `PKGBUILD` と `.SRCINFO` を生成し、`aur:greetd-drmgreet-git.git` を一時ディレクトリに clone して、変更をコミット・push します。`aur` は AUR の SSH ホスト別名です。AUR の書き込み権限と Git のコミット名義が必要です。
 
 ```sh
 git fetch origin main
 make aur
 ```
 
-`drmgreet-git` は GitHub の `main` をビルドします。ソースのコミットが進んで `pkgver` だけが変わった場合は push を省きます。パッケージ定義に変更があり、既存の `pkgver` と同じ場合は `pkgrel` を増やします。
+`greetd-drmgreet-git` は GitHub の `main` をビルドします。ソースのコミットが進んで `pkgver` だけが変わった場合は push を省きます。パッケージ定義に変更があり、既存の `pkgver` と同じ場合は `pkgrel` を増やします。
 
-公開せずに生成する場合は `make aur-files` を使います。既定の出力先は `target/aur/drmgreet-git/`、初期バージョンの参照先は `origin/main` です。`AUR_DIR`、`AUR_REF`、`AUR_REMOTE` で出力先、Git 参照、公開先を指定できます。
+公開せずに生成する場合は `make aur-files` を使います。既定の出力先は `target/aur/greetd-drmgreet-git/`、初期バージョンの参照先は `origin/main` です。`AUR_DIR`、`AUR_REF`、`AUR_REMOTE` で出力先、Git 参照、公開先を指定できます。
 
 ## 操作
 

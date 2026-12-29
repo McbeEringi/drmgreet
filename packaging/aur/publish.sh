@@ -47,6 +47,6 @@ fi
         printf '%s\n' 'No AUR packaging changes to publish.'
         exit 0
     fi
-    git commit -m 'Update drmgreet-git packaging'
+    git commit -m 'Update greetd-drmgreet-git packaging'
     git push origin HEAD:refs/heads/master
 )

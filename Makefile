@@ -5,9 +5,9 @@ DATADIR ?= /usr/share
 TMPFILESDIR ?= /usr/lib/tmpfiles.d
 DESTDIR ?=
 QEMU_ARGS ?=
-AUR_DIR ?= target/aur/drmgreet-git
+AUR_DIR ?= target/aur/greetd-drmgreet-git
 AUR_REF ?= origin/main
-AUR_REMOTE ?= aur:drmgreet-git.git
+AUR_REMOTE ?= aur:greetd-drmgreet-git.git
 
 BINARY := target/release/drmgreet
 
