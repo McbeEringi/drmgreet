@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-Usage: scripts/test-qemu.sh [--build-only]
+Usage: ./test-qemu.sh [--build-only]
 
 Build and boot the DRM greeter's demo in a disposable Arch kernel/initramfs.
   --build-only             Generate the initramfs without launching QEMU.
@@ -99,7 +99,7 @@ fi
 busybox=/usr/lib/initcpio/busybox
 [[ -x "$busybox" ]] || die 'initramfs BusyBox not found (install mkinitcpio)'
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 output="$root/target/qemu"
 mkdir -p -- "$output"
 work=$(mktemp -d "$output/build.XXXXXXXX")

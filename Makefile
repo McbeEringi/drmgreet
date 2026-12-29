@@ -18,7 +18,7 @@ $(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs)
 	$(CARGO) build --locked --release --target-dir target
 
 test-qemu:
-	./scripts/test-qemu.sh $(QEMU_ARGS)
+	./test-qemu.sh $(QEMU_ARGS)
 
 config.toml: $(BINARY) Makefile
 	@config=$$("$(BINARY)" --print-default-config) && { \
@@ -31,4 +31,4 @@ config.toml: $(BINARY) Makefile
 install: build config.toml
 	install -D -m 0755 "$(BINARY)" "$(DESTDIR)$(BINDIR)/drmgreet"
 	install -D -m 0644 config.toml "$(DESTDIR)$(DATADIR)/drmgreet/config.toml"
-	install -D -m 0644 assets/drmgreet.tmpfiles "$(DESTDIR)$(TMPFILESDIR)/drmgreet.conf"
+	install -D -m 0644 drmgreet.tmpfiles "$(DESTDIR)$(TMPFILESDIR)/drmgreet.conf"
