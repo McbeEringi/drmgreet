@@ -25,6 +25,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const OUTPUT_CHECK_INTERVAL: Duration = Duration::from_millis(500);
+
 struct Card(File);
 
 impl AsFd for Card {
@@ -275,6 +277,7 @@ pub(crate) struct Display {
     renderer: Option<Renderer>,
     fonts: Fonts,
     active: bool,
+    last_output_check: Instant,
     needs_modeset: bool,
     // Restore the VT after releasing the DRM device.
     vt: Vt,
@@ -297,6 +300,7 @@ impl Display {
             renderer: None,
             fonts,
             active: true,
+            last_output_check: Instant::now(),
             needs_modeset: false,
             vt,
         };
@@ -340,18 +344,22 @@ impl Display {
         }
     }
 
-    pub(crate) fn update_vt(&mut self) -> io::Result<bool> {
+    pub(crate) fn update(&mut self) -> io::Result<bool> {
         if self.vt.release_requested() && self.active {
             self.card.release_master_lock()?;
             self.active = false;
             self.vt.acknowledge_release()?;
         }
-        if self.vt.acquire_requested() {
+        let acquired = self.vt.acquire_requested();
+        if acquired {
             self.vt.acknowledge_acquire()?;
             self.card.acquire_master_lock()?;
             self.active = true;
-            self.configure(Output::find(&self.card)?)?;
             self.needs_modeset = !self.outputs.is_empty();
+        }
+        if self.active && (acquired || self.last_output_check.elapsed() >= OUTPUT_CHECK_INTERVAL) {
+            self.last_output_check = Instant::now();
+            self.configure(Output::find(&self.card)?)?;
         }
         Ok(self.active)
     }

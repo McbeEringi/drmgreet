@@ -249,7 +249,7 @@ impl<'a> Screen<'a> {
                 self.clock = next;
                 self.clock_updated = Some(Instant::now());
             }
-            if !self.display.update_vt()? {
+            if !self.display.update()? {
                 thread::sleep(Duration::from_millis(50));
                 continue;
             }
