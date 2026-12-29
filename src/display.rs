@@ -36,6 +36,7 @@ impl AsFd for Card {
 impl Device for Card {}
 impl ControlDevice for Card {}
 
+#[derive(Clone, Copy, PartialEq)]
 struct Output {
     connector: connector::Handle,
     crtc: crtc::Handle,
@@ -43,52 +44,96 @@ struct Output {
 }
 
 impl Output {
-    fn find(card: &Card) -> io::Result<Self> {
+    fn find(card: &Card) -> io::Result<Vec<Self>> {
         let resources = card.resource_handles()?;
+        let mut connectors = Vec::new();
+        let mut candidates = Vec::new();
         for &handle in resources.connectors() {
             let info = card.get_connector(handle, false)?;
-            if info.state() != connector::State::Connected {
+            if info.state() != connector::State::Connected || info.modes().is_empty() {
                 continue;
             }
-            let Some(&mode) = info.modes().first() else {
-                continue;
-            };
             let current = info
                 .current_encoder()
                 .and_then(|handle| card.get_encoder(handle).ok())
                 .and_then(|encoder| encoder.crtc());
-            let crtc = current.or_else(|| {
-                info.encoders()
-                    .iter()
-                    .filter_map(|&id| card.get_encoder(id).ok())
-                    .find_map(|encoder| {
-                        resources
-                            .filter_crtcs(encoder.possible_crtcs())
-                            .first()
-                            .copied()
-                    })
-            });
-            if let Some(crtc) = crtc {
-                let mode = card
-                    .get_crtc(crtc)
-                    .ok()
-                    .and_then(|info| info.mode())
-                    .filter(|current| info.modes().contains(current))
-                    .unwrap_or(mode);
-                return Ok(Self {
-                    connector: handle,
-                    crtc,
-                    mode,
-                });
+            let mut possible: Vec<_> = current.into_iter().collect();
+            for encoder in info
+                .encoders()
+                .iter()
+                .filter_map(|&id| card.get_encoder(id).ok())
+            {
+                for crtc in resources.filter_crtcs(encoder.possible_crtcs()) {
+                    if !possible.contains(&crtc) {
+                        possible.push(crtc);
+                    }
+                }
+            }
+            candidates.push(
+                possible
+                    .into_iter()
+                    .filter_map(|crtc| resources.crtcs().iter().position(|&id| id == crtc))
+                    .collect(),
+            );
+            connectors.push((info, current));
+        }
+
+        let mut owners = vec![None; resources.crtcs().len()];
+        for index in 0..connectors.len() {
+            let mut visited = vec![false; owners.len()];
+            assign_crtc(index, &candidates, &mut owners, &mut visited);
+        }
+        // Use connector order even when a CRTC had to be reassigned.
+        let mut assigned = vec![None; connectors.len()];
+        for (crtc, owner) in resources.crtcs().iter().copied().zip(owners) {
+            if let Some(index) = owner {
+                assigned[index] = Some(crtc);
             }
         }
-        Err(io::Error::other(
-            "no connected DRM output with a usable display mode",
-        ))
+        Ok(connectors
+            .into_iter()
+            .zip(assigned)
+            .filter_map(|((connector, current), crtc)| {
+                let crtc = crtc?;
+                let mode = current
+                    .and_then(|crtc| card.get_crtc(crtc).ok()?.mode())
+                    .filter(|mode| connector.modes().contains(mode))
+                    .unwrap_or(connector.modes()[0]);
+                Some(Self {
+                    connector: connector.handle(),
+                    crtc,
+                    mode,
+                })
+            })
+            .collect())
     }
 }
 
-fn open_card(device: Option<&Path>) -> Result<(Card, Output)> {
+// Find an augmenting path when two connectors need the same CRTC.
+fn assign_crtc(
+    connector: usize,
+    candidates: &[Vec<usize>],
+    owners: &mut [Option<usize>],
+    visited: &mut [bool],
+) -> bool {
+    for &crtc in &candidates[connector] {
+        if !visited[crtc] && owners[crtc].is_none() {
+            owners[crtc] = Some(connector);
+            return true;
+        }
+    }
+    for &crtc in &candidates[connector] {
+        if !std::mem::replace(&mut visited[crtc], true)
+            && owners[crtc].is_some_and(|other| assign_crtc(other, candidates, owners, visited))
+        {
+            owners[crtc] = Some(connector);
+            return true;
+        }
+    }
+    false
+}
+
+fn open_card(device: Option<&Path>) -> Result<(Card, Vec<Output>)> {
     let candidates = if let Some(path) = device {
         vec![path.to_owned()]
     } else {
@@ -114,8 +159,13 @@ fn open_card(device: Option<&Path>) -> Result<(Card, Output)> {
         let opened = (|| {
             let card = Card(File::options().read(true).write(true).open(&path)?);
             card.acquire_master_lock()?;
-            let output = Output::find(&card)?;
-            Ok::<_, io::Error>((card, output))
+            let outputs = Output::find(&card)?;
+            if outputs.is_empty() {
+                return Err(io::Error::other(
+                    "no connected DRM output with a usable display mode",
+                ));
+            }
+            Ok((card, outputs))
         })();
         match opened {
             Ok(opened) => return Ok(opened),
@@ -165,18 +215,64 @@ struct Scanout {
     id: framebuffer::Handle,
 }
 
-pub(crate) struct Display {
-    card: Card,
+struct OutputState {
     output: Output,
+    page_flips: bool,
     #[cfg(not(feature = "gles"))]
     frames: [Frame; 2],
     #[cfg(not(feature = "gles"))]
-    front: Option<usize>,
+    front: usize,
     #[cfg(feature = "gles")]
     front: Option<Scanout>,
     #[cfg(feature = "gles")]
-    renderer: Renderer,
-    page_flips: bool,
+    pending: Option<Scanout>,
+}
+
+impl OutputState {
+    fn open(_card: &Card, output: Output) -> io::Result<Self> {
+        #[cfg(not(feature = "gles"))]
+        let frames = {
+            let first = Frame::new(_card, output.mode.size())?;
+            let second = match Frame::new(_card, output.mode.size()) {
+                Ok(frame) => frame,
+                Err(error) => {
+                    first.destroy(_card);
+                    return Err(error);
+                }
+            };
+            [first, second]
+        };
+        Ok(Self {
+            output,
+            page_flips: true,
+            #[cfg(not(feature = "gles"))]
+            frames,
+            #[cfg(not(feature = "gles"))]
+            front: 1,
+            #[cfg(feature = "gles")]
+            front: None,
+            #[cfg(feature = "gles")]
+            pending: None,
+        })
+    }
+
+    fn destroy(self, card: &Card) {
+        #[cfg(feature = "gles")]
+        for frame in [self.pending, self.front].into_iter().flatten() {
+            let _ = card.destroy_framebuffer(frame.id);
+        }
+        #[cfg(not(feature = "gles"))]
+        for frame in self.frames {
+            frame.destroy(card);
+        }
+    }
+}
+
+pub(crate) struct Display {
+    card: Card,
+    outputs: Vec<OutputState>,
+    #[cfg(feature = "gles")]
+    renderer: Option<Renderer>,
     fonts: Fonts,
     active: bool,
     needs_modeset: bool,
@@ -193,37 +289,55 @@ impl Display {
                 format!("DRM needs a controlling Linux text VT: {error}"),
             )
         })?;
-        let (card, output) = open_card(device)?;
-        let size = output.mode.size();
-        #[cfg(feature = "gles")]
-        let renderer = Renderer::open(card.0.try_clone()?, size)
-            .map_err(|error| format!("could not start GLES on the DRM device: {error}"))?;
-        #[cfg(not(feature = "gles"))]
-        let frames = {
-            let first = Frame::new(&card, size)?;
-            let second = match Frame::new(&card, size) {
-                Ok(frame) => frame,
-                Err(error) => {
-                    first.destroy(&card);
-                    return Err(error.into());
-                }
-            };
-            [first, second]
-        };
-        Ok(Self {
+        let (card, outputs) = open_card(device)?;
+        let mut display = Self {
             card,
-            output,
-            #[cfg(not(feature = "gles"))]
-            frames,
+            outputs: Vec::new(),
             #[cfg(feature = "gles")]
-            renderer,
-            front: None,
-            page_flips: true,
+            renderer: None,
             fonts,
             active: true,
-            needs_modeset: true,
+            needs_modeset: false,
             vt,
-        })
+        };
+        display.configure(outputs)?;
+        Ok(display)
+    }
+
+    fn configure(&mut self, outputs: Vec<Output>) -> io::Result<()> {
+        if self
+            .outputs
+            .iter()
+            .map(|state| state.output)
+            .eq(outputs.iter().copied())
+        {
+            return Ok(());
+        }
+        self.clear_outputs();
+        #[cfg(feature = "gles")]
+        if !outputs.is_empty() {
+            let sizes: Vec<_> = outputs.iter().map(|output| output.mode.size()).collect();
+            self.renderer = Some(Renderer::open(self.card.0.try_clone()?, &sizes).map_err(
+                |error| {
+                    io::Error::other(format!("could not start GLES on the DRM device: {error}"))
+                },
+            )?);
+        }
+        for output in outputs {
+            self.outputs.push(OutputState::open(&self.card, output)?);
+        }
+        self.needs_modeset = !self.outputs.is_empty();
+        Ok(())
+    }
+
+    fn clear_outputs(&mut self) {
+        for output in self.outputs.drain(..) {
+            output.destroy(&self.card);
+        }
+        #[cfg(feature = "gles")]
+        {
+            self.renderer = None;
+        }
     }
 
     pub(crate) fn update_vt(&mut self) -> io::Result<bool> {
@@ -236,7 +350,8 @@ impl Display {
             self.vt.acknowledge_acquire()?;
             self.card.acquire_master_lock()?;
             self.active = true;
-            self.needs_modeset = true;
+            self.configure(Output::find(&self.card)?)?;
+            self.needs_modeset = !self.outputs.is_empty();
         }
         Ok(self.active)
     }
@@ -245,118 +360,69 @@ impl Display {
         self.needs_modeset
     }
 
-    #[cfg(not(feature = "gles"))]
-    pub(crate) fn draw(&mut self, paint: impl FnOnce(&mut Canvas)) -> io::Result<()> {
-        let next = self.front.map_or(0, |front| 1 - front);
-        let (width, height) = self.output.mode.size();
-        let frame = &mut self.frames[next];
-        let pitch = frame.buffer.pitch() as usize;
-        {
-            let mut mapping = self.card.map_dumb_buffer(&mut frame.buffer)?;
-            mapping.as_mut().fill(0);
-            paint(&mut Canvas {
-                target: Target::Pixels {
-                    pixels: mapping.as_mut(),
-                    pitch,
-                },
-                width,
-                height,
-                fonts: &mut self.fonts,
-            });
-        }
-        let framebuffer = frame.framebuffer;
-        self.present(framebuffer)?;
-        self.front = Some(next);
-        Ok(())
-    }
-
-    #[cfg(feature = "gles")]
-    pub(crate) fn draw(&mut self, paint: impl FnOnce(&mut Canvas)) -> io::Result<()> {
-        let (width, height) = self.output.mode.size();
-        self.renderer.painter.begin();
-        paint(&mut Canvas {
-            target: Target::Gles(&mut self.renderer.painter),
-            width,
-            height,
-            fonts: &mut self.fonts,
-        });
-        let buffer = self.renderer.swap()?;
-        let modifier = PlanarBuffer::modifier(&buffer);
-        let flags = if modifier.is_some_and(|modifier| modifier != gbm::Modifier::Invalid) {
-            FbCmd2Flags::MODIFIERS
-        } else {
-            FbCmd2Flags::empty()
-        };
-        let id = self
-            .card
-            .add_planar_framebuffer(&buffer, flags)
-            .or_else(|error| {
-                // Some drivers, including 2D virtio-gpu, accept linear buffers
-                // but reject the explicit modifier flag.
-                if modifier == Some(gbm::Modifier::Linear)
-                    && buffer.plane_count().ok() == Some(1)
-                    && buffer.offset(0).ok() == Some(0)
-                    && error.raw_os_error() == Some(libc::EINVAL)
-                {
-                    self.card.add_framebuffer(&buffer, 24, 32)
-                } else {
-                    Err(error)
-                }
-            })
-            .map_err(|error| {
-                io::Error::new(error.kind(), format!("register GBM framebuffer: {error}"))
-            })?;
-        if let Err(error) = self.present(id) {
-            let _ = self.card.destroy_framebuffer(id);
-            return Err(io::Error::new(
-                error.kind(),
-                format!("present GBM framebuffer: {error}"),
-            ));
-        }
-        if let Some(previous) = self.front.replace(Scanout {
-            _buffer: buffer,
-            id,
-        }) {
-            let _ = self.card.destroy_framebuffer(previous.id);
-        }
-        Ok(())
-    }
-
-    fn present(&mut self, framebuffer: framebuffer::Handle) -> io::Result<()> {
-        if !self.needs_modeset && self.page_flips {
-            // Modifying the current scanout buffer in place is not a KMS
-            // update. Submit a different framebuffer on every redraw.
-            match self
-                .card
-                .page_flip(self.output.crtc, framebuffer, PageFlipFlags::EVENT, None)
-            {
-                Ok(()) => return self.wait_for_flip(),
-                Err(error)
-                    if matches!(
-                        error.raw_os_error(),
-                        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
-                    ) =>
-                {
-                    self.page_flips = false;
-                }
-                Err(error) => return Err(error),
+    pub(crate) fn draw(&mut self, mut paint: impl FnMut(&mut Canvas)) -> io::Result<()> {
+        let mut flips = Vec::new();
+        for (index, state) in self.outputs.iter_mut().enumerate() {
+            let (width, height) = state.output.mode.size();
+            #[cfg(not(feature = "gles"))]
+            let framebuffer = {
+                let _ = index;
+                let frame = &mut state.frames[1 - state.front];
+                let pitch = frame.buffer.pitch() as usize;
+                let mut mapping = self.card.map_dumb_buffer(&mut frame.buffer)?;
+                mapping.as_mut().fill(0);
+                paint(&mut Canvas {
+                    target: Target::Pixels {
+                        pixels: mapping.as_mut(),
+                        pitch,
+                    },
+                    width,
+                    height,
+                    fonts: &mut self.fonts,
+                });
+                frame.framebuffer
+            };
+            #[cfg(feature = "gles")]
+            let framebuffer = {
+                let renderer = self
+                    .renderer
+                    .as_mut()
+                    .expect("configured outputs have a renderer");
+                renderer.begin(index, (width, height))?;
+                paint(&mut Canvas {
+                    target: Target::Gles(&mut renderer.painter),
+                    width,
+                    height,
+                    fonts: &mut self.fonts,
+                });
+                let frame = register_scanout(&self.card, renderer.swap()?)?;
+                let id = frame.id;
+                state.pending = Some(frame);
+                id
+            };
+            if present(&self.card, state, self.needs_modeset, framebuffer)? {
+                flips.push(state.output.crtc);
             }
         }
-        self.card.set_crtc(
-            self.output.crtc,
-            Some(framebuffer),
-            (0, 0),
-            &[self.output.connector],
-            Some(self.output.mode),
-        )?;
+        self.wait_for_flips(&mut flips)?;
+        for state in &mut self.outputs {
+            #[cfg(not(feature = "gles"))]
+            {
+                state.front = 1 - state.front;
+            }
+            #[cfg(feature = "gles")]
+            if let Some(previous) = std::mem::replace(&mut state.front, state.pending.take()) {
+                let _ = self.card.destroy_framebuffer(previous.id);
+            }
+        }
         self.needs_modeset = false;
         Ok(())
     }
 
-    fn wait_for_flip(&self) -> io::Result<()> {
+    fn wait_for_flips(&self, pending: &mut Vec<crtc::Handle>) -> io::Result<()> {
         let deadline = Instant::now() + Duration::from_millis(500);
         let mut event_fd = [PollFd::new(&self.card, PollFlags::IN)];
-        loop {
+        while !pending.is_empty() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(io::Error::new(
@@ -378,30 +444,101 @@ impl Display {
                     "DRM device disconnected during a page flip",
                 ));
             }
-            if event_fd[0].revents().contains(PollFlags::IN)
-                && self
-                    .card
-                    .receive_events()?
-                    .any(|event| matches!(event, Event::PageFlip(_)))
-            {
-                return Ok(());
+            if event_fd[0].revents().contains(PollFlags::IN) {
+                for event in self.card.receive_events()? {
+                    if let Event::PageFlip(flip) = event {
+                        pending.retain(|&crtc| crtc != flip.crtc);
+                    }
+                }
             }
         }
+        Ok(())
     }
+}
+
+#[cfg(feature = "gles")]
+fn register_scanout(card: &Card, buffer: gbm::BufferObject<()>) -> io::Result<Scanout> {
+    let modifier = PlanarBuffer::modifier(&buffer);
+    let flags = if modifier.is_some_and(|modifier| modifier != gbm::Modifier::Invalid) {
+        FbCmd2Flags::MODIFIERS
+    } else {
+        FbCmd2Flags::empty()
+    };
+    let id = card
+        .add_planar_framebuffer(&buffer, flags)
+        .or_else(|error| {
+            // Some drivers, including 2D virtio-gpu, accept linear buffers
+            // but reject the explicit modifier flag.
+            if modifier == Some(gbm::Modifier::Linear)
+                && buffer.plane_count().ok() == Some(1)
+                && buffer.offset(0).ok() == Some(0)
+                && error.raw_os_error() == Some(libc::EINVAL)
+            {
+                card.add_framebuffer(&buffer, 24, 32)
+            } else {
+                Err(error)
+            }
+        })
+        .map_err(|error| {
+            io::Error::new(error.kind(), format!("register GBM framebuffer: {error}"))
+        })?;
+    Ok(Scanout {
+        _buffer: buffer,
+        id,
+    })
+}
+
+fn present(
+    card: &Card,
+    state: &mut OutputState,
+    needs_modeset: bool,
+    framebuffer: framebuffer::Handle,
+) -> io::Result<bool> {
+    let output = &state.output;
+    if !needs_modeset && state.page_flips {
+        match card.page_flip(output.crtc, framebuffer, PageFlipFlags::EVENT, None) {
+            Ok(()) => return Ok(true),
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+                ) =>
+            {
+                state.page_flips = false;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    card.set_crtc(
+        output.crtc,
+        Some(framebuffer),
+        (0, 0),
+        &[output.connector],
+        Some(output.mode),
+    )?;
+    Ok(false)
 }
 
 impl Drop for Display {
     fn drop(&mut self) {
-        #[cfg(feature = "gles")]
-        if let Some(front) = self.front.take() {
-            let _ = self.card.destroy_framebuffer(front.id);
-        }
-        #[cfg(not(feature = "gles"))]
-        for frame in &self.frames {
-            frame.destroy(&self.card);
-        }
+        self.clear_outputs();
         if self.active {
             let _ = self.card.release_master_lock();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::assign_crtc;
+
+    #[test]
+    fn reassigns_a_crtc_to_make_room_for_another_connector() {
+        let candidates = vec![vec![0, 1], vec![0], vec![0]];
+        let mut owners = vec![None; 2];
+        assert!(assign_crtc(0, &candidates, &mut owners, &mut [false; 2]));
+        assert!(assign_crtc(1, &candidates, &mut owners, &mut [false; 2]));
+        assert!(!assign_crtc(2, &candidates, &mut owners, &mut [false; 2]));
+        assert_eq!(owners, [Some(1), Some(0)]);
     }
 }

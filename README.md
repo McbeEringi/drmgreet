@@ -7,6 +7,7 @@ Fast simple and customizable greeter for greetd
 ## Features
 - DRM/KMS
 	- no compositor
+	- Multiple displays on one DRM card
 	- CJK, Nerd Fonts
 - OpenGL ES
 	- 🔜™️ ~~customize with glsl shader~~

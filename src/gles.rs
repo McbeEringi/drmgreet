@@ -10,7 +10,7 @@ const ATLAS_SIZE: i32 = 1024;
 struct Egl {
     display: egl::Display,
     context: Option<egl::Context>,
-    surface: Option<egl::Surface>,
+    windows: Vec<egl::Surface>,
 }
 
 impl Egl {
@@ -19,7 +19,7 @@ impl Egl {
         Ok(Self {
             display,
             context: None,
-            surface: None,
+            windows: Vec::new(),
         })
     }
 
@@ -56,8 +56,7 @@ impl Egl {
             })
     }
 
-    fn activate(&mut self, config: egl::Config, surface: egl::Surface) -> Result<glow::Context> {
-        self.surface = Some(surface);
+    fn activate(&mut self, config: egl::Config) -> Result<glow::Context> {
         egl::API.bind_api(egl::OPENGL_ES_API)?;
         let ctx = egl::API.create_context(
             self.display,
@@ -66,7 +65,7 @@ impl Egl {
             &[egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE],
         )?;
         self.context = Some(ctx);
-        egl::API.make_current(self.display, Some(surface), Some(surface), Some(ctx))?;
+        self.make_current(0)?;
         // The context is now current and its lifetime is tied to this Egl object.
         Ok(unsafe {
             glow::Context::from_loader_function(|name| {
@@ -76,12 +75,16 @@ impl Egl {
             })
         })
     }
+    fn make_current(&self, index: usize) -> std::result::Result<(), egl::Error> {
+        let window = self.windows[index];
+        egl::API.make_current(self.display, Some(window), Some(window), self.context)
+    }
 }
 
 impl Drop for Egl {
     fn drop(&mut self) {
         let _ = egl::API.make_current(self.display, None, None, None);
-        if let Some(surface) = self.surface.take() {
+        for surface in self.windows.drain(..) {
             let _ = egl::API.destroy_surface(self.display, surface);
         }
         if let Some(context) = self.context.take() {
@@ -95,21 +98,27 @@ pub(crate) struct Renderer {
     pub(crate) painter: Painter,
     // EGL must release the window before GBM destroys it.
     egl: Egl,
-    surface: Surface<()>,
+    surfaces: Vec<Surface<()>>,
     _device: Device<File>,
+    current: usize,
 }
 
 impl Renderer {
-    pub(crate) fn open(file: File, (width, height): (u16, u16)) -> Result<Self> {
+    pub(crate) fn open(file: File, sizes: &[(u16, u16)]) -> Result<Self> {
         let device = Device::new(file)?;
         let format = Format::Xrgb8888;
-        let surface = device.create_surface(
-            width.into(),
-            height.into(),
-            format,
-            BufferObjectFlags::SCANOUT | BufferObjectFlags::RENDERING,
-        )?;
-        // Both native handles belong to the same GBM device and outlive EGL.
+        let surfaces = sizes
+            .iter()
+            .map(|&(width, height)| {
+                device.create_surface(
+                    width.into(),
+                    height.into(),
+                    format,
+                    BufferObjectFlags::SCANOUT | BufferObjectFlags::RENDERING,
+                )
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        // Native handles belong to the same GBM device and outlive EGL.
         let display = unsafe {
             egl::API.get_platform_display(
                 PLATFORM_GBM,
@@ -119,38 +128,52 @@ impl Renderer {
         };
         let mut egl = Egl::open(display)?;
         let config = egl.config(egl::WINDOW_BIT, Some(format))?;
-        let window = unsafe {
-            egl::API.create_platform_window_surface(
-                display,
-                config,
-                surface.as_raw_mut().cast(),
-                &[egl::ATTRIB_NONE],
-            )?
-        };
-        let gl = egl.activate(config, window)?;
+        for surface in &surfaces {
+            let window = unsafe {
+                egl::API.create_platform_window_surface(
+                    display,
+                    config,
+                    surface.as_raw_mut().cast(),
+                    &[egl::ATTRIB_NONE],
+                )?
+            };
+            egl.windows.push(window);
+        }
+        let gl = egl.activate(config)?;
         let _ = egl::API.swap_interval(display, 0);
-        let painter = Painter::new(gl, (width, height))?;
+        let painter = Painter::new(gl, sizes[0])?;
         Ok(Self {
             painter,
             egl,
-            surface,
+            surfaces,
             _device: device,
+            current: 0,
         })
+    }
+
+    pub(crate) fn begin(&mut self, index: usize, size: (u16, u16)) -> io::Result<()> {
+        if self.current != index {
+            self.egl.make_current(index).map_err(io::Error::other)?;
+            self.current = index;
+            let _ = egl::API.swap_interval(self.egl.display, 0);
+            self.painter.size = size;
+            // The same context and glyph atlas are used on every window.
+            unsafe { self.painter.gl.viewport(0, 0, size.0.into(), size.1.into()) };
+        }
+        self.painter.begin();
+        Ok(())
     }
 
     pub(crate) fn swap(&mut self) -> io::Result<BufferObject<()>> {
         self.painter.finish();
         egl::API
-            .swap_buffers(
-                self.egl.display,
-                self.egl.surface.expect("EGL surface is open"),
-            )
+            .swap_buffers(self.egl.display, self.egl.windows[self.current])
             .map_err(io::Error::other)?;
         // Legacy KMS cannot accept an explicit input fence, so complete GPU
         // rendering and any work queued by swap before handing it to KMS.
         self.painter.finish();
         // There is exactly one lock following each successful EGL swap.
-        unsafe { self.surface.lock_front_buffer() }.map_err(io::Error::other)
+        unsafe { self.surfaces[self.current].lock_front_buffer() }.map_err(io::Error::other)
     }
 }
 
@@ -380,7 +403,8 @@ mod tests {
             config,
             &[egl::WIDTH, 32, egl::HEIGHT, 32, egl::NONE],
         )?;
-        let mut painter = Painter::new(egl.activate(config, surface)?, (32, 32))?;
+        egl.windows.push(surface);
+        let mut painter = Painter::new(egl.activate(config)?, (32, 32))?;
         painter.begin();
         painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 255);
         painter.finish();
