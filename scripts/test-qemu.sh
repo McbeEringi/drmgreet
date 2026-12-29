@@ -32,7 +32,7 @@ die() {
 }
 
 [[ $(uname -m) == x86_64 ]] || die 'this script requires an x86_64 host'
-tools=(cargo mkinitcpio setsid mount kmod fc-conflist fc-match date zstd)
+tools=(cargo mkinitcpio setsid mount kmod fc-conflist fc-match fc-list date zstd)
 if ! "$build_only"; then
     tools+=(qemu-system-x86_64)
 fi
@@ -93,6 +93,8 @@ fc-match --sort --format '%{file}\n' -- "$font_pattern" > "$work/font-list"
         printf '%s\n' "${file%%: *}"
     done < "$work/config-list"
     cat "$work/font-list"
+    fc-list --format '%{family}\t%{file}\n' |
+        awk -F '\t' '$1 ~ /Nerd Font/ { print $2 }'
 } | sort -u > "$work/font-files"
 printf '%s\n' "$HOME" "${XDG_CONFIG_HOME:-}" "${XDG_CONFIG_DIRS:-}" \
     "${XDG_DATA_HOME:-}" "${XDG_DATA_DIRS:-}" "${FONTCONFIG_FILE:-}" "${FONTCONFIG_PATH:-}" \

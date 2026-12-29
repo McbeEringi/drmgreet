@@ -1,5 +1,6 @@
 mod config;
 mod display;
+mod font_match;
 mod form;
 mod ipc;
 mod login;

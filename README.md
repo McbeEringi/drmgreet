@@ -4,7 +4,7 @@
 
 ## ビルド
 
-リポジトリのルートで実行します。ビルドには `make` と Cargo が必要です。実行時は `getent`、`date`、`fc-match` とシステムフォントが必要です。
+リポジトリのルートで実行します。ビルドには `make`、Cargo、`pkg-config` と Fontconfig が必要です。実行時は `getent`、`date`、`libfontconfig` とシステムフォントが必要です。
 
 ```sh
 make
@@ -46,7 +46,7 @@ make test-qemu GREETER_QEMU_RESOLUTION=1920x1200
 
 `GREETER_QEMU_RESOLUTION=default` を指定するか、自動取得できなかった場合は、ゲストの解像度を明示せずに QEMU を起動します。
 
-ゲストはホストの有効な Fontconfig 設定を使います。システム設定とユーザー設定、および `GREETER_FONT`（既定は `monospace`）の候補フォントを initramfs に同梱します。ホストで別のフォントや設定を試す場合は、`GREETER_FONT` や `FONTCONFIG_FILE` を指定してスクリプトを実行できます。ゲストが選んだフォントは起動元のターミナルに表示されます。
+ゲストはホストの有効な Fontconfig 設定を使います。システム設定とユーザー設定、および `GREETER_FONT`（既定は `monospace`）の候補フォントと、ホストの Nerd Fonts を initramfs に同梱します。ホストで別のフォントや設定を試す場合は、`GREETER_FONT` や `FONTCONFIG_FILE` を指定してスクリプトを実行できます。ゲストが選んだフォントは起動元のターミナルに表示されます。
 
 VM はディスクイメージやネットワークを使わず、`target/qemu/` に生成した initramfs から起動します。ホストの greetd 設定は使いません。KVM が利用できない環境では QEMU のソフトウェアエミュレーションに切り替わります。
 
@@ -91,7 +91,7 @@ user = "greeter"
 | 環境変数 | 既定値・動作 |
 | --- | --- |
 | `GREETER_DRM_DEVICE` | DRM デバイスを指定する場合のパス。例は `/dev/dri/card1`。既定では接続中の出力を持つカードを探します。 |
-| `GREETER_FONT` | Fontconfig のフォント指定。既定は `monospace` |
+| `GREETER_FONT` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
 | `GREETER_GREETING` | `Welcome back!` |
 | `GREETER_TIME_FORMAT` | `%F %R`。秒も表示する場合は `%F %T` |
 | `GREETER_DEFAULT_SESSION` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
@@ -99,6 +99,8 @@ user = "greeter"
 | `GREETER_STATE` | 状態ファイルのパス。既定は `$XDG_CACHE_HOME/drmgreet/state.json` または `$HOME/.cache/drmgreet/state.json`。新しいパスに履歴がなく旧名の `minimal-greeter/state.json` が存在する場合は、旧ファイルを引き続き使います。 |
 
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
+
+CJK と Nerd Fonts を使うには、対応するフォントをシステムに入れてください。Arch Linux では `noto-fonts-cjk` と `ttf-nerd-fonts-symbols` が候補です。Nerd Fonts の補助私用領域（BMP 外）も描画できます。
 
 ## 操作
 

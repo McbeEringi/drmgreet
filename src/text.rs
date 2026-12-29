@@ -1,6 +1,9 @@
-use crate::Result;
+use crate::{
+    font_match::{self, Face},
+    Result,
+};
 use fontdue::{Font, FontSettings, Metrics};
-use std::{collections::HashMap, env, fs, ops::Range, path::PathBuf, process::Command};
+use std::{collections::HashMap, env, fs, ops::Range};
 
 const FONT_SIZE: f32 = 18.0;
 const CELL_HEIGHT: usize = 24;
@@ -41,73 +44,128 @@ fn advance(ch: char) -> i32 {
     (ch.width().unwrap_or(0) * CELL_WIDTH) as i32
 }
 
+enum LoadedFont {
+    Pending,
+    Loaded(Box<Font>),
+    Unavailable,
+}
+
+struct Candidate {
+    face: Face,
+    loaded: LoadedFont,
+}
+
+impl Candidate {
+    fn load(&mut self) -> Option<&Font> {
+        if matches!(self.loaded, LoadedFont::Pending) {
+            self.loaded = fs::read(&self.face.path)
+                .ok()
+                .and_then(|data| {
+                    Font::from_bytes(
+                        data,
+                        FontSettings {
+                            // Fontconfig stores the named-instance number in the high bits.
+                            collection_index: self.face.index & 0xffff,
+                            ..FontSettings::default()
+                        },
+                    )
+                    .ok()
+                })
+                .map_or(LoadedFont::Unavailable, |font| {
+                    LoadedFont::Loaded(Box::new(font))
+                });
+        }
+        match &self.loaded {
+            LoadedFont::Loaded(font) => Some(font),
+            _ => None,
+        }
+    }
+
+    fn rasterize(&mut self, ch: char) -> Option<Glyph> {
+        if !self.face.might_contain(ch) {
+            return None;
+        }
+        let font = self.load()?;
+        font.has_glyph(ch)
+            .then(|| Glyph::new(font.rasterize(ch, FONT_SIZE)))
+    }
+}
+
+fn private_use(ch: char) -> bool {
+    matches!(ch as u32, 0xe000..=0xf8ff | 0xf0000..=0xffffd | 0x100000..=0x10fffd)
+}
+
 pub(crate) struct Fonts {
-    candidates: Vec<(PathBuf, u32)>,
-    fonts: Vec<Font>,
+    primary: Candidate,
+    fallbacks: Vec<Candidate>,
     glyphs: HashMap<char, Glyph>,
 }
 
 impl Fonts {
     pub(crate) fn load() -> Result<Self> {
-        let family = env::var("GREETER_FONT").unwrap_or_else(|_| "monospace".into());
-        let matched = Command::new("fc-match")
-            .args(["--sort", "--format", "%{file}\t%{index}\n", "--"])
-            .arg(family)
-            .output()?;
-        if !matched.status.success() {
-            return Err("Fontconfig could not match GREETER_FONT".into());
-        }
-        let mut candidates: Vec<_> = String::from_utf8(matched.stdout)?
-            .lines()
-            .filter_map(|line| {
-                let (path, index) = line.rsplit_once('\t')?;
-                Some((PathBuf::from(path), index.parse().ok()?))
-            })
-            .collect();
-        candidates.reverse();
-        let mut fonts = Self {
-            candidates,
-            fonts: Vec::new(),
-            glyphs: HashMap::new(),
-        };
-        if !fonts.load_next() {
-            return Err("Fontconfig found no usable font".into());
-        }
-        Ok(fonts)
+        let pattern = env::var("GREETER_FONT").unwrap_or_else(|_| "monospace".into());
+        Self::from_pattern(&pattern)
     }
 
-    fn load_next(&mut self) -> bool {
-        while let Some((path, collection_index)) = self.candidates.pop() {
-            if let Ok(data) = fs::read(path) {
-                if let Ok(font) = Font::from_bytes(
-                    data,
-                    FontSettings {
-                        collection_index,
-                        ..FontSettings::default()
-                    },
-                ) {
-                    self.fonts.push(font);
-                    return true;
+    fn from_pattern(pattern: &str) -> Result<Self> {
+        let mut candidates: Vec<_> = font_match::sorted(pattern)?
+            .into_iter()
+            .map(|face| Candidate {
+                face,
+                loaded: LoadedFont::Pending,
+            })
+            .collect();
+        let index = candidates
+            .iter_mut()
+            .position(|candidate| candidate.load().is_some())
+            .ok_or("Fontconfig found no usable font")?;
+        let primary = candidates.remove(index);
+        Ok(Self {
+            primary,
+            fallbacks: candidates,
+            glyphs: HashMap::new(),
+        })
+    }
+
+    fn rasterize(&mut self, ch: char) -> Option<Glyph> {
+        self.primary
+            .rasterize(ch)
+            .or_else(|| {
+                if private_use(ch) {
+                    self.fallbacks
+                        .iter_mut()
+                        .filter(|candidate| candidate.face.nerd)
+                        .find_map(|candidate| candidate.rasterize(ch))
+                } else {
+                    None
                 }
-            }
-        }
-        false
+            })
+            .or_else(|| {
+                self.fallbacks
+                    .iter_mut()
+                    .find_map(|candidate| candidate.rasterize(ch))
+            })
     }
 
     fn glyph(&mut self, ch: char) -> &Glyph {
         if !self.glyphs.contains_key(&ch) {
-            let mut index = self.fonts.iter().position(|font| font.has_glyph(ch));
-            while index.is_none() && self.load_next() {
-                let last = self.fonts.len() - 1;
-                if self.fonts[last].has_glyph(ch) {
-                    index = Some(last);
-                }
+            let mut glyph = self
+                .rasterize(ch)
+                .or_else(|| self.rasterize('□'))
+                .unwrap_or_else(|| {
+                    Glyph::new(
+                        self.primary
+                            .load()
+                            .expect("primary font is loaded")
+                            .rasterize('?', FONT_SIZE),
+                    )
+                });
+            if private_use(ch) && glyph.ink.start < 0 {
+                let offset = -glyph.ink.start;
+                glyph.metrics.xmin += offset;
+                glyph.ink = 0..glyph.ink.end + offset;
             }
-            let glyph = match index {
-                Some(index) => self.fonts[index].rasterize(ch, FONT_SIZE),
-                None => self.fonts[0].rasterize('?', FONT_SIZE),
-            };
-            self.glyphs.insert(ch, Glyph::new(glyph));
+            self.glyphs.insert(ch, glyph);
         }
         &self.glyphs[&ch]
     }
@@ -136,8 +194,12 @@ impl Canvas<'_> {
         let mut end = 0;
         let mut bounds = 0..0;
         for (index, ch) in text.char_indices() {
+            let mut step = advance(ch);
             if ch != ' ' {
                 let ink = &self.fonts.glyph(ch).ink;
+                if private_use(ch) {
+                    step = step.max(ink.end);
+                }
                 if !ink.is_empty() {
                     let left = origin + ink.start;
                     let right = origin + ink.end;
@@ -152,7 +214,7 @@ impl Canvas<'_> {
                     bounds = next;
                 }
             }
-            origin += advance(ch);
+            origin += step;
             end = index + ch.len_utf8();
         }
         (&text[..end], bounds)
@@ -160,8 +222,12 @@ impl Canvas<'_> {
 
     pub(crate) fn text(&mut self, mut x: i32, baseline: i32, text: &str, brightness: u8) {
         for ch in text.chars() {
+            let mut step = advance(ch);
             if ch != ' ' {
                 let glyph = self.fonts.glyph(ch);
+                if private_use(ch) {
+                    step = step.max(glyph.ink.end);
+                }
                 let metrics = &glyph.metrics;
                 let glyph_x = x + metrics.xmin;
                 let glyph_y = baseline - metrics.ymin - metrics.height as i32;
@@ -185,7 +251,31 @@ impl Canvas<'_> {
                     }
                 }
             }
-            x += advance(ch);
+            x += step;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires DejaVu Sans Mono, a CJK font and a Nerd Font"]
+    fn rasterizes_cjk_and_nerd_icons_through_fallback() -> Result<()> {
+        let mut fonts = Fonts::from_pattern("DejaVu Sans Mono:style=Book")?;
+        for ch in ['日', 'あ', '\u{e0b0}', '\u{f0001}'] {
+            assert!(
+                !fonts.primary.load().unwrap().has_glyph(ch),
+                "{ch} must exercise fallback"
+            );
+            let glyph = fonts
+                .rasterize(ch)
+                .unwrap_or_else(|| panic!("no glyph for U+{:X}", ch as u32));
+            assert!(!glyph.ink.is_empty(), "blank glyph for U+{:X}", ch as u32);
+        }
+        assert_eq!(advance('日'), 2 * CELL_WIDTH as i32);
+        assert_eq!(advance('\u{f0001}'), CELL_WIDTH as i32);
+        Ok(())
     }
 }
