@@ -32,6 +32,8 @@ pub(crate) struct Screen<'a> {
     stopping: Arc<AtomicBool>,
     clock: String,
     clock_updated: Option<Instant>,
+    started: Instant,
+    startup: Option<String>,
 }
 
 impl Drop for Screen<'_> {
@@ -125,31 +127,26 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
         line(out, text, row, height, form.focus == field, brightness);
     }
 
+    let preview_banner = height >= 10 && settings.state.is_none();
+    let notice_end = height.saturating_sub(if preview_banner { 3 } else { 2 });
     for (index, text) in form.notice.lines().enumerate() {
-        line(
-            out,
-            text,
-            middle + 3 + index as i32,
-            height.saturating_sub(2),
-            false,
-            255,
-        );
+        line(out, text, middle + 3 + index as i32, notice_end, false, 255);
     }
-    if height >= 8 && settings.state.is_none() {
+    if preview_banner {
         line(
             out,
             "Preview: demo password is demo",
-            i32::from(height) - 2,
+            i32::from(height) - 3,
             height,
             false,
             255,
         );
     }
-    if height >= 6 {
+    if height >= 7 {
         line(
             out,
             "Tab / Up / Down: focus   Left / Right: choose   Enter: next",
-            i32::from(height) - 1,
+            i32::from(height) - 2,
             height,
             false,
             255,
@@ -157,8 +154,22 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
     }
 }
 
+fn startup_footer(out: &mut Canvas, text: &str) {
+    if out.rows() < 5 {
+        return;
+    }
+    let margin = 8;
+    let (visible, bounds) = out.measure(text, i32::from(out.width) - 2 * margin);
+    out.text(
+        margin - bounds.start,
+        out.baseline(i32::from(out.rows()) - 1),
+        visible,
+        255,
+    );
+}
+
 impl<'a> Screen<'a> {
-    pub(crate) fn open(settings: &'a Settings) -> Result<Self> {
+    pub(crate) fn open(settings: &'a Settings, started: Instant) -> Result<Self> {
         let stopping = Arc::new(AtomicBool::new(false));
         for signal in [
             signal_hook::consts::SIGTERM,
@@ -175,14 +186,31 @@ impl<'a> Screen<'a> {
             stopping,
             clock: String::new(),
             clock_updated: None,
+            started,
+            startup: None,
         })
     }
 
     fn draw(&mut self, form: &Form, sessions: &[Session]) -> Result<()> {
         let settings = self.settings;
         let clock = &self.clock;
-        self.display
-            .draw(|out| paint(out, settings, clock, form, sessions))?;
+        let present = |display: &mut Display, startup: Option<&str>| {
+            display.draw(|out| {
+                paint(out, settings, clock, form, sessions);
+                if let Some(text) = startup {
+                    startup_footer(out, text);
+                }
+            })
+        };
+        present(&mut self.display, self.startup.as_deref())?;
+        if self.startup.is_none() {
+            // The first DRM commit has returned. Show the time in the next frame.
+            self.startup = Some(format!(
+                "Startup: {} ms",
+                self.started.elapsed().as_millis()
+            ));
+            present(&mut self.display, self.startup.as_deref())?;
+        }
         Ok(())
     }
 
