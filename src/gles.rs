@@ -7,10 +7,12 @@ use std::{
     ffi::c_void,
     fs::{self, File},
     io,
+    ops::Range,
     path::Path,
 };
 
 const PLATFORM_GBM: egl::Enum = 0x31d7;
+const SHADER_PATH: &str = "/etc/drmgreet/main.frag";
 const ATLAS_SIZE: i32 = 1024;
 
 struct Egl {
@@ -110,7 +112,7 @@ pub(crate) struct Renderer {
 }
 
 impl Renderer {
-    pub(crate) fn open(file: File, sizes: &[(u16, u16)], shader: Option<&Path>) -> Result<Self> {
+    pub(crate) fn open(file: File, sizes: &[(u16, u16)]) -> Result<Self> {
         let device = Device::new(file)?;
         let format = Format::Xrgb8888;
         let surfaces = sizes
@@ -147,7 +149,7 @@ impl Renderer {
         }
         let gl = egl.activate(config)?;
         let _ = egl::API.swap_interval(display, 0);
-        let painter = Painter::new(gl, sizes, shader)?;
+        let painter = Painter::new(gl, sizes, Some(Path::new(SHADER_PATH)))?;
         Ok(Self {
             painter,
             egl,
@@ -183,22 +185,19 @@ impl Renderer {
 const TEXT_VERTEX: &str = "#version 300 es
 layout(location=0) in vec2 position;
 layout(location=1) in vec2 uv;
-layout(location=2) in float tag;
 out vec2 v_uv;
-flat out float v_tag;
-void main() { gl_Position = vec4(position, 0., 1.); v_uv = uv; v_tag = tag; }
+void main() { gl_Position = vec4(position, 0., 1.); v_uv = uv; }
 ";
 
 const TEXT_FRAGMENT: &str = "#version 300 es
 precision highp float;
 uniform sampler2D atlas;
 in vec2 v_uv;
-flat in float v_tag;
-out vec2 mask;
+out float mask;
 void main() {
     float coverage = texture(atlas, v_uv).r;
     if (coverage == 0.0) discard;
-    mask = vec2(coverage, v_tag);
+    mask = coverage;
 }
 ";
 
@@ -245,8 +244,12 @@ fn compile_program(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<g
 
 fn composite_program(gl: &glow::Context, shader: Option<&Path>) -> Result<glow::Program> {
     if let Some(path) = shader {
-        let custom = (|| -> Result<glow::Program> {
-            let source = fs::read_to_string(path)?;
+        let custom = (|| -> Result<Option<glow::Program>> {
+            let source = match fs::read_to_string(path) {
+                Ok(source) => source,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error.into()),
+            };
             let program = compile_program(gl, COMPOSITE_VERTEX, &source)?;
             // SAFETY: The newly linked program belongs to the current context.
             unsafe {
@@ -261,10 +264,11 @@ fn composite_program(gl: &glow::Context, shader: Option<&Path>) -> Result<glow::
                     return Err("expected an active sampler2D uniform named ui_texture".into());
                 }
             }
-            Ok(program)
+            Ok(Some(program))
         })();
         match custom {
-            Ok(program) => return Ok(program),
+            Ok(Some(program)) => return Ok(program),
+            Ok(None) => {}
             Err(error) => eprintln!(
                 "drmgreet: UI shader {}: {error}; using the built-in shader",
                 path.display(),
@@ -351,9 +355,9 @@ impl Painter {
             let vertex_buffer = gl.create_buffer()?;
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertex_buffer));
-            for (location, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 1, 16)] {
+            for (location, offset) in [(0, 0), (1, 8)] {
                 gl.enable_vertex_attrib_array(location);
-                gl.vertex_attrib_pointer_f32(location, count, glow::FLOAT, false, 20, offset);
+                gl.vertex_attrib_pointer_f32(location, 2, glow::FLOAT, false, 16, offset);
             }
             gl.use_program(Some(composite));
             gl.uniform_1_i32(gl.get_uniform_location(composite, "ui_texture").as_ref(), 0);
@@ -395,18 +399,34 @@ impl Painter {
                 .viewport(0, 0, self.size.0.into(), self.size.1.into());
             self.gl.clear_color(0., 0., 0., 1.);
             self.gl.clear(glow::COLOR_BUFFER_BIT);
+            self.gl.color_mask(true, false, false, false);
             self.gl.use_program(Some(self.program));
         }
     }
 
-    pub(crate) fn glyph(
-        &mut self,
-        ch: char,
-        position: (i32, i32),
-        width: usize,
-        pixels: &[u8],
-        tag: u8,
-    ) {
+    pub(crate) fn element_bounds(&mut self, xs: Range<i32>, ys: Range<i32>, tag: u8) {
+        let (width, height) = (i32::from(self.size.0), i32::from(self.size.1));
+        let left = xs.start.max(0);
+        let right = xs.end.min(width);
+        let top = ys.start.max(0);
+        let bottom = ys.end.min(height);
+        if left >= right || top >= bottom {
+            return;
+        }
+        // Fill only the ID channel. Queued glyphs independently write coverage to R.
+        unsafe {
+            self.gl.color_mask(false, true, false, false);
+            self.gl.enable(glow::SCISSOR_TEST);
+            self.gl
+                .scissor(left, height - bottom, right - left, bottom - top);
+            self.gl.clear_color(0., f32::from(tag) / 255., 0., 1.);
+            self.gl.clear(glow::COLOR_BUFFER_BIT);
+            self.gl.disable(glow::SCISSOR_TEST);
+            self.gl.color_mask(true, false, false, false);
+        }
+    }
+
+    pub(crate) fn glyph(&mut self, ch: char, position: (i32, i32), width: usize, pixels: &[u8]) {
         if width == 0 || pixels.is_empty() {
             return;
         }
@@ -461,14 +481,13 @@ impl Painter {
             (tx + w) as f32 / ATLAS_SIZE as f32,
             (ty + h) as f32 / ATLAS_SIZE as f32,
         );
-        let tag = f32::from(tag) / 255.;
         for vertex in [
-            [l, t, u, v, tag],
-            [r, t, u2, v, tag],
-            [l, b, u, v2, tag],
-            [l, b, u, v2, tag],
-            [r, t, u2, v, tag],
-            [r, b, u2, v2, tag],
+            [l, t, u, v],
+            [r, t, u2, v],
+            [l, b, u, v2],
+            [l, b, u, v2],
+            [r, t, u2, v],
+            [r, b, u2, v2],
         ] {
             for value in vertex {
                 self.vertices.extend_from_slice(&value.to_ne_bytes());
@@ -484,7 +503,7 @@ impl Painter {
             self.gl
                 .buffer_data_u8_slice(glow::ARRAY_BUFFER, &self.vertices, glow::STREAM_DRAW);
             self.gl
-                .draw_arrays(glow::TRIANGLES, 0, (self.vertices.len() / 20) as i32);
+                .draw_arrays(glow::TRIANGLES, 0, (self.vertices.len() / 16) as i32);
         }
         self.vertices.clear();
     }
@@ -495,6 +514,8 @@ impl Painter {
         unsafe {
             self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             self.gl.bind_texture(glow::TEXTURE_2D, Some(target.texture));
+            self.gl.color_mask(true, true, true, true);
+            self.gl.clear_color(0., 0., 0., 1.);
             self.gl.clear(glow::COLOR_BUFFER_BIT);
             self.gl.use_program(Some(self.composite));
             self.gl.uniform_2_f32(
@@ -551,8 +572,10 @@ mod tests {
         egl.windows.push(surface);
         let mut painter = Painter::new(egl.activate(config)?, &[(32, 32)], None)?;
         painter.begin(0);
-        painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 4);
-        painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128], 0x80 | 5);
+        painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128]);
+        painter.element_bounds(4..7, 5..8, 4);
+        painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128]);
+        painter.element_bounds(8..10, 5..7, 0x80 | 5);
         painter.flush();
 
         let read_frame = |painter: &Painter| {
@@ -574,7 +597,9 @@ mod tests {
         let pixel = |x: usize, y: usize| ((31 - y) * 32 + x) * 4;
         let mask = read_frame(&painter);
         assert_eq!(&mask[pixel(4, 5)..][..2], &[255, 4]);
-        assert_eq!(&mask[pixel(5, 5)..][..2], &[0, 0]);
+        assert_eq!(&mask[pixel(5, 5)..][..2], &[0, 4]);
+        assert_eq!(&mask[pixel(6, 7)..][..2], &[0, 4]);
+        assert_eq!(&mask[pixel(7, 7)..][..2], &[0, 0]);
         assert_eq!(&mask[pixel(5, 6)..][..2], &[128, 4]);
         assert_eq!(&mask[pixel(8, 5)..][..2], &[255, 133]);
 

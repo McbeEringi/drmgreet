@@ -28,6 +28,7 @@ fn safe(text: &str) -> String {
 
 pub(crate) struct Screen<'a> {
     settings: &'a Settings,
+    preview: bool,
     display: Display,
     stopping: Arc<AtomicBool>,
     clock: String,
@@ -98,7 +99,14 @@ fn line(
     }
 }
 
-fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessions: &[Session]) {
+fn paint(
+    out: &mut Canvas,
+    settings: &Settings,
+    preview: bool,
+    clock: &str,
+    form: &Form,
+    sessions: &[Session],
+) {
     let height = out.rows();
     let middle = i32::from(height) / 2;
     line(
@@ -169,7 +177,7 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
         );
     }
 
-    let preview_banner = height >= 10 && settings.state.is_none();
+    let preview_banner = height >= 10 && preview;
     let notice_end = height.saturating_sub(if preview_banner { 3 } else { 2 });
     for (index, text) in form.notice.lines().enumerate() {
         line(
@@ -222,7 +230,7 @@ fn startup_footer(out: &mut Canvas, text: &str) {
 }
 
 impl<'a> Screen<'a> {
-    pub(crate) fn open(settings: &'a Settings, started: Instant) -> Result<Self> {
+    pub(crate) fn open(settings: &'a Settings, preview: bool, started: Instant) -> Result<Self> {
         let stopping = Arc::new(AtomicBool::new(false));
         for signal in [
             signal_hook::consts::SIGTERM,
@@ -235,6 +243,7 @@ impl<'a> Screen<'a> {
         terminal::enable_raw_mode()?;
         Ok(Self {
             settings,
+            preview,
             display,
             stopping,
             clock: String::new(),
@@ -246,10 +255,11 @@ impl<'a> Screen<'a> {
 
     fn draw(&mut self, form: &Form, sessions: &[Session]) -> Result<()> {
         let settings = self.settings;
+        let preview = self.preview;
         let clock = &self.clock;
         let present = |display: &mut Display, startup: Option<&str>| {
             display.draw(|out| {
-                paint(out, settings, clock, form, sessions);
+                paint(out, settings, preview, clock, form, sessions);
                 if let Some(text) = startup {
                     startup_footer(out, text);
                 }
@@ -381,10 +391,7 @@ mod tests {
     #[test]
     #[ignore = "requires a system Fontconfig installation and a font"]
     fn paint_masks_secrets_on_a_drm_sized_buffer() -> Result<()> {
-        let settings = Settings {
-            state: None,
-            ..Settings::default()
-        };
+        let settings = Settings::default();
         let mut fonts = Fonts::load("monospace")?;
         let width = 800;
         let height = 600;
@@ -415,6 +422,7 @@ mod tests {
                     fonts: &mut fonts,
                 },
                 &settings,
+                true,
                 "2026-12-29 00:00",
                 form,
                 &sessions,

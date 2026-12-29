@@ -2,6 +2,8 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, os::unix::fs::OpenOptionsExt, path::Path};
 
+const STATE_PATH: &str = "/var/cache/drmgreet/state.json";
+
 #[derive(Default, Deserialize, Serialize)]
 pub(crate) struct State {
     pub(crate) last_user: String,
@@ -9,13 +11,15 @@ pub(crate) struct State {
 }
 
 impl State {
-    pub(crate) fn load(path: Option<&Path>) -> Self {
-        path.and_then(|path| fs::read(path).ok())
+    pub(crate) fn load() -> Self {
+        fs::read(STATE_PATH)
+            .ok()
             .and_then(|data| serde_json::from_slice(&data).ok())
             .unwrap_or_default()
     }
 
-    pub(crate) fn save(&self, path: &Path) -> Result<()> {
+    pub(crate) fn save(&self) -> Result<()> {
+        let path = Path::new(STATE_PATH);
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent)?;
         }

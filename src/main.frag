@@ -1,7 +1,7 @@
 #version 300 es
 precision highp float;
 
-// RG8 UI mask. R is coverage. G stores the element ID and placeholder flag.
+// RG8 UI mask. R is glyph coverage. G tags the entire bounding box of each element.
 // IDs: 0 empty, 1 greeting, 2 clock, 3 session, 4 user, 5 password,
 //      6 focus marker, 7 notice, 8 preview, 9 help, 10 startup time.
 // Bit 7 of the tag (128) marks a dimmed placeholder.

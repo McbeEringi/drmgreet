@@ -17,7 +17,6 @@ use config::Settings;
 use ipc::Connection;
 use login::login;
 use screen::Screen;
-use state::State;
 use std::{
     env,
     io::{self, Write},
@@ -27,20 +26,19 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn run(preview: bool, started: Instant) -> Result<()> {
-    let settings = Settings::load(preview)?;
+    let settings = Settings::load()?;
     let mut connection = Connection::open(preview)?;
     let sessions = sessions::load(preview, settings.session_dirs.as_deref());
     if sessions.is_empty() {
         return Err("no Wayland sessions found".into());
     }
-    let state = State::load(settings.state.as_deref());
-    let mut screen = Screen::open(&settings, started)?;
+    let mut screen = Screen::open(&settings, preview, started)?;
     login(
         &mut screen,
         &settings,
         |message| connection.send(message),
         &sessions,
-        state,
+        preview,
     )
 }
 
@@ -71,4 +69,4 @@ fn main() {
     }
 }
 
-const DEFAULT_SHADER: &str = include_str!("default.frag");
+const DEFAULT_SHADER: &str = include_str!("main.frag");

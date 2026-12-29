@@ -106,12 +106,9 @@ def prepare_config(work):
         pattern = settings.get("font", pattern)
         if not isinstance(pattern, str):
             raise ValueError("font must be a TOML string")
-        shader_path = settings.get("shader_path", "")
-        if isinstance(shader_path, str) and shader_path:
-            source = Path(config).parent / shader_path
-            if source.is_file() and os.access(source, os.R_OK):
-                destination = os.path.normpath(Path("/etc/drmgreet") / shader_path)
-                shader = (source, destination)
+        source = Path(config).with_name("main.frag")
+        if source.is_file() and os.access(source, os.R_OK):
+            shader = source
 
     return pattern, shader
 
@@ -240,7 +237,7 @@ def populate_guest(work, guest, binary, renderer, version, busybox, localtime):
     if (work / "config.toml").exists():
         copy_into(guest, work / "config.toml", "/etc/drmgreet/config.toml")
     if renderer == "gles" and shader is not None:
-        copy_into(guest, *shader)
+        copy_into(guest, shader, "/etc/drmgreet/main.frag")
     for file in (work / "font-files").read_text().splitlines():
         path = Path(file)
         if not path.is_absolute():

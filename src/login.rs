@@ -52,9 +52,14 @@ pub(crate) fn login(
     settings: &Settings,
     mut send: impl FnMut(Value) -> Result<Value>,
     sessions: &[Session],
-    mut state: State,
+    preview: bool,
 ) -> Result<()> {
-    let accounts = if settings.state.is_none() {
+    let mut state = if preview {
+        State::default()
+    } else {
+        State::load()
+    };
+    let accounts = if preview {
         vec!["demo".into(), "guest".into()]
     } else {
         users()
@@ -109,12 +114,12 @@ pub(crate) fn login(
                 }
                 reply = send(json!({"type":"start_session","cmd":session.argv,"env":env}))?;
                 if reply["type"] == "success" {
-                    if let Some(path) = &settings.state {
+                    if !preview {
                         state.last_user = form.user;
                         state
                             .sessions
                             .insert(state.last_user.clone(), session.id.clone());
-                        if let Err(error) = state.save(path) {
+                        if let Err(error) = state.save() {
                             eprintln!("could not remember session: {error}");
                         }
                     }

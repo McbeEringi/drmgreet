@@ -26,7 +26,6 @@ use std::{
         fd::{AsFd, BorrowedFd},
         unix::fs::MetadataExt,
     },
-    path::Path,
     time::{Duration, Instant},
 };
 
@@ -138,27 +137,20 @@ fn assign_crtc(
     false
 }
 
-fn open_card(device: Option<&Path>) -> Result<(Card, Vec<Output>)> {
-    let candidates = if let Some(path) = device {
-        vec![path.to_owned()]
-    } else {
-        let mut devices: Vec<_> = fs::read_dir("/dev/dri")
-            .map_err(|error| {
-                io::Error::new(error.kind(), format!("cannot list /dev/dri: {error}"))
-            })?
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .and_then(|name| name.strip_prefix("card"))
-                    .is_some_and(|number| number.parse::<u32>().is_ok())
-            })
-            .map(|entry| entry.path())
-            .collect();
-        devices.sort();
-        devices
-    };
+fn open_card() -> Result<(Card, Vec<Output>)> {
+    let mut candidates: Vec<_> = fs::read_dir("/dev/dri")
+        .map_err(|error| io::Error::new(error.kind(), format!("cannot list /dev/dri: {error}")))?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_prefix("card"))
+                .is_some_and(|number| number.parse::<u32>().is_ok())
+        })
+        .map(|entry| entry.path())
+        .collect();
+    candidates.sort();
     let mut errors = Vec::new();
     for path in candidates {
         let opened = (|| {
@@ -278,8 +270,6 @@ pub(crate) struct Display {
     outputs: Vec<OutputState>,
     #[cfg(feature = "gles")]
     renderer: Option<Renderer>,
-    #[cfg(feature = "gles")]
-    shader_path: Option<std::path::PathBuf>,
     fonts: Fonts,
     active: bool,
     hotplug: Monitor,
@@ -299,15 +289,13 @@ impl Display {
             )
         })?;
         let hotplug = Monitor::open()?;
-        let (card, outputs) = open_card(settings.drm_device.as_deref())?;
+        let (card, outputs) = open_card()?;
         let card_device = card.0.metadata()?.rdev();
         let mut display = Self {
             card,
             outputs: Vec::new(),
             #[cfg(feature = "gles")]
             renderer: None,
-            #[cfg(feature = "gles")]
-            shader_path: settings.resolved_shader_path(),
             fonts,
             active: true,
             hotplug,
@@ -332,16 +320,11 @@ impl Display {
         #[cfg(feature = "gles")]
         if !outputs.is_empty() {
             let sizes: Vec<_> = outputs.iter().map(|output| output.mode.size()).collect();
-            self.renderer = Some(
-                Renderer::open(
-                    self.card.0.try_clone()?,
-                    &sizes,
-                    self.shader_path.as_deref(),
-                )
-                .map_err(|error| {
+            self.renderer = Some(Renderer::open(self.card.0.try_clone()?, &sizes).map_err(
+                |error| {
                     io::Error::other(format!("could not start GLES on the DRM device: {error}"))
-                })?,
-            );
+                },
+            )?);
         }
         for output in outputs {
             self.outputs.push(OutputState::open(&self.card, output)?);

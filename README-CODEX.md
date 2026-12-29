@@ -52,7 +52,7 @@ The default uses Mesa software GLES with a 2D virtio-vga device. To try CPU rend
 
 The DRM preview appears on the guest's VT1 in a GTK window. Use the arrow keys to change fields or cycle through options. Each character typed in the password field adds an asterisk. The demo password is `demo`. After exiting the preview, press Enter to run it again. Close the window to stop the VM.
 
-To try a configuration in QEMU, pass a TOML file to the guest.
+To try a configuration in QEMU, pass a TOML file to the guest. If `main.frag` is beside the TOML file, the GLES guest receives it too.
 
 ```sh
 make config.toml
@@ -118,7 +118,7 @@ sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
 
 Use `PREFIX` to change the binary installation prefix and `DATADIR` to change the template's data directory. Use `DESTDIR` to stage files in a temporary directory for packaging.
 
-`make config.toml` takes the built-in settings printed by `--print-default-config` and saves a fully commented template as `config.toml` at the repository root. The template includes example values for `drm_device` and `session_dirs`.
+`make config.toml` takes the built-in settings printed by `--print-default-config` and saves a fully commented template as `config.toml` at the repository root. The template includes an example for `session_dirs`.
 
 drmgreet reads `/etc/drmgreet/config.toml`. If the file or any setting is omitted, drmgreet uses the defaults. To start from the installed template, run the following once.
 
@@ -127,7 +127,9 @@ sudo install -D -m 0644 /usr/share/drmgreet/config.toml /etc/drmgreet/config.tom
 sudoedit /etc/drmgreet/config.toml
 ```
 
-Move any settings you previously supplied through environment variables into the TOML file. To change the history file location, set `state` and give the `greeter` user write access to its parent directory. Here is an example `/etc/greetd/config.toml`.
+Older configurations can omit `shader_path`, `shader_pass`, `drm_device`, and `state`. These keys are ignored if present. Move any custom shader to `/etc/drmgreet/main.frag`.
+
+drmgreet selects the first usable DRM card with a connected output and records login history in `/var/cache/drmgreet/state.json`. Here is an example `/etc/greetd/config.toml`.
 
 ```toml
 [terminal]
@@ -140,28 +142,25 @@ user = "greeter"
 
 | TOML key | Default and behavior |
 | --- | --- |
-| `drm_device` | Path to a specific DRM device, such as `/dev/dri/card1`. By default, drmgreet uses the first usable card with a connected output. A specified path restricts output detection to that card. |
-| `shader_path` | GLES UI compositing fragment shader. Defaults to an empty string. Relative paths are resolved from the directory containing the configuration file. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
 | `greeting` | `Welcome back!` |
 | `show_startup_time` | `false`. Set to `true` to show the time until the first DRM drawing request completes. |
 | `time_format` | `%F %R`. Use `%F %T` to include seconds. |
 | `default_session` | `hyprland`. Use the `.desktop` filename without its extension. |
 | `session_dirs` | An array of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
-| `state` | Path to the state file. Defaults to `/var/cache/drmgreet/state.json`. |
 
-`make default.frag` exports the built-in UI shader using `--print-default-shader`. The install target places it at `/usr/share/drmgreet/default.frag`. Copy it to customize the UI.
+`make main.frag` exports the built-in UI shader using `--print-default-shader`. The install target places it at `/usr/share/drmgreet/main.frag`. Copy it to customize the UI.
 
 ```sh
-sudo install -D -m 0644 /usr/share/drmgreet/default.frag /etc/drmgreet/ui.frag
+sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 ```
 
-Set `shader_path = "ui.frag"`. The GLSL ES 3.00 shader draws the final frame from an `RG8` UI texture using four fullscreen vertices. It must sample `uniform sampler2D ui_texture` and can use `uniform vec2 resolution` for the current output size. Use `texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` to read a pixel without interpolating element IDs.
+drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader draws the final frame from an `RG8` UI texture using four fullscreen vertices. It must sample `uniform sampler2D ui_texture` and can use `uniform vec2 resolution` for the current output size. Use `texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` to read a pixel without interpolating element IDs.
 
 - `R` is glyph coverage from 0 to 1.
-- `G` encodes a byte. Decode it with `int(round(ui.g * 255.0))`. The low seven bits are the element ID listed in `default.frag`, and bit 7 marks a dimmed placeholder. Where strokes overlap, the last nonzero glyph fragment supplies the coverage and ID.
+- `G` encodes a byte. Decode it with `int(round(ui.g * 255.0))`. The low seven bits are the element ID listed in `main.frag`, and bit 7 marks a dimmed placeholder. The tag fills the element’s text bounding box, including gaps between glyphs. Where boxes overlap, the last box supplies the tag.
 
-The built-in shader draws grayscale UI on black. It is used when the path is empty or when the custom shader fails to load, compile, link, or provide the UI sampler. Existing background-only shaders need to sample the UI texture to serve as compositing shaders. The CPU renderer keeps its built-in appearance.
+The built-in shader draws grayscale UI on black. It is used if the file is absent or the custom shader fails to load, compile, link, or provide the UI sampler. Existing background-only shaders need to sample the UI texture to serve as compositing shaders. The CPU renderer keeps its built-in appearance.
 
 drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user.
 

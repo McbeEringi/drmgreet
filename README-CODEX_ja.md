@@ -52,7 +52,7 @@ make test-qemu
 
 GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示されます。矢印キーで候補や欄を変え、パスワード入力に合わせて `*` が増えることを確認できます。デモ用パスワードは `demo` です。終了後に Enter でプレビューを再実行でき、ウィンドウを閉じると VM が終了します。
 
-QEMU で設定を試すには、TOML ファイルをゲストに渡します。
+QEMU で設定を試すには、TOML ファイルをゲストに渡します。TOML と同じディレクトリに `main.frag` があれば、GLES のゲストにも同梱します。
 
 ```sh
 make config.toml
@@ -118,7 +118,7 @@ sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
 
 バイナリのインストール先は `PREFIX` で、テンプレートのデータディレクトリは `DATADIR` で変更できます。パッケージング用に一時ディレクトリへ配置する場合は `DESTDIR` を指定します。
 
-`make config.toml` は、バイナリの `--print-default-config` が標準出力に出す既定設定を、リポジトリ直下の `config.toml` に全項目をコメントアウトしたテンプレートとして保存します。`drm_device` と `session_dirs` には指定例を出力します。
+`make config.toml` は、バイナリの `--print-default-config` が標準出力に出す既定設定を、リポジトリ直下の `config.toml` に全項目をコメントアウトしたテンプレートとして保存します。`session_dirs` には指定例を出力します。
 
 drmgreet は `/etc/drmgreet/config.toml` を読み込みます。ファイルや項目を省略すると既定値を使います。インストールしたテンプレートを基に設定するには、初回のみ以下を実行します。
 
@@ -127,7 +127,9 @@ sudo install -D -m 0644 /usr/share/drmgreet/config.toml /etc/drmgreet/config.tom
 sudoedit /etc/drmgreet/config.toml
 ```
 
-以前に環境変数で指定していた値は TOML に移してください。保存先を変更する場合は `state` を指定し、その親ディレクトリを `greeter` ユーザーが書き込めるようにします。以下は `/etc/greetd/config.toml` の例です。
+旧設定の `shader_path`、`shader_pass`、`drm_device`、`state` は無視されるため、削除できます。カスタムシェーダーは `/etc/drmgreet/main.frag` に配置してください。
+
+drmgreet は接続済みの出力を持つ最初の利用可能な DRM カードを選択し、ログイン履歴を `/var/cache/drmgreet/state.json` に保存します。以下は `/etc/greetd/config.toml` の例です。
 
 ```toml
 [terminal]
@@ -140,28 +142,25 @@ user = "greeter"
 
 | TOML キー | 既定値・動作 |
 | --- | --- |
-| `drm_device` | DRM デバイスを指定する場合のパス。例は `/dev/dri/card1`。既定では接続中の出力を持つ最初の利用可能なカードを選びます。指定した場合はそのカードの出力だけを探します。 |
-| `shader_path` | GLES の UI 合成フラグメントシェーダー。既定は空文字列。相対パスは設定ファイルのあるディレクトリを基準に解決します。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
 | `greeting` | `Welcome back!` |
 | `show_startup_time` | `false`。初回の DRM 描画要求が完了するまでの時間を表示するには `true` にします。 |
 | `time_format` | `%F %R`。秒も表示する場合は `%F %T` |
 | `default_session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
 | `session_dirs` | Wayland の `.desktop` を探すディレクトリの文字列の配列。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
-| `state` | 状態ファイルのパス。既定は `/var/cache/drmgreet/state.json`。 |
 
-`make default.frag` は `--print-default-shader` で組み込みの UI シェーダーを出力します。`make install` で `/usr/share/drmgreet/default.frag` に配置されます。外観を変更するには、このファイルをコピーして編集します。
+`make main.frag` は `--print-default-shader` で組み込みの UI シェーダーを出力します。`make install` で `/usr/share/drmgreet/main.frag` に配置されます。外観を変更するには、このファイルをコピーして編集します。
 
 ```sh
-sudo install -D -m 0644 /usr/share/drmgreet/default.frag /etc/drmgreet/ui.frag
+sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 ```
 
-`config.toml` で `shader_path = "ui.frag"` を設定します。GLSL ES 3.00 のシェーダーは、全画面の4頂点で `RG8` の UI テクスチャを画面に合成します。`uniform sampler2D ui_texture` のサンプリングが必要です。`uniform vec2 resolution` で画面サイズを取得できます。`texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` で要素 ID を補間せずに読み出せます。
+drmgreet は `/etc/drmgreet/main.frag` を自動で読み込みます。GLSL ES 3.00 のシェーダーは、全画面の4頂点で `RG8` の UI テクスチャを画面に合成します。`uniform sampler2D ui_texture` のサンプリングが必要です。`uniform vec2 resolution` で画面サイズを取得できます。`texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` で要素 ID を補間せずに読み出せます。
 
 - `R` は字形の被覆率（0〜1）です。
-- `G` は `int(round(ui.g * 255.0))` で1バイトに戻せます。下位7ビットは `default.frag` に記載された要素 ID、最上位ビットは薄く表示するプレースホルダーのフラグです。字形が重なったピクセルでは、最後に描いた被覆率が0より大きい字形の値が残ります。
+- `G` は `int(round(ui.g * 255.0))` で1バイトに戻せます。下位7ビットは `main.frag` に記載された要素 ID、最上位ビットは薄く表示するプレースホルダーのフラグです。タグは文字間の空白も含め、要素の文字列を囲む矩形全体に入ります。矩形が重なった部分では、後に描いた要素のタグが残ります。
 
-組み込みシェーダーは黒地にグレースケールで UI を描きます。パスが空の場合や、読み込み・コンパイル・リンクに失敗した場合、UI サンプラーがない場合は組み込みシェーダーを使います。従来の背景専用シェーダーを合成シェーダーとして使うには、UI テクスチャもサンプリングするよう変更してください。CPU 描画は組み込みの外観を使います。
+組み込みシェーダーは黒地にグレースケールで UI を描きます。ファイルがない場合や、読み込み・コンパイル・リンクに失敗した場合、UI サンプラーがない場合は組み込みシェーダーを使います。従来の背景専用シェーダーを合成シェーダーとして使うには、UI テクスチャもサンプリングするよう変更してください。CPU 描画は組み込みの外観を使います。
 
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
 

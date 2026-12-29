@@ -13,10 +13,7 @@ pub(crate) struct Settings {
     pub(crate) show_startup_time: bool,
     pub(crate) default_session: String,
     pub(crate) font: String,
-    pub(crate) drm_device: Option<PathBuf>,
-    pub(crate) shader_path: PathBuf,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
-    pub(crate) state: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -27,10 +24,7 @@ impl Default for Settings {
             show_startup_time: false,
             default_session: "hyprland".into(),
             font: "monospace".into(),
-            drm_device: None,
-            shader_path: PathBuf::new(),
             session_dirs: None,
-            state: Some("/var/cache/drmgreet/state.json".into()),
         }
     }
 }
@@ -39,7 +33,6 @@ impl Settings {
     pub(crate) fn default_config_toml() -> Result<String> {
         // TOML has no null value, so show usable examples for optional settings.
         let template = Self {
-            drm_device: Some("/dev/dri/card0".into()),
             session_dirs: Some(vec![
                 "/usr/local/share/wayland-sessions".into(),
                 "/usr/share/wayland-sessions".into(),
@@ -49,26 +42,23 @@ impl Settings {
         Ok(toml::to_string_pretty(&template)?)
     }
 
-    #[cfg(feature = "gles")]
-    pub(crate) fn resolved_shader_path(&self) -> Option<PathBuf> {
-        use std::path::Path;
-
-        (!self.shader_path.as_os_str().is_empty())
-            .then(|| Path::new(CONFIG_PATH).with_file_name(&self.shader_path))
+    fn parse(contents: &str) -> std::result::Result<Self, toml::de::Error> {
+        let mut table = toml::from_str::<toml::Table>(contents)?;
+        // Older configurations may still contain these unused settings.
+        for key in ["drm_device", "shader_path", "shader_pass", "state"] {
+            table.remove(key);
+        }
+        table.try_into()
     }
 
-    pub(crate) fn load(preview: bool) -> Result<Self> {
-        let mut settings: Self = match fs::read_to_string(CONFIG_PATH) {
+    pub(crate) fn load() -> Result<Self> {
+        match fs::read_to_string(CONFIG_PATH) {
             Ok(contents) => {
-                toml::from_str(&contents).map_err(|error| format!("{CONFIG_PATH}: {error}"))?
+                Self::parse(&contents).map_err(|error| format!("{CONFIG_PATH}: {error}").into())
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::default(),
-            Err(error) => return Err(format!("{CONFIG_PATH}: {error}").into()),
-        };
-        if preview {
-            settings.state = None;
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("{CONFIG_PATH}: {error}").into()),
         }
-        Ok(settings)
     }
 }
 
@@ -80,21 +70,18 @@ mod tests {
     fn template_includes_optional_fields_and_keeps_other_defaults() -> Result<()> {
         let generated = Settings::default_config_toml()?;
         let mut template: Settings = toml::from_str(&generated)?;
-        assert!(template.drm_device.take().is_some());
         assert!(template.session_dirs.take().is_some());
         assert_eq!(template, Settings::default());
         Ok(())
     }
 
-    #[cfg(feature = "gles")]
     #[test]
-    fn shader_paths_are_relative_to_the_config_directory() -> Result<()> {
-        assert!(Settings::default().resolved_shader_path().is_none());
-        let settings: Settings = toml::from_str("shader_path = 'shaders/background.frag'")?;
-        assert_eq!(
-            settings.resolved_shader_path(),
-            Some("/etc/drmgreet/shaders/background.frag".into()),
-        );
+    fn old_config_keys_have_no_effect() -> Result<()> {
+        let settings = Settings::parse(
+            "shader_path = 'old.frag'\nshader_pass = 'old'\ndrm_device = '/dev/dri/card99'\nstate = '/old/state.json'",
+        )?;
+        assert_eq!(settings, Settings::default());
+        assert!(Settings::parse("unknown_key = true").is_err());
         Ok(())
     }
 

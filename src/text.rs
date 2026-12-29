@@ -244,7 +244,7 @@ impl Canvas<'_> {
         brightness: u8,
     ) {
         #[cfg(feature = "gles")]
-        let tag = (_element as u8) | if brightness == 128 { 0x80 } else { 0 };
+        let mut bounds: Option<(Range<i32>, Range<i32>)> = None;
         for ch in text.chars() {
             let mut step = advance(ch);
             if ch != ' ' {
@@ -257,7 +257,20 @@ impl Canvas<'_> {
                 match &mut self.target {
                     #[cfg(feature = "gles")]
                     Target::Gles(painter) => {
-                        painter.glyph(ch, (glyph_x, glyph_y), glyph.width, &glyph.pixels, tag)
+                        if !glyph.ink.is_empty() {
+                            let horizontal = x + glyph.ink.start..x + glyph.ink.end;
+                            let vertical =
+                                glyph_y..glyph_y + (glyph.pixels.len() / glyph.width) as i32;
+                            if let Some((xs, ys)) = &mut bounds {
+                                xs.start = xs.start.min(horizontal.start);
+                                xs.end = xs.end.max(horizontal.end);
+                                ys.start = ys.start.min(vertical.start);
+                                ys.end = ys.end.max(vertical.end);
+                            } else {
+                                bounds = Some((horizontal, vertical));
+                            }
+                            painter.glyph(ch, (glyph_x, glyph_y), glyph.width, &glyph.pixels);
+                        }
                     }
                     #[cfg(any(not(feature = "gles"), test))]
                     Target::Pixels { pixels, pitch } => {
@@ -285,6 +298,11 @@ impl Canvas<'_> {
                 }
             }
             x += step;
+        }
+        #[cfg(feature = "gles")]
+        if let (Target::Gles(painter), Some((xs, ys))) = (&mut self.target, bounds) {
+            let tag = (_element as u8) | if brightness == 128 { 0x80 } else { 0 };
+            painter.element_bounds(xs, ys, tag);
         }
     }
 }
