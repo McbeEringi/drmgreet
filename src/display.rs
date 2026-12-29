@@ -412,7 +412,7 @@ impl Display {
                     .renderer
                     .as_mut()
                     .expect("configured outputs have a renderer");
-                renderer.begin(index, (width, height))?;
+                renderer.begin(index)?;
                 paint(&mut Canvas {
                     target: Target::Gles(&mut renderer.painter),
                     width,

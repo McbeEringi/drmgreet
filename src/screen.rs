@@ -3,7 +3,7 @@ use crate::{
     display::Display,
     form::{Field, Form, Prompt},
     sessions::Session,
-    text::{Canvas, CELL_WIDTH},
+    text::{Canvas, UiElement, CELL_WIDTH},
     Result,
 };
 use crossterm::{
@@ -45,7 +45,15 @@ impl Drop for Screen<'_> {
 const FOCUS_WIDTH: i32 = 440;
 const FOCUS_GAP: i32 = CELL_WIDTH as i32;
 
-fn line(out: &mut Canvas, text: &str, row: i32, height: u16, focused: bool, brightness: u8) {
+fn line(
+    out: &mut Canvas,
+    text: &str,
+    row: i32,
+    height: u16,
+    focused: bool,
+    element: UiElement,
+    brightness: u8,
+) {
     if !(0..i32::from(height)).contains(&row) {
         return;
     }
@@ -67,21 +75,42 @@ fn line(out: &mut Canvas, text: &str, row: i32, height: u16, focused: bool, brig
         (width - text_width) / 2 - bounds.start,
         baseline,
         visible,
+        element,
         brightness,
     );
     if let Some((left, right, _)) = markers {
         let span = FOCUS_WIDTH.max(text_width + padding).min(width);
         let start = (width - span) / 2;
-        out.text(start - left.start, baseline, ">", 255);
-        out.text(start + span - right.end, baseline, "<", 255);
+        out.text(
+            start - left.start,
+            baseline,
+            ">",
+            UiElement::FocusMarker,
+            255,
+        );
+        out.text(
+            start + span - right.end,
+            baseline,
+            "<",
+            UiElement::FocusMarker,
+            255,
+        );
     }
 }
 
 fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessions: &[Session]) {
     let height = out.rows();
     let middle = i32::from(height) / 2;
-    line(out, &settings.greeting, middle - 4, height, false, 255);
-    line(out, clock, middle - 3, height, false, 255);
+    line(
+        out,
+        &settings.greeting,
+        middle - 4,
+        height,
+        false,
+        UiElement::Greeting,
+        255,
+    );
+    line(out, clock, middle - 3, height, false, UiElement::Clock, 255);
     let (auth_label, auth_value) = match &form.prompt {
         Some(Prompt::Text { label, secret }) => {
             let label = if label.is_empty() {
@@ -124,13 +153,34 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
         } else {
             (value, 255)
         };
-        line(out, text, row, height, form.focus == field, brightness);
+        let element = match field {
+            Field::Session => UiElement::Session,
+            Field::User => UiElement::User,
+            Field::Password => UiElement::Password,
+        };
+        line(
+            out,
+            text,
+            row,
+            height,
+            form.focus == field,
+            element,
+            brightness,
+        );
     }
 
     let preview_banner = height >= 10 && settings.state.is_none();
     let notice_end = height.saturating_sub(if preview_banner { 3 } else { 2 });
     for (index, text) in form.notice.lines().enumerate() {
-        line(out, text, middle + 3 + index as i32, notice_end, false, 255);
+        line(
+            out,
+            text,
+            middle + 3 + index as i32,
+            notice_end,
+            false,
+            UiElement::Notice,
+            255,
+        );
     }
     if preview_banner {
         line(
@@ -139,6 +189,7 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
             i32::from(height) - 3,
             height,
             false,
+            UiElement::Preview,
             255,
         );
     }
@@ -149,6 +200,7 @@ fn paint(out: &mut Canvas, settings: &Settings, clock: &str, form: &Form, sessio
             i32::from(height) - 2,
             height,
             false,
+            UiElement::Help,
             255,
         );
     }
@@ -164,6 +216,7 @@ fn startup_footer(out: &mut Canvas, text: &str) {
         margin - bounds.start,
         out.baseline(i32::from(out.rows()) - 1),
         visible,
+        UiElement::Startup,
         255,
     );
 }
@@ -302,6 +355,7 @@ mod tests {
                 0,
                 2,
                 focused,
+                UiElement::User,
                 255,
             );
             let mut columns = (0..width).filter(|&x| {

@@ -164,6 +164,22 @@ impl Fonts {
     }
 }
 
+// Public shader IDs stored in the green channel of the UI texture.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub(crate) enum UiElement {
+    Greeting = 1,
+    Clock = 2,
+    Session = 3,
+    User = 4,
+    Password = 5,
+    FocusMarker = 6,
+    Notice = 7,
+    Preview = 8,
+    Help = 9,
+    Startup = 10,
+}
+
 pub(crate) enum Target<'a> {
     #[cfg(any(not(feature = "gles"), test))]
     Pixels { pixels: &'a mut [u8], pitch: usize },
@@ -219,7 +235,16 @@ impl Canvas<'_> {
         (&text[..end], bounds)
     }
 
-    pub(crate) fn text(&mut self, mut x: i32, baseline: i32, text: &str, brightness: u8) {
+    pub(crate) fn text(
+        &mut self,
+        mut x: i32,
+        baseline: i32,
+        text: &str,
+        _element: UiElement,
+        brightness: u8,
+    ) {
+        #[cfg(feature = "gles")]
+        let tag = (_element as u8) | if brightness == 128 { 0x80 } else { 0 };
         for ch in text.chars() {
             let mut step = advance(ch);
             if ch != ' ' {
@@ -231,13 +256,9 @@ impl Canvas<'_> {
                 let glyph_y = baseline + glyph.top;
                 match &mut self.target {
                     #[cfg(feature = "gles")]
-                    Target::Gles(painter) => painter.glyph(
-                        ch,
-                        (glyph_x, glyph_y),
-                        glyph.width,
-                        &glyph.pixels,
-                        brightness,
-                    ),
+                    Target::Gles(painter) => {
+                        painter.glyph(ch, (glyph_x, glyph_y), glyph.width, &glyph.pixels, tag)
+                    }
                     #[cfg(any(not(feature = "gles"), test))]
                     Target::Pixels { pixels, pitch } => {
                         for (offset, alpha) in glyph

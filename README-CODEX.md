@@ -141,7 +141,7 @@ user = "greeter"
 | TOML key | Default and behavior |
 | --- | --- |
 | `drm_device` | Path to a specific DRM device, such as `/dev/dri/card1`. By default, drmgreet uses the first usable card with a connected output. A specified path restricts output detection to that card. |
-| `shader_path` | GLES background fragment shader. Defaults to an empty string. Relative paths are resolved from the directory containing the configuration file. |
+| `shader_path` | GLES UI compositing fragment shader. Defaults to an empty string. Relative paths are resolved from the directory containing the configuration file. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
 | `greeting` | `Welcome back!` |
 | `show_startup_time` | `false`. Set to `true` to show the time until the first DRM drawing request completes. |
@@ -150,13 +150,18 @@ user = "greeter"
 | `session_dirs` | An array of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
 | `state` | Path to the state file. Defaults to `/var/cache/drmgreet/state.json`. |
 
-`make default.frag` exports the built-in shader using `--print-default-shader`. The install target places it at `/usr/share/drmgreet/default.frag`. Copy that file to customize the background.
+`make default.frag` exports the built-in UI shader using `--print-default-shader`. The install target places it at `/usr/share/drmgreet/default.frag`. Copy it to customize the UI.
 
 ```sh
-sudo install -D -m 0644 /usr/share/drmgreet/default.frag /etc/drmgreet/background.frag
+sudo install -D -m 0644 /usr/share/drmgreet/default.frag /etc/drmgreet/ui.frag
 ```
 
-Set `shader_path = "background.frag"`. The shader uses GLSL ES 3.00, with `gl_FragCoord` in pixels and an optional `uniform vec2 resolution` for the current output size. The login UI is drawn over it. An empty path or a shader that cannot be read, compiled, or linked uses the built-in black background. The CPU renderer uses a black background.
+Set `shader_path = "ui.frag"`. The GLSL ES 3.00 shader draws the final frame from an `RG8` UI texture using four fullscreen vertices. It must sample `uniform sampler2D ui_texture` and can use `uniform vec2 resolution` for the current output size. Use `texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` to read a pixel without interpolating element IDs.
+
+- `R` is glyph coverage from 0 to 1.
+- `G` encodes a byte. Decode it with `int(round(ui.g * 255.0))`. The low seven bits are the element ID listed in `default.frag`, and bit 7 marks a dimmed placeholder. Where strokes overlap, the last nonzero glyph fragment supplies the coverage and ID.
+
+The built-in shader draws grayscale UI on black. It is used when the path is empty or when the custom shader fails to load, compile, link, or provide the UI sampler. Existing background-only shaders need to sample the UI texture to serve as compositing shaders. The CPU renderer keeps its built-in appearance.
 
 drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user.
 

@@ -147,7 +147,7 @@ impl Renderer {
         }
         let gl = egl.activate(config)?;
         let _ = egl::API.swap_interval(display, 0);
-        let painter = Painter::new(gl, sizes[0], shader)?;
+        let painter = Painter::new(gl, sizes, shader)?;
         Ok(Self {
             painter,
             egl,
@@ -157,16 +157,13 @@ impl Renderer {
         })
     }
 
-    pub(crate) fn begin(&mut self, index: usize, size: (u16, u16)) -> io::Result<()> {
+    pub(crate) fn begin(&mut self, index: usize) -> io::Result<()> {
         if self.current != index {
             self.egl.make_current(index).map_err(io::Error::other)?;
             self.current = index;
             let _ = egl::API.swap_interval(self.egl.display, 0);
-            self.painter.size = size;
-            // The same context and glyph atlas are used on every window.
-            unsafe { self.painter.gl.viewport(0, 0, size.0.into(), size.1.into()) };
         }
-        self.painter.begin();
+        self.painter.begin(index);
         Ok(())
     }
 
@@ -177,7 +174,7 @@ impl Renderer {
             .map_err(io::Error::other)?;
         // Legacy KMS cannot accept an explicit input fence, so complete GPU
         // rendering and any work queued by swap before handing it to KMS.
-        self.painter.finish();
+        unsafe { self.painter.gl.finish() };
         // There is exactly one lock following each successful EGL swap.
         unsafe { self.surfaces[self.current].lock_front_buffer() }.map_err(io::Error::other)
     }
@@ -186,24 +183,28 @@ impl Renderer {
 const TEXT_VERTEX: &str = "#version 300 es
 layout(location=0) in vec2 position;
 layout(location=1) in vec2 uv;
-layout(location=2) in float shade;
+layout(location=2) in float tag;
 out vec2 v_uv;
-out float v_shade;
-void main() { gl_Position = vec4(position, 0., 1.); v_uv = uv; v_shade = shade; }
+flat out float v_tag;
+void main() { gl_Position = vec4(position, 0., 1.); v_uv = uv; v_tag = tag; }
 ";
 
 const TEXT_FRAGMENT: &str = "#version 300 es
 precision highp float;
 uniform sampler2D atlas;
 in vec2 v_uv;
-in float v_shade;
-out vec4 color;
-void main() { float a = texture(atlas, v_uv).r; color = vec4(vec3(v_shade * a), a); }
+flat in float v_tag;
+out vec2 mask;
+void main() {
+    float coverage = texture(atlas, v_uv).r;
+    if (coverage == 0.0) discard;
+    mask = vec2(coverage, v_tag);
+}
 ";
 
-const BACKGROUND_VERTEX: &str = "#version 300 es
+const COMPOSITE_VERTEX: &str = "#version 300 es
 void main() {
-    vec2 vertex = vec2(float((gl_VertexID & 1) * 4), float((gl_VertexID >> 1) * 4));
+    vec2 vertex = vec2(float((gl_VertexID & 1) * 2), float((gl_VertexID >> 1) * 2));
     gl_Position = vec4(vertex - 1.0, 0.0, 1.0);
 }
 ";
@@ -242,29 +243,86 @@ fn compile_program(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<g
     }
 }
 
-fn background_program(gl: &glow::Context, shader: Option<&Path>) -> Result<glow::Program> {
+fn composite_program(gl: &glow::Context, shader: Option<&Path>) -> Result<glow::Program> {
     if let Some(path) = shader {
-        let custom = (|| {
+        let custom = (|| -> Result<glow::Program> {
             let source = fs::read_to_string(path)?;
-            compile_program(gl, BACKGROUND_VERTEX, &source)
+            let program = compile_program(gl, COMPOSITE_VERTEX, &source)?;
+            // SAFETY: The newly linked program belongs to the current context.
+            unsafe {
+                let has_ui_sampler = (0..gl.get_active_uniforms(program)).any(|index| {
+                    gl.get_active_uniform(program, index)
+                        .is_some_and(|uniform| {
+                            uniform.name == "ui_texture" && uniform.utype == glow::SAMPLER_2D
+                        })
+                });
+                if !has_ui_sampler {
+                    gl.delete_program(program);
+                    return Err("expected an active sampler2D uniform named ui_texture".into());
+                }
+            }
+            Ok(program)
         })();
         match custom {
             Ok(program) => return Ok(program),
             Err(error) => eprintln!(
-                "drmgreet: background shader {}: {error}; using the built-in shader",
+                "drmgreet: UI shader {}: {error}; using the built-in shader",
                 path.display(),
             ),
         }
     }
-    compile_program(gl, BACKGROUND_VERTEX, DEFAULT_SHADER)
+    compile_program(gl, COMPOSITE_VERTEX, DEFAULT_SHADER)
+}
+
+struct UiTarget {
+    size: (u16, u16),
+    texture: glow::Texture,
+    framebuffer: glow::Framebuffer,
+}
+
+impl UiTarget {
+    fn open(gl: &glow::Context, size: (u16, u16)) -> Result<Self> {
+        // SAFETY: The EGL context is current, and these resources are owned by its painter.
+        unsafe {
+            let texture = gl.create_texture()?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::RG8, size.0.into(), size.1.into());
+            for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::NEAREST as i32);
+            }
+            for parameter in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
+            }
+            let framebuffer = gl.create_framebuffer()?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(texture),
+                0,
+            );
+            let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+            if status != glow::FRAMEBUFFER_COMPLETE {
+                return Err(format!("RG8 UI framebuffer is incomplete: {status:#x}").into());
+            }
+            Ok(Self {
+                size,
+                texture,
+                framebuffer,
+            })
+        }
+    }
 }
 
 pub(crate) struct Painter {
     gl: glow::Context,
     program: glow::Program,
-    background: glow::Program,
-    background_resolution: Option<glow::UniformLocation>,
-    texture: glow::Texture,
+    composite: glow::Program,
+    resolution: Option<glow::UniformLocation>,
+    atlas: glow::Texture,
+    targets: Vec<UiTarget>,
+    current: usize,
     vao: glow::VertexArray,
     vertex_buffer: glow::Buffer,
     size: (u16, u16),
@@ -275,15 +333,15 @@ pub(crate) struct Painter {
 }
 
 impl Painter {
-    fn new(gl: glow::Context, size: (u16, u16), shader: Option<&Path>) -> Result<Self> {
+    fn new(gl: glow::Context, sizes: &[(u16, u16)], shader: Option<&Path>) -> Result<Self> {
         // All GL calls use the EGL context bound on this thread.
         unsafe {
             let program = compile_program(&gl, TEXT_VERTEX, TEXT_FRAGMENT)?;
-            let background = background_program(&gl, shader)?;
-            let background_resolution = gl.get_uniform_location(background, "resolution");
-            let texture = gl.create_texture()?;
+            let composite = composite_program(&gl, shader)?;
+            let resolution = gl.get_uniform_location(composite, "resolution");
+            let atlas = gl.create_texture()?;
             gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            gl.bind_texture(glow::TEXTURE_2D, Some(atlas));
             gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::R8, ATLAS_SIZE, ATLAS_SIZE);
             for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::NEAREST as i32);
@@ -297,19 +355,26 @@ impl Painter {
                 gl.enable_vertex_attrib_array(location);
                 gl.vertex_attrib_pointer_f32(location, count, glow::FLOAT, false, 20, offset);
             }
-            gl.use_program(Some(program));
-            gl.viewport(0, 0, size.0.into(), size.1.into());
-            gl.enable(glow::BLEND);
-            gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+            gl.use_program(Some(composite));
+            gl.uniform_1_i32(gl.get_uniform_location(composite, "ui_texture").as_ref(), 0);
+            gl.disable(glow::BLEND);
+            // Dithering or blending would change the byte representing the UI element ID.
+            gl.disable(glow::DITHER);
+            let targets = sizes
+                .iter()
+                .map(|&size| UiTarget::open(&gl, size))
+                .collect::<Result<Vec<_>>>()?;
             Ok(Self {
                 gl,
                 program,
-                background,
-                background_resolution,
-                texture,
+                composite,
+                resolution,
+                atlas,
+                targets,
+                current: 0,
                 vao,
                 vertex_buffer,
-                size,
+                size: sizes[0],
                 slots: HashMap::new(),
                 cursor: (0, 0),
                 shelf_height: 0,
@@ -318,20 +383,19 @@ impl Painter {
         }
     }
 
-    pub(crate) fn begin(&mut self) {
+    fn begin(&mut self, index: usize) {
+        self.current = index;
+        let target = &self.targets[index];
+        self.size = target.size;
         unsafe {
+            self.gl
+                .bind_framebuffer(glow::FRAMEBUFFER, Some(target.framebuffer));
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas));
+            self.gl
+                .viewport(0, 0, self.size.0.into(), self.size.1.into());
             self.gl.clear_color(0., 0., 0., 1.);
             self.gl.clear(glow::COLOR_BUFFER_BIT);
-            self.gl.disable(glow::BLEND);
-            self.gl.use_program(Some(self.background));
-            self.gl.uniform_2_f32(
-                self.background_resolution.as_ref(),
-                self.size.0.into(),
-                self.size.1.into(),
-            );
-            self.gl.draw_arrays(glow::TRIANGLES, 0, 3);
             self.gl.use_program(Some(self.program));
-            self.gl.enable(glow::BLEND);
         }
     }
 
@@ -341,7 +405,7 @@ impl Painter {
         position: (i32, i32),
         width: usize,
         pixels: &[u8],
-        brightness: u8,
+        tag: u8,
     ) {
         if width == 0 || pixels.is_empty() {
             return;
@@ -397,14 +461,14 @@ impl Painter {
             (tx + w) as f32 / ATLAS_SIZE as f32,
             (ty + h) as f32 / ATLAS_SIZE as f32,
         );
-        let shade = f32::from(brightness) / 255.;
+        let tag = f32::from(tag) / 255.;
         for vertex in [
-            [l, t, u, v, shade],
-            [r, t, u2, v, shade],
-            [l, b, u, v2, shade],
-            [l, b, u, v2, shade],
-            [r, t, u2, v, shade],
-            [r, b, u2, v2, shade],
+            [l, t, u, v, tag],
+            [r, t, u2, v, tag],
+            [l, b, u, v2, tag],
+            [l, b, u, v2, tag],
+            [r, t, u2, v, tag],
+            [r, b, u2, v2, tag],
         ] {
             for value in vertex {
                 self.vertices.extend_from_slice(&value.to_ne_bytes());
@@ -427,8 +491,21 @@ impl Painter {
 
     fn finish(&mut self) {
         self.flush();
-        // The legacy KMS page-flip path has no explicit input fence.
-        unsafe { self.gl.finish() };
+        let target = &self.targets[self.current];
+        unsafe {
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(target.texture));
+            self.gl.clear(glow::COLOR_BUFFER_BIT);
+            self.gl.use_program(Some(self.composite));
+            self.gl.uniform_2_f32(
+                self.resolution.as_ref(),
+                self.size.0.into(),
+                self.size.1.into(),
+            );
+            self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            // The legacy KMS page-flip path has no explicit input fence.
+            self.gl.finish();
+        }
     }
 }
 
@@ -437,9 +514,13 @@ impl Drop for Painter {
         unsafe {
             self.gl.delete_buffer(self.vertex_buffer);
             self.gl.delete_vertex_array(self.vao);
-            self.gl.delete_texture(self.texture);
+            for target in &self.targets {
+                self.gl.delete_framebuffer(target.framebuffer);
+                self.gl.delete_texture(target.texture);
+            }
+            self.gl.delete_texture(self.atlas);
             self.gl.delete_program(self.program);
-            self.gl.delete_program(self.background);
+            self.gl.delete_program(self.composite);
         }
     }
 }
@@ -450,7 +531,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Mesa surfaceless EGL driver"]
-    fn renders_a_grayscale_atlas_glyph() -> Result<()> {
+    fn composites_rg8_coverage_and_element_tags() -> Result<()> {
         const PLATFORM_SURFACELESS_MESA: egl::Enum = 0x31dd;
         // This platform uses no native window or device.
         let display = unsafe {
@@ -468,29 +549,44 @@ mod tests {
             &[egl::WIDTH, 32, egl::HEIGHT, 32, egl::NONE],
         )?;
         egl.windows.push(surface);
-        let mut painter = Painter::new(egl.activate(config)?, (32, 32), None)?;
-        painter.begin();
-        painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 255);
-        painter.finish();
+        let mut painter = Painter::new(egl.activate(config)?, &[(32, 32)], None)?;
+        painter.begin(0);
+        painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 4);
+        painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128], 0x80 | 5);
+        painter.flush();
 
-        let mut rgba = [0u8; 32 * 32 * 4];
-        unsafe {
-            painter.gl.read_pixels(
-                0,
-                0,
-                32,
-                32,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut rgba)),
-            );
-            assert_eq!(painter.gl.get_error(), glow::NO_ERROR);
-        }
-        let red = |x: usize, y: usize| rgba[((31 - y) * 32 + x) * 4];
+        let read_frame = |painter: &Painter| {
+            let mut rgba = [0u8; 32 * 32 * 4];
+            unsafe {
+                painter.gl.read_pixels(
+                    0,
+                    0,
+                    32,
+                    32,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut rgba)),
+                );
+                assert_eq!(painter.gl.get_error(), glow::NO_ERROR);
+            }
+            rgba
+        };
+        let pixel = |x: usize, y: usize| ((31 - y) * 32 + x) * 4;
+        let mask = read_frame(&painter);
+        assert_eq!(&mask[pixel(4, 5)..][..2], &[255, 4]);
+        assert_eq!(&mask[pixel(5, 5)..][..2], &[0, 0]);
+        assert_eq!(&mask[pixel(5, 6)..][..2], &[128, 4]);
+        assert_eq!(&mask[pixel(8, 5)..][..2], &[255, 133]);
+
+        painter.finish();
+        let rgba = read_frame(&painter);
+        let red = |x, y| rgba[pixel(x, y)];
         assert_eq!(red(4, 5), 255);
         assert_eq!(red(5, 5), 0);
         assert!((127..=129).contains(&red(5, 6)));
+        assert!((127..=129).contains(&red(8, 5)));
         assert_eq!(red(3, 5), 0);
+
         Ok(())
     }
 }

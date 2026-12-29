@@ -10,7 +10,7 @@ Fast simple and customizable greeter for greetd
 	- Multiple displays on one DRM card
 	- CJK, Nerd Fonts
 - OpenGL ES
-	- Custom GLSL fragment shader background
+	- Custom GLSL UI compositing shader
 
 ## Install
 
