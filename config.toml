@@ -10,5 +10,5 @@ font = "monospace"
 # If omitted, drmgreet searches wayland-sessions under XDG_DATA_DIRS.
 # session_dirs = ["/usr/local/share/wayland-sessions", "/usr/share/wayland-sessions"]
 
-# If omitted, drmgreet uses the greeter user's cache directory.
-# state = "/var/lib/drmgreet/state.json"
+# Login history is stored here when running under greetd.
+state = "/var/cache/drmgreet/state.json"

@@ -327,7 +327,10 @@ mod tests {
     #[test]
     #[ignore = "requires a system Fontconfig installation and a font"]
     fn paint_masks_secrets_on_a_drm_sized_buffer() -> Result<()> {
-        let settings = Settings::default();
+        let settings = Settings {
+            state: None,
+            ..Settings::default()
+        };
         let mut fonts = Fonts::load("monospace")?;
         let width = 800;
         let height = 600;

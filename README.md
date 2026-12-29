@@ -95,6 +95,12 @@ make
 sudo make install
 ```
 
+`make install` は `/usr/lib/tmpfiles.d/drmgreet.conf` に定義を配置します。systemd は起動時に、定義に従って `/var/cache/drmgreet` を `greeter` 所有で作成します。再起動前に適用する場合は、`greeter` アカウントがある状態で次を実行します。
+
+```sh
+sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
+```
+
 バイナリのインストール先は `PREFIX` で、テンプレートのデータディレクトリは `DATADIR` で変更できます。パッケージング用に一時ディレクトリへ配置する場合は `DESTDIR` を指定します。
 
 drmgreet は `/etc/drmgreet/config.toml` を読み込みます。ファイルや項目を省略すると既定値を使います。インストールしたテンプレートを基に設定するには、初回のみ以下を実行します。
@@ -104,7 +110,7 @@ sudo install -D -m 0644 /usr/share/drmgreet/config.toml /etc/drmgreet/config.tom
 sudoedit /etc/drmgreet/config.toml
 ```
 
-以前に環境変数で指定していた値は TOML に移してください。履歴を引き継ぐには `state` に従来のパスを指定し、親ディレクトリを `greeter` ユーザーが書き込めるようにします。以下は `/etc/greetd/config.toml` の例です。
+以前に環境変数で指定していた値は TOML に移してください。保存先を変更する場合は `state` を指定し、その親ディレクトリを `greeter` ユーザーが書き込めるようにします。以下は `/etc/greetd/config.toml` の例です。
 
 ```toml
 [terminal]
@@ -123,7 +129,7 @@ user = "greeter"
 | `time_format` | `%F %R`。秒も表示する場合は `%F %T` |
 | `default_session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
 | `session_dirs` | Wayland の `.desktop` を探すディレクトリの文字列の配列。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
-| `state` | 状態ファイルのパス。既定は `$XDG_CACHE_HOME/drmgreet/state.json` または `$HOME/.cache/drmgreet/state.json`。新しいパスに履歴がなく旧名の `minimal-greeter/state.json` が存在する場合は、旧ファイルを引き続き使います。 |
+| `state` | 状態ファイルのパス。既定は `/var/cache/drmgreet/state.json`。 |
 
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
 

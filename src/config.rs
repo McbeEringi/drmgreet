@@ -1,6 +1,6 @@
 use crate::Result;
 use serde::Deserialize;
-use std::{env, fs, io, path::PathBuf};
+use std::{fs, io, path::PathBuf};
 
 const CONFIG_PATH: &str = "/etc/drmgreet/config.toml";
 
@@ -26,7 +26,7 @@ impl Default for Settings {
             font: "monospace".into(),
             drm_device: None,
             session_dirs: None,
-            state: None,
+            state: Some("/var/cache/drmgreet/state.json".into()),
         }
     }
 }
@@ -42,27 +42,9 @@ impl Settings {
         };
         if preview {
             settings.state = None;
-        } else if settings.state.is_none() {
-            settings.state =
-                Some(default_state().ok_or(
-                    "set state in /etc/drmgreet/config.toml or set HOME or XDG_CACHE_HOME",
-                )?);
         }
         Ok(settings)
     }
-}
-
-fn default_state() -> Option<PathBuf> {
-    let cache = env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
-    let state = cache.join("drmgreet/state.json");
-    let legacy = cache.join("minimal-greeter/state.json");
-    Some(if !state.exists() && legacy.is_file() {
-        legacy
-    } else {
-        state
-    })
 }
 
 #[cfg(test)]
