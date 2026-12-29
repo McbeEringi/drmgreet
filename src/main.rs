@@ -49,8 +49,15 @@ fn main() {
     let preview = match args.as_slice() {
         [] => false,
         [arg] if arg == "--preview" => true,
+        [arg] if arg == "--print-default-config" => {
+            if let Err(error) = print_default_config() {
+                let _ = writeln!(io::stderr().lock(), "drmgreet: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
         _ => {
-            eprintln!("Usage: drmgreet [--preview]");
+            eprintln!("Usage: drmgreet [--preview | --print-default-config]");
             std::process::exit(2);
         }
     };
@@ -61,4 +68,10 @@ fn main() {
     if preview {
         println!("Preview: demo login accepted. No session started.");
     }
+}
+
+fn print_default_config() -> Result<()> {
+    let config = toml::to_string_pretty(&Settings::default())?;
+    io::stdout().lock().write_all(config.as_bytes())?;
+    Ok(())
 }

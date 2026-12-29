@@ -1,10 +1,10 @@
 use crate::Result;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{fs, io, path::PathBuf};
 
 const CONFIG_PATH: &str = "/etc/drmgreet/config.toml";
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
@@ -53,7 +53,8 @@ mod tests {
 
     #[test]
     fn template_matches_the_builtin_defaults() -> Result<()> {
-        let template: Settings = toml::from_str(include_str!("../config.toml"))?;
+        let generated = toml::to_string_pretty(&Settings::default())?;
+        let template: Settings = toml::from_str(&generated)?;
         assert_eq!(template, Settings::default());
         Ok(())
     }

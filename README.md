@@ -45,6 +45,7 @@ GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示され
 QEMU で設定を試すには、TOML ファイルをゲストに渡します。このオプションには Python 3.11 以降が必要です。
 
 ```sh
+make config.toml
 cp config.toml preview.toml
 # preview.toml を編集
 make test-qemu GREETER_QEMU_CONFIG=preview.toml
@@ -88,7 +89,7 @@ cargo build --release --target-dir target/drm
 
 ## greetd から起動する
 
-手元のユーザーでビルドし、作成済みのバイナリを `/usr/local/bin/drmgreet` にインストールします。
+ビルドしてから `/usr/local/bin/drmgreet` にインストールします。`make install` は必要に応じてビルドと設定テンプレートの生成を行います。
 
 ```sh
 make
@@ -102,6 +103,8 @@ sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
 ```
 
 バイナリのインストール先は `PREFIX` で、テンプレートのデータディレクトリは `DATADIR` で変更できます。パッケージング用に一時ディレクトリへ配置する場合は `DESTDIR` を指定します。
+
+`make config.toml` は、バイナリの `--print-default-config` が標準出力に出す既定設定を、リポジトリ直下の `config.toml` に保存します。
 
 drmgreet は `/etc/drmgreet/config.toml` を読み込みます。ファイルや項目を省略すると既定値を使います。インストールしたテンプレートを基に設定するには、初回のみ以下を実行します。
 
