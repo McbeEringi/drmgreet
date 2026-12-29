@@ -25,7 +25,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn run(preview: bool, started: Instant) -> Result<()> {
+fn run(preview: bool, no_gles: bool, started: Instant) -> Result<()> {
     let settings = Settings::load(preview)?;
     let mut connection = Connection::open(preview)?;
     let sessions = sessions::load(preview);
@@ -33,7 +33,7 @@ fn run(preview: bool, started: Instant) -> Result<()> {
         return Err("no Wayland sessions found".into());
     }
     let state = State::load(settings.state.as_deref());
-    let mut screen = Screen::open(&settings, started)?;
+    let mut screen = Screen::open(&settings, started, no_gles)?;
     login(
         &mut screen,
         &settings,
@@ -45,16 +45,19 @@ fn run(preview: bool, started: Instant) -> Result<()> {
 
 fn main() {
     let started = Instant::now();
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    let preview = match args.as_slice() {
-        [] => false,
-        [arg] if arg == "--preview" => true,
-        _ => {
-            eprintln!("Usage: drmgreet [--preview]");
+    let mut preview = false;
+    let mut no_gles = false;
+    for arg in env::args_os().skip(1) {
+        if arg == "--preview" {
+            preview = true;
+        } else if arg == "--no-gles" {
+            no_gles = true;
+        } else {
+            eprintln!("Usage: drmgreet [--preview] [--no-gles]");
             std::process::exit(2);
         }
-    };
-    if let Err(error) = run(preview, started) {
+    }
+    if let Err(error) = run(preview, no_gles, started) {
         let _ = writeln!(io::stderr().lock(), "drmgreet: {error}");
         std::process::exit(1);
     }

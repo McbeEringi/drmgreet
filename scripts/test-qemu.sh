@@ -11,6 +11,7 @@ Build and boot the DRM greeter's demo in a disposable Arch kernel/initramfs.
   GREETER_QEMU_KVER        Installed module version (default: uname -r).
   GREETER_QEMU_RESOLUTION  auto (Hyprland), default (windowed), or WIDTHxHEIGHT.
   GREETER_QEMU_TIMEZONE    IANA time zone (default: host /etc/localtime).
+  GREETER_QEMU_RENDERER    cpu (default) or gles (software OpenGL ES).
   GREETER_FONT             Host Fontconfig pattern (default: monospace).
   GREETER_GREETING         Greeting displayed by the guest.
   GREETER_TIME_FORMAT      Guest clock format.
@@ -43,6 +44,22 @@ fi
 for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || die "missing command: $tool (see README.md)"
 done
+
+renderer=${GREETER_QEMU_RENDERER:-cpu}
+cargo_features=(--no-default-features)
+memory=512
+case "$renderer" in
+    cpu) ;;
+    gles)
+        cargo_features=(--no-default-features --features gles)
+        memory=1024
+        for file in /usr/lib/libEGL_mesa.so.0 /usr/lib/dri/kms_swrast_dri.so \
+            /usr/share/glvnd/egl_vendor.d/50_mesa.json; do
+            [[ -r "$file" ]] || die "missing Mesa component: $file (install mesa and libglvnd)"
+        done
+        ;;
+    *) die 'GREETER_QEMU_RENDERER must be cpu or gles' ;;
+esac
 
 video_device=virtio-vga
 kernel_args='rdinit=/drmgreet-init console=tty0 console=ttyS0 quiet'
@@ -91,8 +108,9 @@ mkdir -p -- "$output"
 work=$(mktemp -d "$output/build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
-cargo build --locked --release --no-default-features --manifest-path "$root/Cargo.toml" --target-dir "$output/cargo"
+cargo build --locked --release "${cargo_features[@]}" --manifest-path "$root/Cargo.toml" --target-dir "$output/cargo"
 export GREETER_QEMU_PAYLOAD="$work"
+export GREETER_QEMU_RENDERER="$renderer"
 export GREETER_QEMU_BINARY="$output/cargo/release/drmgreet"
 export GREETER_QEMU_BUSYBOX="$busybox"
 export GREETER_QEMU_HOST_CWD="$PWD"
@@ -124,6 +142,9 @@ for name in GREETER_GREETING GREETER_TIME_FORMAT GREETER_DEFAULT_SESSION; do
         printf '%s\0%s\0' "$name" "${!name}"
     fi
 done > "$work/preview-env"
+if [[ "$renderer" == gles ]]; then
+    printf '%s\0%s\0' LIBGL_ALWAYS_SOFTWARE 1 >> "$work/preview-env"
+fi
 
 cat > "$work/init" <<'GUEST_INIT'
 #!/bin/sh
@@ -166,7 +187,7 @@ fc-match --format 'QEMU drmgreet: Fontconfig matched %{family} (%{file})\n' -- "
 while :; do
     printf 'QEMU drmgreet: starting DRM preview on tty1\n'
     status=0
-    setsid --ctty --wait /usr/bin/drmgreet --preview </dev/tty1 >/dev/tty1 2>&1 || status=$?
+    setsid --ctty --wait /usr/bin/drmgreet --preview </dev/tty1 >/dev/tty1 || status=$?
     printf 'QEMU drmgreet: preview exited with status %s\n' "$status"
     printf '\nEnter: run the preview again. Close the QEMU window to quit.\n' >/dev/tty1
     setsid --ctty --wait /bin/sh -c 'read -r unused' </dev/tty1 >/dev/tty1 2>&1
@@ -188,6 +209,16 @@ build() {
     add_binary fc-match
     add_binary date
     add_binary "$GREETER_QEMU_BINARY" /usr/bin/drmgreet
+    if [[ "$GREETER_QEMU_RENDERER" == gles ]]; then
+        # These drivers are loaded dynamically and do not appear in drmgreet's ldd output.
+        add_file /usr/share/glvnd/egl_vendor.d/50_mesa.json
+        local driver
+        for driver in /usr/lib/libEGL_mesa.so.0 /usr/lib/gbm/dri_gbm.so \
+            /usr/lib/dri/{kms_swrast,swrast}_dri.so /usr/lib/libgallium-*.so; do
+            [[ -f "$driver" ]] || continue
+            add_binary "$driver" || return 1
+        done
+    fi
     add_file "$GREETER_QEMU_PAYLOAD/init" /drmgreet-init 755
     add_file "$GREETER_QEMU_PAYLOAD/font-env" /etc/drmgreet-font-env
     add_file "$GREETER_QEMU_PAYLOAD/preview-env" /etc/drmgreet-preview-env
@@ -217,7 +248,7 @@ printf 'QEMU initramfs: %s\n' "$image"
 
 if ! "$build_only"; then
     qemu-system-x86_64 \
-        -machine q35,accel=kvm:tcg -m 512 -rtc base=utc \
+        -machine q35,accel=kvm:tcg -m "$memory" -rtc base=utc \
         -kernel "$kernel" -initrd "$image" \
         -append "$kernel_args" \
         -vga none -device "$video_device" -display gtk \

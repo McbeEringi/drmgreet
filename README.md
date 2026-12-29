@@ -7,18 +7,25 @@
 `gles` ブランチでは、既定で EGL + GBM 上の OpenGL ES 3.0 を使います。フォントの字形は `ab_glyph` でラスタライズし、GPU の単色アトラスに載せて合成します。背景は比較用に単色です。GLES ビルドには、EGL と GBM を提供する Mesa などのドライバーが必要です。Arch Linux では通常 `mesa` が提供します。
 
 ```sh
-cargo build --release --locked --no-default-features --target-dir target/cpu
 cargo build --release --locked --target-dir target/gles
 ```
 
 同じ実機の Linux VT、同じ解像度とフォントで、次の２つを順に起動します。それぞれ左下の `Startup: … ms` が、プロセスの開始から最初の DRM 描画要求が完了するまでの時間です。初回と２回目以降は分けて記録すると、初回だけのドライバー準備と定常的な差を見比べられます。
 
 ```sh
-./target/cpu/release/drmgreet --preview
+./target/gles/release/drmgreet --preview --no-gles
 ./target/gles/release/drmgreet --preview
 ```
 
-`make test-qemu` は 2D の virtio-vga で起動するため、このブランチでも CPU 描画版を使用します。
+`--no-gles` を指定すると、同じバイナリが EGL を初期化せずに CPU で描画します。greetd から使う場合は `command = "drmgreet --no-gles"` と設定します。CPU 専用バイナリは `cargo build --release --locked --no-default-features` でビルドできます。
+
+QEMU で GLES の動作を試すには、ホストに `mesa` と `libglvnd` を入れて実行します。
+
+```sh
+make test-qemu GREETER_QEMU_RENDERER=gles
+```
+
+このモードは Mesa をゲストに同梱し、2D virtio-vga 上で **ソフトウェア実装の GLES** を使います。EGL、GBM、文字描画、KMS のページフリップを確認できます。実 GPU での起動時間は実機の VT で比較してください。引数なしの `make test-qemu` は従来の CPU 描画版を使います。
 
 ## ビルド
 

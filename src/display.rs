@@ -7,7 +7,6 @@ use crate::{
 };
 #[cfg(feature = "gles")]
 use drm::{buffer::PlanarBuffer, control::FbCmd2Flags};
-#[cfg(not(feature = "gles"))]
 use drm::{
     buffer::{Buffer, DrmFourcc},
     control::dumbbuffer::DumbBuffer,
@@ -129,13 +128,11 @@ fn open_card() -> Result<(Card, Output)> {
     Err(format!("could not open a DRM output: {}", errors.join("; ")).into())
 }
 
-#[cfg(not(feature = "gles"))]
 struct Frame {
     buffer: DumbBuffer,
     framebuffer: framebuffer::Handle,
 }
 
-#[cfg(not(feature = "gles"))]
 impl Frame {
     fn new(card: &Card, size: (u16, u16)) -> io::Result<Self> {
         let buffer =
@@ -166,27 +163,36 @@ struct Scanout {
     id: framebuffer::Handle,
 }
 
-pub(crate) struct Display {
+enum Backend {
+    Cpu {
+        frames: [Frame; 2],
+        front: Option<usize>,
+    },
+    #[cfg(feature = "gles")]
+    Gles {
+        front: Option<Scanout>,
+        renderer: Box<Renderer>,
+    },
+}
+
+struct Kms {
     card: Card,
     output: Output,
-    #[cfg(not(feature = "gles"))]
-    frames: [Frame; 2],
-    #[cfg(not(feature = "gles"))]
-    front: Option<usize>,
-    #[cfg(feature = "gles")]
-    front: Option<Scanout>,
-    #[cfg(feature = "gles")]
-    renderer: Renderer,
     page_flips: bool,
+    needs_modeset: bool,
+}
+
+pub(crate) struct Display {
+    kms: Kms,
+    backend: Backend,
     fonts: Fonts,
     active: bool,
-    needs_modeset: bool,
     // Restore the VT after releasing the DRM device.
     vt: Vt,
 }
 
 impl Display {
-    pub(crate) fn open() -> Result<Self> {
+    pub(crate) fn open(no_gles: bool) -> Result<Self> {
         let fonts = Fonts::load()?;
         let vt = Vt::open().map_err(|error| {
             io::Error::new(
@@ -197,104 +203,150 @@ impl Display {
         let (card, output) = open_card()?;
         let size = output.mode.size();
         #[cfg(feature = "gles")]
-        let renderer = Renderer::open(card.0.try_clone()?, size)
-            .map_err(|error| format!("could not start GLES on the DRM device: {error}"))?;
+        let backend = if no_gles {
+            Backend::cpu(&card, size)?
+        } else {
+            let renderer = Renderer::open(card.0.try_clone()?, size)
+                .map_err(|error| format!("could not start GLES on the DRM device: {error}"))?;
+            Backend::Gles {
+                front: None,
+                renderer: Box::new(renderer),
+            }
+        };
         #[cfg(not(feature = "gles"))]
-        let frames = {
-            let first = Frame::new(&card, size)?;
-            let second = match Frame::new(&card, size) {
-                Ok(frame) => frame,
-                Err(error) => {
-                    first.destroy(&card);
-                    return Err(error.into());
-                }
-            };
-            [first, second]
+        let backend = {
+            let _ = no_gles;
+            Backend::cpu(&card, size)?
         };
         Ok(Self {
-            card,
-            output,
-            #[cfg(not(feature = "gles"))]
-            frames,
-            #[cfg(feature = "gles")]
-            renderer,
-            front: None,
-            page_flips: true,
+            kms: Kms {
+                card,
+                output,
+                page_flips: true,
+                needs_modeset: true,
+            },
+            backend,
             fonts,
             active: true,
-            needs_modeset: true,
             vt,
         })
     }
 
     pub(crate) fn update_vt(&mut self) -> io::Result<bool> {
         if self.vt.release_requested() && self.active {
-            self.card.release_master_lock()?;
+            self.kms.card.release_master_lock()?;
             self.active = false;
             self.vt.acknowledge_release()?;
         }
         if self.vt.acquire_requested() {
             self.vt.acknowledge_acquire()?;
-            self.card.acquire_master_lock()?;
+            self.kms.card.acquire_master_lock()?;
             self.active = true;
-            self.needs_modeset = true;
+            self.kms.needs_modeset = true;
         }
         Ok(self.active)
     }
 
     pub(crate) fn needs_modeset(&self) -> bool {
-        self.needs_modeset
+        self.kms.needs_modeset
     }
 
-    #[cfg(not(feature = "gles"))]
     pub(crate) fn draw(&mut self, paint: impl FnOnce(&mut Canvas)) -> io::Result<()> {
-        let next = self.front.map_or(0, |front| 1 - front);
-        let (width, height) = self.output.mode.size();
-        let frame = &mut self.frames[next];
-        let pitch = frame.buffer.pitch() as usize;
-        {
-            let mut mapping = self.card.map_dumb_buffer(&mut frame.buffer)?;
-            mapping.as_mut().fill(0);
-            paint(&mut Canvas {
-                target: Target::Pixels {
-                    pixels: mapping.as_mut(),
-                    pitch,
-                },
-                width,
-                height,
-                fonts: &mut self.fonts,
-            });
+        let (width, height) = self.kms.output.mode.size();
+        match &mut self.backend {
+            Backend::Cpu { frames, front } => {
+                let next = front.map_or(0, |front| 1 - front);
+                let frame = &mut frames[next];
+                let pitch = frame.buffer.pitch() as usize;
+                {
+                    let mut mapping = self.kms.card.map_dumb_buffer(&mut frame.buffer)?;
+                    mapping.as_mut().fill(0);
+                    paint(&mut Canvas {
+                        target: Target::Pixels {
+                            pixels: mapping.as_mut(),
+                            pitch,
+                        },
+                        width,
+                        height,
+                        fonts: &mut self.fonts,
+                    });
+                }
+                self.kms.present(frame.framebuffer)?;
+                *front = Some(next);
+                Ok(())
+            }
+            #[cfg(feature = "gles")]
+            Backend::Gles { front, renderer } => {
+                renderer.painter.begin();
+                paint(&mut Canvas {
+                    target: Target::Gles(&mut renderer.painter),
+                    width,
+                    height,
+                    fonts: &mut self.fonts,
+                });
+                self.kms.present_gles(front, renderer.swap()?)
+            }
         }
-        let framebuffer = frame.framebuffer;
-        self.present(framebuffer)?;
-        self.front = Some(next);
-        Ok(())
     }
+}
 
+impl Backend {
+    fn cpu(card: &Card, size: (u16, u16)) -> io::Result<Self> {
+        let first = Frame::new(card, size)?;
+        let second = match Frame::new(card, size) {
+            Ok(frame) => frame,
+            Err(error) => {
+                first.destroy(card);
+                return Err(error);
+            }
+        };
+        Ok(Self::Cpu {
+            frames: [first, second],
+            front: None,
+        })
+    }
+}
+
+impl Kms {
     #[cfg(feature = "gles")]
-    pub(crate) fn draw(&mut self, paint: impl FnOnce(&mut Canvas)) -> io::Result<()> {
-        let (width, height) = self.output.mode.size();
-        self.renderer.painter.begin();
-        paint(&mut Canvas {
-            target: Target::Gles(&mut self.renderer.painter),
-            width,
-            height,
-            fonts: &mut self.fonts,
-        });
-        let buffer = self.renderer.swap()?;
-        let flags = if PlanarBuffer::modifier(&buffer)
-            .is_some_and(|modifier| modifier != gbm::Modifier::Invalid)
-        {
+    fn present_gles(
+        &mut self,
+        front: &mut Option<Scanout>,
+        buffer: gbm::BufferObject<()>,
+    ) -> io::Result<()> {
+        let modifier = PlanarBuffer::modifier(&buffer);
+        let flags = if modifier.is_some_and(|modifier| modifier != gbm::Modifier::Invalid) {
             FbCmd2Flags::MODIFIERS
         } else {
             FbCmd2Flags::empty()
         };
-        let id = self.card.add_planar_framebuffer(&buffer, flags)?;
+        let id = self
+            .card
+            .add_planar_framebuffer(&buffer, flags)
+            .or_else(|error| {
+                // Some drivers, including 2D virtio-gpu, accept linear buffers
+                // but reject the explicit modifier flag.
+                if modifier == Some(gbm::Modifier::Linear)
+                    && buffer.plane_count().ok() == Some(1)
+                    && buffer.offset(0).ok() == Some(0)
+                    && error.raw_os_error() == Some(libc::EINVAL)
+                {
+                    self.card.add_framebuffer(&buffer, 24, 32)
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|error| {
+                io::Error::new(error.kind(), format!("register GBM framebuffer: {error}"))
+            })?;
         if let Err(error) = self.present(id) {
             let _ = self.card.destroy_framebuffer(id);
-            return Err(error);
+            return Err(io::Error::new(
+                error.kind(),
+                format!("present GBM framebuffer: {error}"),
+            ));
         }
-        if let Some(previous) = self.front.replace(Scanout {
+        if let Some(previous) = front.replace(Scanout {
             _buffer: buffer,
             id,
         }) {
@@ -373,16 +425,21 @@ impl Display {
 
 impl Drop for Display {
     fn drop(&mut self) {
-        #[cfg(feature = "gles")]
-        if let Some(front) = self.front.take() {
-            let _ = self.card.destroy_framebuffer(front.id);
-        }
-        #[cfg(not(feature = "gles"))]
-        for frame in &self.frames {
-            frame.destroy(&self.card);
+        match &mut self.backend {
+            Backend::Cpu { frames, .. } => {
+                for frame in frames {
+                    frame.destroy(&self.kms.card);
+                }
+            }
+            #[cfg(feature = "gles")]
+            Backend::Gles { front, .. } => {
+                if let Some(scanout) = front.take() {
+                    let _ = self.kms.card.destroy_framebuffer(scanout.id);
+                }
+            }
         }
         if self.active {
-            let _ = self.card.release_master_lock();
+            let _ = self.kms.card.release_master_lock();
         }
     }
 }

@@ -169,7 +169,7 @@ fn startup_footer(out: &mut Canvas, text: &str) {
 }
 
 impl<'a> Screen<'a> {
-    pub(crate) fn open(settings: &'a Settings, started: Instant) -> Result<Self> {
+    pub(crate) fn open(settings: &'a Settings, started: Instant, no_gles: bool) -> Result<Self> {
         let stopping = Arc::new(AtomicBool::new(false));
         for signal in [
             signal_hook::consts::SIGTERM,
@@ -178,7 +178,7 @@ impl<'a> Screen<'a> {
         ] {
             signal_hook::flag::register(signal, stopping.clone())?;
         }
-        let display = Display::open()?;
+        let display = Display::open(no_gles)?;
         terminal::enable_raw_mode()?;
         Ok(Self {
             settings,
