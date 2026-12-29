@@ -185,17 +185,24 @@ impl Renderer {
 const TEXT_VERTEX: &str = "#version 300 es
 layout(location=0) in vec2 position;
 layout(location=1) in vec2 uv;
+layout(location=2) in float brightness;
 out vec2 v_uv;
-void main() { gl_Position = vec4(position, 0., 1.); v_uv = uv; }
+flat out float v_brightness;
+void main() {
+    gl_Position = vec4(position, 0., 1.);
+    v_uv = uv;
+    v_brightness = brightness;
+}
 ";
 
 const TEXT_FRAGMENT: &str = "#version 300 es
 precision highp float;
 uniform sampler2D atlas;
 in vec2 v_uv;
+flat in float v_brightness;
 out float mask;
 void main() {
-    float coverage = texture(atlas, v_uv).r;
+    float coverage = texture(atlas, v_uv).r * v_brightness;
     if (coverage == 0.0) discard;
     mask = coverage;
 }
@@ -355,9 +362,9 @@ impl Painter {
             let vertex_buffer = gl.create_buffer()?;
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertex_buffer));
-            for (location, offset) in [(0, 0), (1, 8)] {
+            for (location, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 1, 16)] {
                 gl.enable_vertex_attrib_array(location);
-                gl.vertex_attrib_pointer_f32(location, 2, glow::FLOAT, false, 16, offset);
+                gl.vertex_attrib_pointer_f32(location, count, glow::FLOAT, false, 20, offset);
             }
             gl.use_program(Some(composite));
             gl.uniform_1_i32(gl.get_uniform_location(composite, "ui_texture").as_ref(), 0);
@@ -426,7 +433,14 @@ impl Painter {
         }
     }
 
-    pub(crate) fn glyph(&mut self, ch: char, position: (i32, i32), width: usize, pixels: &[u8]) {
+    pub(crate) fn glyph(
+        &mut self,
+        ch: char,
+        position: (i32, i32),
+        width: usize,
+        pixels: &[u8],
+        brightness: u8,
+    ) {
         if width == 0 || pixels.is_empty() {
             return;
         }
@@ -481,13 +495,14 @@ impl Painter {
             (tx + w) as f32 / ATLAS_SIZE as f32,
             (ty + h) as f32 / ATLAS_SIZE as f32,
         );
+        let brightness = f32::from(brightness) / 255.;
         for vertex in [
-            [l, t, u, v],
-            [r, t, u2, v],
-            [l, b, u, v2],
-            [l, b, u, v2],
-            [r, t, u2, v],
-            [r, b, u2, v2],
+            [l, t, u, v, brightness],
+            [r, t, u2, v, brightness],
+            [l, b, u, v2, brightness],
+            [l, b, u, v2, brightness],
+            [r, t, u2, v, brightness],
+            [r, b, u2, v2, brightness],
         ] {
             for value in vertex {
                 self.vertices.extend_from_slice(&value.to_ne_bytes());
@@ -503,7 +518,7 @@ impl Painter {
             self.gl
                 .buffer_data_u8_slice(glow::ARRAY_BUFFER, &self.vertices, glow::STREAM_DRAW);
             self.gl
-                .draw_arrays(glow::TRIANGLES, 0, (self.vertices.len() / 16) as i32);
+                .draw_arrays(glow::TRIANGLES, 0, (self.vertices.len() / 20) as i32);
         }
         self.vertices.clear();
     }
@@ -572,10 +587,12 @@ mod tests {
         egl.windows.push(surface);
         let mut painter = Painter::new(egl.activate(config)?, &[(32, 32)], None)?;
         painter.begin(0);
-        painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128]);
+        painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 255);
         painter.element_bounds(4..7, 5..8, 4);
-        painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128]);
-        painter.element_bounds(8..10, 5..7, 0x80 | 5);
+        painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128], 128);
+        painter.element_bounds(8..10, 5..7, 4);
+        painter.glyph('x', (12, 5), 2, &[255, 0, 0, 128], 0);
+        painter.element_bounds(12..14, 5..7, 5);
         painter.flush();
 
         let read_frame = |painter: &Painter| {
@@ -601,7 +618,9 @@ mod tests {
         assert_eq!(&mask[pixel(6, 7)..][..2], &[0, 4]);
         assert_eq!(&mask[pixel(7, 7)..][..2], &[0, 0]);
         assert_eq!(&mask[pixel(5, 6)..][..2], &[128, 4]);
-        assert_eq!(&mask[pixel(8, 5)..][..2], &[255, 133]);
+        assert_eq!(&mask[pixel(8, 5)..][..2], &[128, 4]);
+        assert_eq!(&mask[pixel(9, 6)..][..2], &[64, 4]);
+        assert_eq!(&mask[pixel(12, 5)..][..2], &[0, 5]);
 
         painter.finish();
         let rgba = read_frame(&painter);

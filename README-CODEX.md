@@ -157,8 +157,8 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 
 drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader draws the final frame from an `RG8` UI texture using four fullscreen vertices. It must sample `uniform sampler2D ui_texture` and can use `uniform vec2 resolution` for the current output size. Use `texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` to read a pixel without interpolating element IDs.
 
-- `R` is glyph coverage from 0 to 1.
-- `G` encodes a byte. Decode it with `int(round(ui.g * 255.0))`. The low seven bits are the element ID listed in `main.frag`, and bit 7 marks a dimmed placeholder. The tag fills the element’s text bounding box, including gaps between glyphs. Where boxes overlap, the last box supplies the tag.
+- `R` is glyph coverage multiplied by brightness, from 0 to 1.
+- `G` encodes a byte. Decode it with `int(round(ui.g * 255.0))`. The byte is the element ID listed in `main.frag`. The tag fills the element’s text bounding box, including gaps between glyphs. Where boxes overlap, the last box supplies the tag.
 
 The built-in shader draws grayscale UI on black. It is used if the file is absent or the custom shader fails to load, compile, link, or provide the UI sampler. Existing background-only shaders need to sample the UI texture to serve as compositing shaders. The CPU renderer keeps its built-in appearance.
 

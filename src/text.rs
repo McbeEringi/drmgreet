@@ -269,7 +269,13 @@ impl Canvas<'_> {
                             } else {
                                 bounds = Some((horizontal, vertical));
                             }
-                            painter.glyph(ch, (glyph_x, glyph_y), glyph.width, &glyph.pixels);
+                            painter.glyph(
+                                ch,
+                                (glyph_x, glyph_y),
+                                glyph.width,
+                                &glyph.pixels,
+                                brightness,
+                            );
                         }
                     }
                     #[cfg(any(not(feature = "gles"), test))]
@@ -301,8 +307,7 @@ impl Canvas<'_> {
         }
         #[cfg(feature = "gles")]
         if let (Target::Gles(painter), Some((xs, ys))) = (&mut self.target, bounds) {
-            let tag = (_element as u8) | if brightness == 128 { 0x80 } else { 0 };
-            painter.element_bounds(xs, ys, tag);
+            painter.element_bounds(xs, ys, _element as u8);
         }
     }
 }
