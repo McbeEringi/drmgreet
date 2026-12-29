@@ -6,7 +6,7 @@ drmgreet は Linux の仮想コンソール上で EGL + GBM 上の OpenGL ES 3.0
 
 ## ビルド
 
-リポジトリのルートで実行します。ビルドには `make`、Cargo、`pkg-config`、Fontconfig と、EGL・GBM を提供する Mesa などのドライバーが必要です。Arch Linux では `mesa` と `libglvnd` を使います。実行時は `getent`、`date`、`libfontconfig` とシステムフォントが必要です。
+リポジトリのルートで実行します。ビルドには `make`、Cargo、`pkg-config`、Fontconfig と、EGL・GBM を提供する Mesa などのドライバーが必要です。Arch Linux では `mesa` と `libglvnd` を使います。実行時は `date`、`libfontconfig` とシステムフォントが必要です。
 
 ```sh
 make

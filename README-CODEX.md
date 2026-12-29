@@ -6,7 +6,7 @@ Set `show_startup_time = true` in `config.toml` to show `Startup: … ms` in the
 
 ## Build
 
-Run this from the repository root. The build requires `make`, Cargo, `pkg-config`, Fontconfig, and drivers that provide EGL and GBM, such as Mesa. On Arch Linux, use `mesa` and `libglvnd`. At runtime, drmgreet requires `getent`, `date`, `libfontconfig`, and system fonts.
+Run this from the repository root. The build requires `make`, Cargo, `pkg-config`, Fontconfig, and drivers that provide EGL and GBM, such as Mesa. On Arch Linux, use `mesa` and `libglvnd`. At runtime, drmgreet requires `date`, `libfontconfig`, and system fonts.
 
 ```sh
 make

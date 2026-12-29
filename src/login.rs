@@ -8,22 +8,28 @@ use crate::{
 };
 use crossterm::event::{KeyCode, KeyModifiers};
 use serde_json::{json, Value};
-use std::process::Command;
+use std::{ffi::CStr, sync::Mutex};
 
 fn users() -> Vec<String> {
-    let Ok(output) = Command::new("getent").arg("passwd").output() else {
-        return Vec::new();
-    };
-    let data = String::from_utf8_lossy(&output.stdout);
-    let mut users: Vec<_> = data
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split(':');
-            let name = fields.next()?;
-            let uid = fields.nth(1)?.parse::<u32>().ok()?;
-            (1000..=60000).contains(&uid).then(|| name.to_owned())
-        })
-        .collect();
+    static PASSWD_ENUMERATION: Mutex<()> = Mutex::new(());
+    let mut users = Vec::new();
+    {
+        let _guard = PASSWD_ENUMERATION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // SAFETY: This is the program's only passwd enumeration. The lock
+        // serializes access to libc's cursor and the static entry it returns.
+        // Copy each name before advancing the cursor or closing the database.
+        unsafe {
+            libc::setpwent();
+            while let Some(entry) = libc::getpwent().as_ref() {
+                if (1000..=60000).contains(&entry.pw_uid) && !entry.pw_name.is_null() {
+                    users.push(CStr::from_ptr(entry.pw_name).to_string_lossy().into_owned());
+                }
+            }
+            libc::endpwent();
+        }
+    }
     users.sort();
     users.dedup();
     users
