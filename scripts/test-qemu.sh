@@ -12,10 +12,7 @@ Build and boot the DRM greeter's demo in a disposable Arch kernel/initramfs.
   GREETER_QEMU_RESOLUTION  auto (Hyprland), default (windowed), or WIDTHxHEIGHT.
   GREETER_QEMU_TIMEZONE    IANA time zone (default: host /etc/localtime).
   GREETER_QEMU_RENDERER    gles (default, software OpenGL ES) or cpu.
-  GREETER_FONT             Host Fontconfig pattern (default: monospace).
-  GREETER_GREETING         Greeting displayed by the guest.
-  GREETER_TIME_FORMAT      Guest clock format.
-  GREETER_DEFAULT_SESSION  Initially selected demo session.
+  GREETER_QEMU_CONFIG      TOML file to install as /etc/drmgreet/config.toml in the guest.
 USAGE
 }
 
@@ -118,7 +115,22 @@ export GREETER_QEMU_LOCALTIME="$localtime"
 
 # Preserve absolute paths so Fontconfig's includes and font directories
 # resolve inside the guest the same way they do on the host.
-font_pattern=${GREETER_FONT:-monospace}
+font_pattern=monospace
+if [[ -n "${GREETER_QEMU_CONFIG:-}" ]]; then
+    command -v python3 >/dev/null || die 'python3 (3.11 or later) is required for GREETER_QEMU_CONFIG'
+    cp -- "$GREETER_QEMU_CONFIG" "$work/config.toml"
+    font_pattern=$(python3 - "$work/config.toml" <<'PY_CONFIG'
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as config:
+    font = tomllib.load(config).get("font", "monospace")
+if not isinstance(font, str):
+    sys.exit("font must be a TOML string")
+print(font)
+PY_CONFIG
+    )
+fi
 fc-conflist > "$work/config-list"
 fc-match --sort --format '%{file}\n' -- "$font_pattern" > "$work/font-list"
 [[ -s "$work/font-list" ]] || die "Fontconfig found no fonts for $font_pattern"
@@ -134,18 +146,10 @@ fc-match --sort --format '%{file}\n' -- "$font_pattern" > "$work/font-list"
 } | sort -u > "$work/font-files"
 printf '%s\n' "$HOME" "${XDG_CONFIG_HOME:-}" "${XDG_CONFIG_DIRS:-}" \
     "${XDG_DATA_HOME:-}" "${XDG_DATA_DIRS:-}" "${FONTCONFIG_FILE:-}" "${FONTCONFIG_PATH:-}" \
-    "${FC_LANG:-${LC_ALL:-${LC_CTYPE:-${LANG:-C.UTF-8}}}}" "$font_pattern" "$PWD" > "$work/font-env"
+    "${FC_LANG:-${LC_ALL:-${LC_CTYPE:-${LANG:-C.UTF-8}}}}" "$PWD" > "$work/font-env"
+printf '%s' "$font_pattern" > "$work/font-pattern"
 
-# Use NUL separators so spaces, empty strings and newlines survive intact.
-for name in GREETER_GREETING GREETER_TIME_FORMAT GREETER_DEFAULT_SESSION; do
-    if [[ -v $name ]]; then
-        printf '%s\0%s\0' "$name" "${!name}"
-    fi
-done > "$work/preview-env"
-if [[ "$renderer" == gles ]]; then
-    printf '%s\0%s\0' LIBGL_ALWAYS_SOFTWARE 1 >> "$work/preview-env"
-fi
-
+touch "$work/software-gles"
 cat > "$work/init" <<'GUEST_INIT'
 #!/bin/sh
 export PATH=/usr/bin
@@ -153,7 +157,7 @@ export LANG=C.UTF-8
 export TERM=linux
 {
     IFS= read -r HOME
-    for name in XDG_CONFIG_HOME XDG_CONFIG_DIRS XDG_DATA_HOME XDG_DATA_DIRS FONTCONFIG_FILE FONTCONFIG_PATH FC_LANG GREETER_FONT; do
+    for name in XDG_CONFIG_HOME XDG_CONFIG_DIRS XDG_DATA_HOME XDG_DATA_DIRS FONTCONFIG_FILE FONTCONFIG_PATH FC_LANG; do
         IFS= read -r value
         if [ -n "$value" ]; then
             export "$name=$value"
@@ -162,10 +166,11 @@ export TERM=linux
     IFS= read -r host_cwd
 } < /etc/drmgreet-font-env
 export HOME
-while IFS= read -r -d '' name && IFS= read -r -d '' value; do
-    export "$name=$value"
-done < /etc/drmgreet-preview-env
+if [ -e /etc/drmgreet-software-gles ]; then
+    export LIBGL_ALWAYS_SOFTWARE=1
+fi
 cd "$host_cwd"
+font_pattern=$(busybox cat /etc/drmgreet-font-pattern)
 
 fail() {
     printf 'QEMU drmgreet: %s\n' "$*" >&2
@@ -182,7 +187,7 @@ done
 [ -c /dev/tty1 ] || fail 'guest has no Linux VT'
 [ -e /dev/dri/card0 ] || fail 'virtio-gpu did not create a DRM card'
 
-fc-match --format 'QEMU drmgreet: Fontconfig matched %{family} (%{file})\n' -- "$GREETER_FONT"
+fc-match --format 'QEMU drmgreet: Fontconfig matched %{family} (%{file})\n' -- "$font_pattern"
 
 while :; do
     printf 'QEMU drmgreet: starting DRM preview on tty1\n'
@@ -211,6 +216,7 @@ build() {
     add_binary "$GREETER_QEMU_BINARY" /usr/bin/drmgreet
     if [[ "$GREETER_QEMU_RENDERER" == gles ]]; then
         # These drivers are loaded dynamically and do not appear in drmgreet's ldd output.
+        add_file "$GREETER_QEMU_PAYLOAD/software-gles" /etc/drmgreet-software-gles
         add_file /usr/share/glvnd/egl_vendor.d/50_mesa.json
         local driver
         for driver in /usr/lib/libEGL_mesa.so.0 /usr/lib/gbm/dri_gbm.so \
@@ -221,7 +227,10 @@ build() {
     fi
     add_file "$GREETER_QEMU_PAYLOAD/init" /drmgreet-init 755
     add_file "$GREETER_QEMU_PAYLOAD/font-env" /etc/drmgreet-font-env
-    add_file "$GREETER_QEMU_PAYLOAD/preview-env" /etc/drmgreet-preview-env
+    add_file "$GREETER_QEMU_PAYLOAD/font-pattern" /etc/drmgreet-font-pattern
+    if [[ -f "$GREETER_QEMU_PAYLOAD/config.toml" ]]; then
+        add_file "$GREETER_QEMU_PAYLOAD/config.toml" /etc/drmgreet/config.toml 644
+    fi
     add_file "$GREETER_QEMU_LOCALTIME" /etc/localtime 644
     local file
     while IFS= read -r file; do

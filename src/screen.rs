@@ -178,7 +178,7 @@ impl<'a> Screen<'a> {
         ] {
             signal_hook::flag::register(signal, stopping.clone())?;
         }
-        let display = Display::open()?;
+        let display = Display::open(&settings.font, settings.drm_device.as_deref())?;
         terminal::enable_raw_mode()?;
         Ok(Self {
             settings,
@@ -285,7 +285,7 @@ mod tests {
         let height = 48u16;
         let pitch = usize::from(width) * 4;
         let mut pixels = vec![0; pitch * usize::from(height)];
-        let mut fonts = Fonts::load()?;
+        let mut fonts = Fonts::load("monospace")?;
         let mut render = |text: &str, focused| {
             pixels.fill(0);
             line(
@@ -327,8 +327,8 @@ mod tests {
     #[test]
     #[ignore = "requires a system Fontconfig installation and a font"]
     fn paint_masks_secrets_on_a_drm_sized_buffer() -> Result<()> {
-        let settings = Settings::load(true)?;
-        let mut fonts = Fonts::load()?;
+        let settings = Settings::default();
+        let mut fonts = Fonts::load("monospace")?;
         let width = 800;
         let height = 600;
         let pitch = 3328;
@@ -344,7 +344,7 @@ mod tests {
             notice: String::new(),
             retry: false,
         };
-        let sessions = crate::sessions::load(true);
+        let sessions = crate::sessions::load(true, None);
         let mut render = |form: &Form| {
             pixels.fill(0);
             paint(

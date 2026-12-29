@@ -42,19 +42,20 @@ make test-qemu
 
 GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示されます。矢印キーで候補や欄を変え、パスワード入力に合わせて `*` が増えることを確認できます。デモ用パスワードは `demo` です。終了後に Enter でプレビューを再実行でき、ウィンドウを閉じると VM が終了します。
 
-greeter の設定は `make` の変数として指定できます。挨拶文、日時書式、デモの既定セッション、フォント指定をゲストに渡します。
+QEMU で設定を試すには、TOML ファイルをゲストに渡します。このオプションには Python 3.11 以降が必要です。
 
 ```sh
-make test-qemu GREETER_GREETING='おかえりなさい' GREETER_TIME_FORMAT='%F %T' \
-  GREETER_DEFAULT_SESSION=sway GREETER_FONT='monospace:lang=ja'
+cp config.toml preview.toml
+# preview.toml を編集
+make test-qemu GREETER_QEMU_CONFIG=preview.toml
 ```
 
-デモのセッション ID は `hyprland` と `sway` です。`GREETER_STATE` と `GREETD_SOCK` はプレビューに不要です。
+デモのセッション ID は `hyprland` と `sway` です。
 
 ゲストの時計は既定でホストの `/etc/localtime` を使います。別のタイムゾーンを試す場合は `GREETER_QEMU_TIMEZONE` に IANA 名を指定します。
 
 ```sh
-make test-qemu GREETER_QEMU_TIMEZONE=Asia/Tokyo GREETER_TIME_FORMAT='%F %T %Z'
+make test-qemu GREETER_QEMU_TIMEZONE=Asia/Tokyo time_format='%F %T %Z'
 ```
 
 Hyprland では `hyprctl` と `jq` が利用できれば、フォーカス中の出力の解像度をゲストに設定し、QEMU をウィンドウで開きます。表示後に全画面が必要なら、QEMU の表示メニューから切り替えられます。解像度を明示したい場合や、ほかのコンポジタを使う場合は次のように指定します。
@@ -65,7 +66,7 @@ make test-qemu GREETER_QEMU_RESOLUTION=1920x1200
 
 `GREETER_QEMU_RESOLUTION=default` を指定するか、自動取得できなかった場合は、ゲストの解像度を明示せずに QEMU を起動します。
 
-ゲストはホストの有効な Fontconfig 設定を使います。システム設定とユーザー設定、および `GREETER_FONT`（既定は `monospace`）の候補フォントと、ホストの Nerd Fonts を initramfs に同梱します。ホストで別のフォントや設定を試す場合は、`GREETER_FONT` や `FONTCONFIG_FILE` を指定してスクリプトを実行できます。ゲストが選んだフォントは起動元のターミナルに表示されます。
+ゲストはホストの有効な Fontconfig 設定を使います。システム設定とユーザー設定、および TOML の `font`（既定は `monospace`）の候補フォントと、ホストの Nerd Fonts を initramfs に同梱します。ホストで別のフォントや設定を試す場合は、TOML の `font` やホストの `FONTCONFIG_FILE` を変更できます。ゲストが選んだフォントは起動元のターミナルに表示されます。
 
 VM はディスクイメージやネットワークを使わず、`target/qemu/` に生成した initramfs から起動します。ホストの greetd 設定は使いません。KVM が利用できない環境では QEMU のソフトウェアエミュレーションに切り替わります。
 
@@ -94,28 +95,35 @@ make
 sudo make install
 ```
 
-インストール先は `PREFIX` で変更できます。パッケージング用に一時ディレクトリへ配置する場合は `DESTDIR` を指定できます。
+バイナリのインストール先は `PREFIX` で、テンプレートのデータディレクトリは `DATADIR` で変更できます。パッケージング用に一時ディレクトリへ配置する場合は `DESTDIR` を指定します。
 
-以下は `/etc/greetd/config.toml` の例です。既存のインストールを更新するときは実行ファイル名を `drmgreet` に変更してください。既存の履歴を使う場合は `GREETER_STATE` に設定済みのパスを指定できます。状態ファイルの親ディレクトリは、専用ユーザー `greeter` が読み書きできるように用意してください。
+drmgreet は `/etc/drmgreet/config.toml` を読み込みます。ファイルや項目を省略すると既定値を使います。インストールしたテンプレートを基に設定するには、初回のみ以下を実行します。
+
+```sh
+sudo install -D -m 0644 /usr/share/drmgreet/config.toml /etc/drmgreet/config.toml
+sudoedit /etc/drmgreet/config.toml
+```
+
+以前に環境変数で指定していた値は TOML に移してください。履歴を引き継ぐには `state` に従来のパスを指定し、親ディレクトリを `greeter` ユーザーが書き込めるようにします。以下は `/etc/greetd/config.toml` の例です。
 
 ```toml
 [terminal]
 vt = 1
 
 [default_session]
-command = "/usr/bin/env GREETER_STATE=/var/lib/drmgreet/state.json /usr/local/bin/drmgreet"
+command = "/usr/local/bin/drmgreet"
 user = "greeter"
 ```
 
-| 環境変数 | 既定値・動作 |
+| TOML キー | 既定値・動作 |
 | --- | --- |
-| `GREETER_DRM_DEVICE` | DRM デバイスを指定する場合のパス。例は `/dev/dri/card1`。既定では接続中の出力を持つカードを探します。 |
-| `GREETER_FONT` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
-| `GREETER_GREETING` | `Welcome back!` |
-| `GREETER_TIME_FORMAT` | `%F %R`。秒も表示する場合は `%F %T` |
-| `GREETER_DEFAULT_SESSION` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
-| `GREETER_SESSION_DIRS` | Wayland の `.desktop` を探すディレクトリのコロン区切りリスト。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
-| `GREETER_STATE` | 状態ファイルのパス。既定は `$XDG_CACHE_HOME/drmgreet/state.json` または `$HOME/.cache/drmgreet/state.json`。新しいパスに履歴がなく旧名の `minimal-greeter/state.json` が存在する場合は、旧ファイルを引き続き使います。 |
+| `drm_device` | DRM デバイスを指定する場合のパス。例は `/dev/dri/card1`。既定では接続中の出力を持つカードを探します。 |
+| `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
+| `greeting` | `Welcome back!` |
+| `time_format` | `%F %R`。秒も表示する場合は `%F %T` |
+| `default_session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
+| `session_dirs` | Wayland の `.desktop` を探すディレクトリの文字列の配列。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
+| `state` | 状態ファイルのパス。既定は `$XDG_CACHE_HOME/drmgreet/state.json` または `$HOME/.cache/drmgreet/state.json`。新しいパスに履歴がなく旧名の `minimal-greeter/state.json` が存在する場合は、旧ファイルを引き続き使います。 |
 
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
 

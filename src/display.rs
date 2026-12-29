@@ -18,11 +18,10 @@ use drm::{
 };
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
-    env,
     fs::{self, File},
     io,
     os::fd::{AsFd, BorrowedFd},
-    path::PathBuf,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -89,9 +88,9 @@ impl Output {
     }
 }
 
-fn open_card() -> Result<(Card, Output)> {
-    let candidates = if let Some(path) = env::var_os("GREETER_DRM_DEVICE") {
-        vec![PathBuf::from(path)]
+fn open_card(device: Option<&Path>) -> Result<(Card, Output)> {
+    let candidates = if let Some(path) = device {
+        vec![path.to_owned()]
     } else {
         let mut devices: Vec<_> = fs::read_dir("/dev/dri")
             .map_err(|error| {
@@ -186,15 +185,15 @@ pub(crate) struct Display {
 }
 
 impl Display {
-    pub(crate) fn open() -> Result<Self> {
-        let fonts = Fonts::load()?;
+    pub(crate) fn open(font: &str, device: Option<&Path>) -> Result<Self> {
+        let fonts = Fonts::load(font)?;
         let vt = Vt::open().map_err(|error| {
             io::Error::new(
                 error.kind(),
                 format!("DRM needs a controlling Linux text VT: {error}"),
             )
         })?;
-        let (card, output) = open_card()?;
+        let (card, output) = open_card(device)?;
         let size = output.mode.size();
         #[cfg(feature = "gles")]
         let renderer = Renderer::open(card.0.try_clone()?, size)

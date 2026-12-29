@@ -60,7 +60,7 @@ pub(crate) fn sorted(pattern: &str) -> Result<Vec<Face>> {
     // reference; release the original reference returned by FcNameParse.
     let mut pattern = unsafe {
         let raw = NonNull::new(FcNameParse(name.as_ptr().cast()))
-            .ok_or("could not parse GREETER_FONT")?;
+            .ok_or("could not parse the Fontconfig font pattern")?;
         let pattern = Pattern::from_pattern(&config, raw.as_ptr());
         FcPatternDestroy(raw.as_ptr());
         pattern

@@ -28,7 +28,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn run(preview: bool, started: Instant) -> Result<()> {
     let settings = Settings::load(preview)?;
     let mut connection = Connection::open(preview)?;
-    let sessions = sessions::load(preview);
+    let sessions = sessions::load(preview, settings.session_dirs.as_deref());
     if sessions.is_empty() {
         return Err("no Wayland sessions found".into());
     }

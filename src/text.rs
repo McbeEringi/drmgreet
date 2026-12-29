@@ -3,7 +3,7 @@ use crate::{
     Result,
 };
 use ab_glyph::{point, Font, FontVec};
-use std::{collections::HashMap, env, fs, ops::Range};
+use std::{collections::HashMap, fs, ops::Range};
 
 const FONT_SIZE: f32 = 18.0;
 const CELL_HEIGHT: usize = 24;
@@ -106,12 +106,7 @@ pub(crate) struct Fonts {
 }
 
 impl Fonts {
-    pub(crate) fn load() -> Result<Self> {
-        let pattern = env::var("GREETER_FONT").unwrap_or_else(|_| "monospace".into());
-        Self::from_pattern(&pattern)
-    }
-
-    fn from_pattern(pattern: &str) -> Result<Self> {
+    pub(crate) fn load(pattern: &str) -> Result<Self> {
         let mut candidates: Vec<_> = font_match::sorted(pattern)?
             .into_iter()
             .map(|face| Candidate {
@@ -280,7 +275,7 @@ mod tests {
     #[test]
     #[ignore = "requires DejaVu Sans Mono, a CJK font and a Nerd Font"]
     fn rasterizes_cjk_and_nerd_icons_through_fallback() -> Result<()> {
-        let mut fonts = Fonts::from_pattern("DejaVu Sans Mono:style=Book")?;
+        let mut fonts = Fonts::load("DejaVu Sans Mono:style=Book")?;
         for ch in ['日', 'あ', '\u{e0b0}', '\u{f0001}'] {
             assert!(
                 fonts.primary.load().unwrap().glyph_id(ch).0 == 0,

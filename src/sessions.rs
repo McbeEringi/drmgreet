@@ -1,4 +1,8 @@
-use std::{collections::HashMap, env, fs, path::Path};
+use std::{
+    collections::HashMap,
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(PartialEq)]
 pub(crate) struct Session {
@@ -64,18 +68,9 @@ fn exec_args(command: &str, name: &str, path: &Path, icon: &str) -> Option<Vec<S
     Some(argv)
 }
 
-fn discover() -> Vec<Session> {
-    let dirs = env::var("GREETER_SESSION_DIRS").unwrap_or_else(|_| {
-        env::var("XDG_DATA_DIRS")
-            .unwrap_or_else(|_| "/usr/local/share:/usr/share".into())
-            .split(':')
-            .filter(|dir| !dir.is_empty())
-            .map(|dir| format!("{dir}/wayland-sessions"))
-            .collect::<Vec<_>>()
-            .join(":")
-    });
+fn discover(dirs: &[PathBuf]) -> Vec<Session> {
     let mut sessions = Vec::<Session>::new();
-    for dir in env::split_paths(&dirs).filter(|dir| !dir.as_os_str().is_empty()) {
+    for dir in dirs {
         let Ok(files) = fs::read_dir(dir) else {
             continue;
         };
@@ -156,7 +151,7 @@ fn discover() -> Vec<Session> {
     sessions
 }
 
-pub(crate) fn load(preview: bool) -> Vec<Session> {
+pub(crate) fn load(preview: bool, dirs: Option<&[PathBuf]>) -> Vec<Session> {
     if preview {
         [("hyprland", "Hyprland"), ("sway", "Sway")]
             .into_iter()
@@ -168,6 +163,19 @@ pub(crate) fn load(preview: bool) -> Vec<Session> {
             })
             .collect()
     } else {
-        discover()
+        let default_dirs;
+        let dirs = match dirs {
+            Some(dirs) => dirs,
+            None => {
+                let data_dirs = env::var_os("XDG_DATA_DIRS")
+                    .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+                default_dirs = env::split_paths(&data_dirs)
+                    .filter(|dir| !dir.as_os_str().is_empty())
+                    .map(|dir| dir.join("wayland-sessions"))
+                    .collect::<Vec<_>>();
+                &default_dirs
+            }
+        };
+        discover(dirs)
     }
 }
