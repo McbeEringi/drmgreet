@@ -178,7 +178,7 @@ impl<'a> Screen<'a> {
         ] {
             signal_hook::flag::register(signal, stopping.clone())?;
         }
-        let display = Display::open(&settings.font, settings.drm_device.as_deref())?;
+        let display = Display::open(settings)?;
         terminal::enable_raw_mode()?;
         Ok(Self {
             settings,

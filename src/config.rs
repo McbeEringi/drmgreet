@@ -14,6 +14,7 @@ pub(crate) struct Settings {
     pub(crate) default_session: String,
     pub(crate) font: String,
     pub(crate) drm_device: Option<PathBuf>,
+    pub(crate) shader_path: PathBuf,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
     pub(crate) state: Option<PathBuf>,
 }
@@ -27,6 +28,7 @@ impl Default for Settings {
             default_session: "hyprland".into(),
             font: "monospace".into(),
             drm_device: None,
+            shader_path: PathBuf::new(),
             session_dirs: None,
             state: Some("/var/cache/drmgreet/state.json".into()),
         }
@@ -45,6 +47,14 @@ impl Settings {
             ..Self::default()
         };
         Ok(toml::to_string_pretty(&template)?)
+    }
+
+    #[cfg(feature = "gles")]
+    pub(crate) fn resolved_shader_path(&self) -> Option<PathBuf> {
+        use std::path::Path;
+
+        (!self.shader_path.as_os_str().is_empty())
+            .then(|| Path::new(CONFIG_PATH).with_file_name(&self.shader_path))
     }
 
     pub(crate) fn load(preview: bool) -> Result<Self> {
@@ -73,6 +83,18 @@ mod tests {
         assert!(template.drm_device.take().is_some());
         assert!(template.session_dirs.take().is_some());
         assert_eq!(template, Settings::default());
+        Ok(())
+    }
+
+    #[cfg(feature = "gles")]
+    #[test]
+    fn shader_paths_are_relative_to_the_config_directory() -> Result<()> {
+        assert!(Settings::default().resolved_shader_path().is_none());
+        let settings: Settings = toml::from_str("shader_path = 'shaders/background.frag'")?;
+        assert_eq!(
+            settings.resolved_shader_path(),
+            Some("/etc/drmgreet/shaders/background.frag".into()),
+        );
         Ok(())
     }
 

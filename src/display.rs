@@ -1,6 +1,7 @@
 #[cfg(feature = "gles")]
 use crate::gles::Renderer;
 use crate::{
+    config::Settings,
     hotplug::Monitor,
     text::{Canvas, Fonts, Target},
     vt::Vt,
@@ -277,6 +278,8 @@ pub(crate) struct Display {
     outputs: Vec<OutputState>,
     #[cfg(feature = "gles")]
     renderer: Option<Renderer>,
+    #[cfg(feature = "gles")]
+    shader_path: Option<std::path::PathBuf>,
     fonts: Fonts,
     active: bool,
     hotplug: Monitor,
@@ -287,8 +290,8 @@ pub(crate) struct Display {
 }
 
 impl Display {
-    pub(crate) fn open(font: &str, device: Option<&Path>) -> Result<Self> {
-        let fonts = Fonts::load(font)?;
+    pub(crate) fn open(settings: &Settings) -> Result<Self> {
+        let fonts = Fonts::load(&settings.font)?;
         let vt = Vt::open().map_err(|error| {
             io::Error::new(
                 error.kind(),
@@ -296,13 +299,15 @@ impl Display {
             )
         })?;
         let hotplug = Monitor::open()?;
-        let (card, outputs) = open_card(device)?;
+        let (card, outputs) = open_card(settings.drm_device.as_deref())?;
         let card_device = card.0.metadata()?.rdev();
         let mut display = Self {
             card,
             outputs: Vec::new(),
             #[cfg(feature = "gles")]
             renderer: None,
+            #[cfg(feature = "gles")]
+            shader_path: settings.resolved_shader_path(),
             fonts,
             active: true,
             hotplug,
@@ -327,11 +332,16 @@ impl Display {
         #[cfg(feature = "gles")]
         if !outputs.is_empty() {
             let sizes: Vec<_> = outputs.iter().map(|output| output.mode.size()).collect();
-            self.renderer = Some(Renderer::open(self.card.0.try_clone()?, &sizes).map_err(
-                |error| {
+            self.renderer = Some(
+                Renderer::open(
+                    self.card.0.try_clone()?,
+                    &sizes,
+                    self.shader_path.as_deref(),
+                )
+                .map_err(|error| {
                     io::Error::other(format!("could not start GLES on the DRM device: {error}"))
-                },
-            )?);
+                })?,
+            );
         }
         for output in outputs {
             self.outputs.push(OutputState::open(&self.card, output)?);

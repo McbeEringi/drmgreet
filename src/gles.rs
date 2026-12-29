@@ -1,8 +1,14 @@
-use crate::Result;
+use crate::{Result, DEFAULT_SHADER};
 use gbm::{AsRaw, BufferObject, BufferObjectFlags, Device, Format, Surface};
 use glow::HasContext;
 use khronos_egl as egl;
-use std::{collections::HashMap, ffi::c_void, fs::File, io};
+use std::{
+    collections::HashMap,
+    ffi::c_void,
+    fs::{self, File},
+    io,
+    path::Path,
+};
 
 const PLATFORM_GBM: egl::Enum = 0x31d7;
 const ATLAS_SIZE: i32 = 1024;
@@ -104,7 +110,7 @@ pub(crate) struct Renderer {
 }
 
 impl Renderer {
-    pub(crate) fn open(file: File, sizes: &[(u16, u16)]) -> Result<Self> {
+    pub(crate) fn open(file: File, sizes: &[(u16, u16)], shader: Option<&Path>) -> Result<Self> {
         let device = Device::new(file)?;
         let format = Format::Xrgb8888;
         let surfaces = sizes
@@ -141,7 +147,7 @@ impl Renderer {
         }
         let gl = egl.activate(config)?;
         let _ = egl::API.swap_interval(display, 0);
-        let painter = Painter::new(gl, sizes[0])?;
+        let painter = Painter::new(gl, sizes[0], shader)?;
         Ok(Self {
             painter,
             egl,
@@ -177,7 +183,7 @@ impl Renderer {
     }
 }
 
-const VERTEX: &str = "#version 300 es
+const TEXT_VERTEX: &str = "#version 300 es
 layout(location=0) in vec2 position;
 layout(location=1) in vec2 uv;
 layout(location=2) in float shade;
@@ -186,7 +192,7 @@ out float v_shade;
 void main() { gl_Position = vec4(position, 0., 1.); v_uv = uv; v_shade = shade; }
 ";
 
-const FRAGMENT: &str = "#version 300 es
+const TEXT_FRAGMENT: &str = "#version 300 es
 precision highp float;
 uniform sampler2D atlas;
 in vec2 v_uv;
@@ -195,9 +201,69 @@ out vec4 color;
 void main() { float a = texture(atlas, v_uv).r; color = vec4(vec3(v_shade * a), a); }
 ";
 
+const BACKGROUND_VERTEX: &str = "#version 300 es
+void main() {
+    vec2 vertex = vec2(float((gl_VertexID & 1) * 4), float((gl_VertexID >> 1) * 4));
+    gl_Position = vec4(vertex - 1.0, 0.0, 1.0);
+}
+";
+
+fn compile_program(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<glow::Program> {
+    // SAFETY: The caller has made this OpenGL context current on the thread.
+    unsafe {
+        let program = gl.create_program()?;
+        let result = (|| -> std::result::Result<(), String> {
+            for (stage, source) in [
+                (glow::VERTEX_SHADER, vertex),
+                (glow::FRAGMENT_SHADER, fragment),
+            ] {
+                let shader = gl.create_shader(stage)?;
+                gl.shader_source(shader, source);
+                gl.compile_shader(shader);
+                if !gl.get_shader_compile_status(shader) {
+                    let log = gl.get_shader_info_log(shader);
+                    gl.delete_shader(shader);
+                    return Err(log);
+                }
+                gl.attach_shader(program, shader);
+                gl.delete_shader(shader);
+            }
+            gl.link_program(program);
+            if !gl.get_program_link_status(program) {
+                return Err(gl.get_program_info_log(program));
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            gl.delete_program(program);
+            return Err(error.into());
+        }
+        Ok(program)
+    }
+}
+
+fn background_program(gl: &glow::Context, shader: Option<&Path>) -> Result<glow::Program> {
+    if let Some(path) = shader {
+        let custom = (|| {
+            let source = fs::read_to_string(path)?;
+            compile_program(gl, BACKGROUND_VERTEX, &source)
+        })();
+        match custom {
+            Ok(program) => return Ok(program),
+            Err(error) => eprintln!(
+                "drmgreet: background shader {}: {error}; using the built-in shader",
+                path.display(),
+            ),
+        }
+    }
+    compile_program(gl, BACKGROUND_VERTEX, DEFAULT_SHADER)
+}
+
 pub(crate) struct Painter {
     gl: glow::Context,
     program: glow::Program,
+    background: glow::Program,
+    background_resolution: Option<glow::UniformLocation>,
     texture: glow::Texture,
     vao: glow::VertexArray,
     vertex_buffer: glow::Buffer,
@@ -209,27 +275,12 @@ pub(crate) struct Painter {
 }
 
 impl Painter {
-    fn new(gl: glow::Context, size: (u16, u16)) -> Result<Self> {
+    fn new(gl: glow::Context, size: (u16, u16), shader: Option<&Path>) -> Result<Self> {
         // All GL calls use the EGL context bound on this thread.
         unsafe {
-            let program = gl.create_program()?;
-            for (stage, source) in [
-                (glow::VERTEX_SHADER, VERTEX),
-                (glow::FRAGMENT_SHADER, FRAGMENT),
-            ] {
-                let shader = gl.create_shader(stage)?;
-                gl.shader_source(shader, source);
-                gl.compile_shader(shader);
-                if !gl.get_shader_compile_status(shader) {
-                    return Err(gl.get_shader_info_log(shader).into());
-                }
-                gl.attach_shader(program, shader);
-                gl.delete_shader(shader);
-            }
-            gl.link_program(program);
-            if !gl.get_program_link_status(program) {
-                return Err(gl.get_program_info_log(program).into());
-            }
+            let program = compile_program(&gl, TEXT_VERTEX, TEXT_FRAGMENT)?;
+            let background = background_program(&gl, shader)?;
+            let background_resolution = gl.get_uniform_location(background, "resolution");
             let texture = gl.create_texture()?;
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(texture));
@@ -253,6 +304,8 @@ impl Painter {
             Ok(Self {
                 gl,
                 program,
+                background,
+                background_resolution,
                 texture,
                 vao,
                 vertex_buffer,
@@ -269,6 +322,16 @@ impl Painter {
         unsafe {
             self.gl.clear_color(0., 0., 0., 1.);
             self.gl.clear(glow::COLOR_BUFFER_BIT);
+            self.gl.disable(glow::BLEND);
+            self.gl.use_program(Some(self.background));
+            self.gl.uniform_2_f32(
+                self.background_resolution.as_ref(),
+                self.size.0.into(),
+                self.size.1.into(),
+            );
+            self.gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            self.gl.use_program(Some(self.program));
+            self.gl.enable(glow::BLEND);
         }
     }
 
@@ -376,6 +439,7 @@ impl Drop for Painter {
             self.gl.delete_vertex_array(self.vao);
             self.gl.delete_texture(self.texture);
             self.gl.delete_program(self.program);
+            self.gl.delete_program(self.background);
         }
     }
 }
@@ -404,7 +468,7 @@ mod tests {
             &[egl::WIDTH, 32, egl::HEIGHT, 32, egl::NONE],
         )?;
         egl.windows.push(surface);
-        let mut painter = Painter::new(egl.activate(config)?, (32, 32))?;
+        let mut painter = Painter::new(egl.activate(config)?, (32, 32), None)?;
         painter.begin();
         painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 255);
         painter.finish();

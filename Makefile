@@ -17,7 +17,7 @@ all: build
 
 build: $(BINARY)
 
-$(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs)
+$(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs src/*.frag)
 	$(CARGO) build --locked --release --target-dir target
 
 test-qemu:

@@ -95,16 +95,28 @@ def timezone_file():
     return path
 
 
-def prepare_fonts(work):
+def prepare_config(work):
     pattern = "monospace"
+    shader = None
     if config := os.environ.get("GREETER_QEMU_CONFIG"):
         guest_config = work / "config.toml"
         shutil.copyfile(config, guest_config)
         with guest_config.open("rb") as file:
-            pattern = tomllib.load(file).get("font", pattern)
+            settings = tomllib.load(file)
+        pattern = settings.get("font", pattern)
         if not isinstance(pattern, str):
             raise ValueError("font must be a TOML string")
+        shader_path = settings.get("shader_path", "")
+        if isinstance(shader_path, str) and shader_path:
+            source = Path(config).parent / shader_path
+            if source.is_file() and os.access(source, os.R_OK):
+                destination = os.path.normpath(Path("/etc/drmgreet") / shader_path)
+                shader = (source, destination)
 
+    return pattern, shader
+
+
+def prepare_fonts(work, pattern):
     listing = subprocess.check_output(["fc-conflist"], text=True)
     files = {line[2:].split(": ", 1)[0] for line in listing.splitlines() if line.startswith("+ /")}
     matches = subprocess.check_output(
@@ -205,7 +217,8 @@ def add_mesa(guest):
 
 
 def populate_guest(work, guest, binary, renderer, version, busybox, localtime):
-    prepare_fonts(work)
+    pattern, shader = prepare_config(work)
+    prepare_fonts(work, pattern)
     for relative in ("proc", "sys", "dev", "var/cache/fontconfig", os.getcwd().lstrip("/")):
         (guest / relative).mkdir(parents=True, exist_ok=True)
     for name in ("mount", "setsid", "fc-match", "date", "kmod"):
@@ -226,6 +239,8 @@ def populate_guest(work, guest, binary, renderer, version, busybox, localtime):
         copy_into(guest, work / name, f"/etc/drmgreet-{name}")
     if (work / "config.toml").exists():
         copy_into(guest, work / "config.toml", "/etc/drmgreet/config.toml")
+    if renderer == "gles" and shader is not None:
+        copy_into(guest, *shader)
     for file in (work / "font-files").read_text().splitlines():
         path = Path(file)
         if not path.is_absolute():

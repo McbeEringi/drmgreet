@@ -47,32 +47,28 @@ fn run(preview: bool, started: Instant) -> Result<()> {
 fn main() {
     let started = Instant::now();
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let preview = match args.as_slice() {
-        [] => false,
-        [arg] if arg == "--preview" => true,
-        [arg] if arg == "--print-default-config" => {
-            if let Err(error) = print_default_config() {
-                let _ = writeln!(io::stderr().lock(), "drmgreet: {error}");
-                std::process::exit(1);
-            }
-            return;
-        }
+    let result = match args.as_slice() {
+        [] => run(false, started),
+        [arg] if arg == "--preview" => run(true, started).map(|()| {
+            println!("Preview: demo login accepted. No session started.");
+        }),
+        [arg] if arg == "--print-default-config" => Settings::default_config_toml()
+            .and_then(|config| Ok(io::stdout().lock().write_all(config.as_bytes())?)),
+        [arg] if arg == "--print-default-shader" => io::stdout()
+            .lock()
+            .write_all(DEFAULT_SHADER.as_bytes())
+            .map_err(Into::into),
         _ => {
-            eprintln!("Usage: drmgreet [--preview | --print-default-config]");
+            eprintln!(
+                "Usage: drmgreet [--preview | --print-default-config | --print-default-shader]"
+            );
             std::process::exit(2);
         }
     };
-    if let Err(error) = run(preview, started) {
+    if let Err(error) = result {
         let _ = writeln!(io::stderr().lock(), "drmgreet: {error}");
         std::process::exit(1);
     }
-    if preview {
-        println!("Preview: demo login accepted. No session started.");
-    }
 }
 
-fn print_default_config() -> Result<()> {
-    let config = Settings::default_config_toml()?;
-    io::stdout().lock().write_all(config.as_bytes())?;
-    Ok(())
-}
+const DEFAULT_SHADER: &str = include_str!("default.frag");

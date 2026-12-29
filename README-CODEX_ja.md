@@ -140,7 +140,8 @@ user = "greeter"
 
 | TOML キー | 既定値・動作 |
 | --- | --- |
-| `drm_device` | DRM デバイスを指定する場合のパス。例は `/dev/dri/card1`。既定では接続中の出力を持つカードを探します。 |
+| `drm_device` | DRM デバイスを指定する場合のパス。例は `/dev/dri/card1`。既定では接続中の出力を持つ最初の利用可能なカードを選びます。指定した場合はそのカードの出力だけを探します。 |
+| `shader_path` | GLES の背景フラグメントシェーダー。既定は空文字列。相対パスは設定ファイルのあるディレクトリを基準に解決します。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
 | `greeting` | `Welcome back!` |
 | `show_startup_time` | `false`。初回の DRM 描画要求が完了するまでの時間を表示するには `true` にします。 |
@@ -148,6 +149,14 @@ user = "greeter"
 | `default_session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
 | `session_dirs` | Wayland の `.desktop` を探すディレクトリの文字列の配列。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
 | `state` | 状態ファイルのパス。既定は `/var/cache/drmgreet/state.json`。 |
+
+背景をカスタマイズするには、組み込みシェーダーを出力して編集します。
+
+```sh
+drmgreet --print-default-shader > background.frag
+```
+
+ファイルを `config.toml` と同じディレクトリに置き、`shader_path = "background.frag"` を設定します。シェーダーは GLSL ES 3.00 で記述します。`gl_FragCoord` はピクセル座標で、`uniform vec2 resolution` で描画先の画面サイズを取得できます。ログイン画面の文字は背景の上に描画されます。パスが空の場合や、読み込み・コンパイル・リンクに失敗した場合は、組み込みの黒い背景を使います。CPU 描画では黒い背景を使います。
 
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
 
