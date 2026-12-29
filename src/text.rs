@@ -2,40 +2,55 @@ use crate::{
     font_match::{self, Face},
     Result,
 };
-use fontdue::{Font, FontSettings, Metrics};
+use ab_glyph::{point, Font, FontVec};
 use std::{collections::HashMap, env, fs, ops::Range};
 
 const FONT_SIZE: f32 = 18.0;
 const CELL_HEIGHT: usize = 24;
 pub(crate) const CELL_WIDTH: usize = 11;
 
+#[derive(Default)]
 struct Glyph {
-    metrics: Metrics,
+    left: i32,
+    top: i32,
+    width: usize,
     pixels: Vec<u8>,
     ink: Range<i32>,
 }
 
 impl Glyph {
-    fn new((metrics, pixels): (Metrics, Vec<u8>)) -> Self {
-        let mut left = metrics.width;
-        let mut right = 0;
-        for (index, &coverage) in pixels.iter().enumerate() {
-            if coverage != 0 {
-                let x = index % metrics.width;
-                left = left.min(x);
-                right = right.max(x + 1);
+    fn rasterize(font: &FontVec, ch: char) -> Option<Self> {
+        let id = font.glyph_id(ch);
+        if id.0 == 0 {
+            return None;
+        }
+        // ab_glyph's scale is ascent minus descent. Keep FONT_SIZE in pixels per em.
+        let scale = FONT_SIZE * font.height_unscaled() / font.units_per_em()?;
+        let outline = font.outline_glyph(id.with_scale_and_position(scale, point(0.0, 0.0)))?;
+        let bounds = outline.px_bounds();
+        let left = bounds.min.x as i32;
+        let top = bounds.min.y as i32;
+        let width = bounds.width() as usize;
+        let height = bounds.height() as usize;
+        let mut pixels = vec![0; width * height];
+        let mut first = width;
+        let mut last = 0;
+        outline.draw(|x, y, coverage| {
+            let value = (coverage.clamp(0.0, 1.0) * 255.0).round() as u8;
+            if value != 0 {
+                let x = x as usize;
+                pixels[y as usize * width + x] = value;
+                first = first.min(x);
+                last = last.max(x + 1);
             }
-        }
-        let ink = if left < right {
-            metrics.xmin + left as i32..metrics.xmin + right as i32
-        } else {
-            0..0
-        };
-        Self {
-            metrics,
+        });
+        (first < last).then(|| Self {
+            left,
+            top,
+            width,
             pixels,
-            ink,
-        }
+            ink: left + first as i32..left + last as i32,
+        })
     }
 }
 
@@ -46,7 +61,7 @@ fn advance(ch: char) -> i32 {
 
 enum LoadedFont {
     Pending,
-    Loaded(Box<Font>),
+    Loaded(FontVec),
     Unavailable,
 }
 
@@ -56,24 +71,15 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn load(&mut self) -> Option<&Font> {
+    fn load(&mut self) -> Option<&FontVec> {
         if matches!(self.loaded, LoadedFont::Pending) {
             self.loaded = fs::read(&self.face.path)
                 .ok()
                 .and_then(|data| {
-                    Font::from_bytes(
-                        data,
-                        FontSettings {
-                            // Fontconfig stores the named-instance number in the high bits.
-                            collection_index: self.face.index & 0xffff,
-                            ..FontSettings::default()
-                        },
-                    )
-                    .ok()
+                    // Fontconfig stores the named-instance number in the high bits.
+                    FontVec::try_from_vec_and_index(data, self.face.index & 0xffff).ok()
                 })
-                .map_or(LoadedFont::Unavailable, |font| {
-                    LoadedFont::Loaded(Box::new(font))
-                });
+                .map_or(LoadedFont::Unavailable, LoadedFont::Loaded);
         }
         match &self.loaded {
             LoadedFont::Loaded(font) => Some(font),
@@ -85,9 +91,7 @@ impl Candidate {
         if !self.face.might_contain(ch) {
             return None;
         }
-        let font = self.load()?;
-        font.has_glyph(ch)
-            .then(|| Glyph::new(font.rasterize(ch, FONT_SIZE)))
+        Glyph::rasterize(self.load()?, ch)
     }
 }
 
@@ -152,17 +156,11 @@ impl Fonts {
             let mut glyph = self
                 .rasterize(ch)
                 .or_else(|| self.rasterize('□'))
-                .unwrap_or_else(|| {
-                    Glyph::new(
-                        self.primary
-                            .load()
-                            .expect("primary font is loaded")
-                            .rasterize('?', FONT_SIZE),
-                    )
-                });
+                .or_else(|| self.rasterize('?'))
+                .unwrap_or_default();
             if private_use(ch) && glyph.ink.start < 0 {
                 let offset = -glyph.ink.start;
-                glyph.metrics.xmin += offset;
+                glyph.left += offset;
                 glyph.ink = 0..glyph.ink.end + offset;
             }
             self.glyphs.insert(ch, glyph);
@@ -228,9 +226,8 @@ impl Canvas<'_> {
                 if private_use(ch) {
                     step = step.max(glyph.ink.end);
                 }
-                let metrics = &glyph.metrics;
-                let glyph_x = x + metrics.xmin;
-                let glyph_y = baseline - metrics.ymin - metrics.height as i32;
+                let glyph_x = x + glyph.left;
+                let glyph_y = baseline + glyph.top;
                 for (offset, alpha) in glyph
                     .pixels
                     .iter()
@@ -238,8 +235,8 @@ impl Canvas<'_> {
                     .enumerate()
                     .filter(|(_, alpha)| *alpha != 0)
                 {
-                    let px = glyph_x + (offset % metrics.width) as i32;
-                    let py = glyph_y + (offset / metrics.width) as i32;
+                    let px = glyph_x + (offset % glyph.width) as i32;
+                    let py = glyph_y + (offset / glyph.width) as i32;
                     if px >= 0
                         && px < i32::from(self.width)
                         && py >= 0
@@ -266,7 +263,7 @@ mod tests {
         let mut fonts = Fonts::from_pattern("DejaVu Sans Mono:style=Book")?;
         for ch in ['日', 'あ', '\u{e0b0}', '\u{f0001}'] {
             assert!(
-                !fonts.primary.load().unwrap().has_glyph(ch),
+                fonts.primary.load().unwrap().glyph_id(ch).0 == 0,
                 "{ch} must exercise fallback"
             );
             let glyph = fonts
