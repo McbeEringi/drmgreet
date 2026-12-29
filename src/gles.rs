@@ -1,0 +1,408 @@
+use crate::Result;
+use gbm::{AsRaw, BufferObject, BufferObjectFlags, Device, Format, Surface};
+use glow::HasContext;
+use khronos_egl as egl;
+use std::{collections::HashMap, ffi::c_void, fs::File, io};
+
+const PLATFORM_GBM: egl::Enum = 0x31d7;
+const ATLAS_SIZE: i32 = 1024;
+
+struct Egl {
+    display: egl::Display,
+    context: Option<egl::Context>,
+    surface: Option<egl::Surface>,
+}
+
+impl Egl {
+    fn open(display: egl::Display) -> Result<Self> {
+        egl::API.initialize(display)?;
+        Ok(Self {
+            display,
+            context: None,
+            surface: None,
+        })
+    }
+
+    fn config(&self, surface: egl::Int, visual: Option<Format>) -> Result<egl::Config> {
+        let mut configs = Vec::with_capacity(egl::API.get_config_count(self.display)?);
+        egl::API.choose_config(
+            self.display,
+            &[
+                egl::SURFACE_TYPE,
+                surface,
+                egl::RENDERABLE_TYPE,
+                egl::OPENGL_ES3_BIT,
+                egl::RED_SIZE,
+                8,
+                egl::GREEN_SIZE,
+                8,
+                egl::BLUE_SIZE,
+                8,
+                egl::NONE,
+            ],
+            &mut configs,
+        )?;
+        configs
+            .into_iter()
+            .find(|&config| {
+                visual.is_none_or(|format| {
+                    egl::API
+                        .get_config_attrib(self.display, config, egl::NATIVE_VISUAL_ID)
+                        .is_ok_and(|id| id as u32 == format as u32)
+                })
+            })
+            .ok_or_else(|| {
+                "no EGL configuration for OpenGL ES 3 and the selected pixel format".into()
+            })
+    }
+
+    fn activate(&mut self, config: egl::Config, surface: egl::Surface) -> Result<glow::Context> {
+        self.surface = Some(surface);
+        egl::API.bind_api(egl::OPENGL_ES_API)?;
+        let ctx = egl::API.create_context(
+            self.display,
+            config,
+            None,
+            &[egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE],
+        )?;
+        self.context = Some(ctx);
+        egl::API.make_current(self.display, Some(surface), Some(surface), Some(ctx))?;
+        // The context is now current and its lifetime is tied to this Egl object.
+        Ok(unsafe {
+            glow::Context::from_loader_function(|name| {
+                egl::API
+                    .get_proc_address(name)
+                    .map_or(std::ptr::null(), |address| address as *const c_void)
+            })
+        })
+    }
+}
+
+impl Drop for Egl {
+    fn drop(&mut self) {
+        let _ = egl::API.make_current(self.display, None, None, None);
+        if let Some(surface) = self.surface.take() {
+            let _ = egl::API.destroy_surface(self.display, surface);
+        }
+        if let Some(context) = self.context.take() {
+            let _ = egl::API.destroy_context(self.display, context);
+        }
+        let _ = egl::API.terminate(self.display);
+    }
+}
+
+pub(crate) struct Renderer {
+    pub(crate) painter: Painter,
+    // EGL must release the window before GBM destroys it.
+    egl: Egl,
+    surface: Surface<()>,
+    _device: Device<File>,
+}
+
+impl Renderer {
+    pub(crate) fn open(file: File, (width, height): (u16, u16)) -> Result<Self> {
+        let device = Device::new(file)?;
+        let format = Format::Xrgb8888;
+        let surface = device.create_surface(
+            width.into(),
+            height.into(),
+            format,
+            BufferObjectFlags::SCANOUT | BufferObjectFlags::RENDERING,
+        )?;
+        // Both native handles belong to the same GBM device and outlive EGL.
+        let display = unsafe {
+            egl::API.get_platform_display(
+                PLATFORM_GBM,
+                device.as_raw_mut().cast(),
+                &[egl::ATTRIB_NONE],
+            )?
+        };
+        let mut egl = Egl::open(display)?;
+        let config = egl.config(egl::WINDOW_BIT, Some(format))?;
+        let window = unsafe {
+            egl::API.create_platform_window_surface(
+                display,
+                config,
+                surface.as_raw_mut().cast(),
+                &[egl::ATTRIB_NONE],
+            )?
+        };
+        let gl = egl.activate(config, window)?;
+        let _ = egl::API.swap_interval(display, 0);
+        let painter = Painter::new(gl, (width, height))?;
+        Ok(Self {
+            painter,
+            egl,
+            surface,
+            _device: device,
+        })
+    }
+
+    pub(crate) fn swap(&mut self) -> io::Result<BufferObject<()>> {
+        self.painter.finish();
+        egl::API
+            .swap_buffers(
+                self.egl.display,
+                self.egl.surface.expect("EGL surface is open"),
+            )
+            .map_err(io::Error::other)?;
+        // Legacy KMS cannot accept an explicit input fence, so complete GPU
+        // rendering and any work queued by swap before handing it to KMS.
+        self.painter.finish();
+        // There is exactly one lock following each successful EGL swap.
+        unsafe { self.surface.lock_front_buffer() }.map_err(io::Error::other)
+    }
+}
+
+const VERTEX: &str = "#version 300 es
+layout(location=0) in vec2 position;
+layout(location=1) in vec2 uv;
+layout(location=2) in float shade;
+out vec2 v_uv;
+out float v_shade;
+void main() { gl_Position = vec4(position, 0., 1.); v_uv = uv; v_shade = shade; }
+";
+
+const FRAGMENT: &str = "#version 300 es
+precision highp float;
+uniform sampler2D atlas;
+in vec2 v_uv;
+in float v_shade;
+out vec4 color;
+void main() { float a = texture(atlas, v_uv).r; color = vec4(vec3(v_shade * a), a); }
+";
+
+pub(crate) struct Painter {
+    gl: glow::Context,
+    program: glow::Program,
+    texture: glow::Texture,
+    vao: glow::VertexArray,
+    vertex_buffer: glow::Buffer,
+    size: (u16, u16),
+    slots: HashMap<char, (i32, i32)>,
+    cursor: (i32, i32),
+    shelf_height: i32,
+    vertices: Vec<u8>,
+}
+
+impl Painter {
+    fn new(gl: glow::Context, size: (u16, u16)) -> Result<Self> {
+        // All GL calls use the EGL context bound on this thread.
+        unsafe {
+            let program = gl.create_program()?;
+            for (stage, source) in [
+                (glow::VERTEX_SHADER, VERTEX),
+                (glow::FRAGMENT_SHADER, FRAGMENT),
+            ] {
+                let shader = gl.create_shader(stage)?;
+                gl.shader_source(shader, source);
+                gl.compile_shader(shader);
+                if !gl.get_shader_compile_status(shader) {
+                    return Err(gl.get_shader_info_log(shader).into());
+                }
+                gl.attach_shader(program, shader);
+                gl.delete_shader(shader);
+            }
+            gl.link_program(program);
+            if !gl.get_program_link_status(program) {
+                return Err(gl.get_program_info_log(program).into());
+            }
+            let texture = gl.create_texture()?;
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::R8, ATLAS_SIZE, ATLAS_SIZE);
+            for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::NEAREST as i32);
+            }
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            let vao = gl.create_vertex_array()?;
+            let vertex_buffer = gl.create_buffer()?;
+            gl.bind_vertex_array(Some(vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertex_buffer));
+            for (location, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 1, 16)] {
+                gl.enable_vertex_attrib_array(location);
+                gl.vertex_attrib_pointer_f32(location, count, glow::FLOAT, false, 20, offset);
+            }
+            gl.use_program(Some(program));
+            gl.viewport(0, 0, size.0.into(), size.1.into());
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+            Ok(Self {
+                gl,
+                program,
+                texture,
+                vao,
+                vertex_buffer,
+                size,
+                slots: HashMap::new(),
+                cursor: (0, 0),
+                shelf_height: 0,
+                vertices: Vec::new(),
+            })
+        }
+    }
+
+    pub(crate) fn begin(&mut self) {
+        unsafe {
+            self.gl.clear_color(0., 0., 0., 1.);
+            self.gl.clear(glow::COLOR_BUFFER_BIT);
+        }
+    }
+
+    pub(crate) fn glyph(
+        &mut self,
+        ch: char,
+        position: (i32, i32),
+        width: usize,
+        pixels: &[u8],
+        brightness: u8,
+    ) {
+        if width == 0 || pixels.is_empty() {
+            return;
+        }
+        let (w, h) = (width as i32, (pixels.len() / width) as i32);
+        if w > ATLAS_SIZE || h > ATLAS_SIZE {
+            return;
+        }
+        let (tx, ty) = if let Some(&slot) = self.slots.get(&ch) {
+            slot
+        } else {
+            if self.cursor.0 + w > ATLAS_SIZE {
+                self.cursor = (0, self.cursor.1 + self.shelf_height);
+                self.shelf_height = 0;
+            }
+            if self.cursor.1 + h > ATLAS_SIZE {
+                // Draw queued glyphs before reusing their atlas slots.
+                self.flush();
+                self.cursor = (0, 0);
+                self.shelf_height = 0;
+                self.slots.clear();
+            }
+            let (x, y) = self.cursor;
+            unsafe {
+                self.gl.tex_sub_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    x,
+                    y,
+                    w,
+                    h,
+                    glow::RED,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelUnpackData::Slice(Some(pixels)),
+                );
+            }
+            self.slots.insert(ch, (x, y));
+            self.cursor.0 += w;
+            self.shelf_height = self.shelf_height.max(h);
+            (x, y)
+        };
+        let (x, y) = position;
+        let (l, r) = (
+            2. * x as f32 / f32::from(self.size.0) - 1.,
+            2. * (x + w) as f32 / f32::from(self.size.0) - 1.,
+        );
+        let (t, b) = (
+            1. - 2. * y as f32 / f32::from(self.size.1),
+            1. - 2. * (y + h) as f32 / f32::from(self.size.1),
+        );
+        let (u, v) = (tx as f32 / ATLAS_SIZE as f32, ty as f32 / ATLAS_SIZE as f32);
+        let (u2, v2) = (
+            (tx + w) as f32 / ATLAS_SIZE as f32,
+            (ty + h) as f32 / ATLAS_SIZE as f32,
+        );
+        let shade = f32::from(brightness) / 255.;
+        for vertex in [
+            [l, t, u, v, shade],
+            [r, t, u2, v, shade],
+            [l, b, u, v2, shade],
+            [l, b, u, v2, shade],
+            [r, t, u2, v, shade],
+            [r, b, u2, v2, shade],
+        ] {
+            for value in vertex {
+                self.vertices.extend_from_slice(&value.to_ne_bytes());
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.vertices.is_empty() {
+            return;
+        }
+        unsafe {
+            self.gl
+                .buffer_data_u8_slice(glow::ARRAY_BUFFER, &self.vertices, glow::STREAM_DRAW);
+            self.gl
+                .draw_arrays(glow::TRIANGLES, 0, (self.vertices.len() / 20) as i32);
+        }
+        self.vertices.clear();
+    }
+
+    fn finish(&mut self) {
+        self.flush();
+        // The legacy KMS page-flip path has no explicit input fence.
+        unsafe { self.gl.finish() };
+    }
+}
+
+impl Drop for Painter {
+    fn drop(&mut self) {
+        unsafe {
+            self.gl.delete_buffer(self.vertex_buffer);
+            self.gl.delete_vertex_array(self.vao);
+            self.gl.delete_texture(self.texture);
+            self.gl.delete_program(self.program);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a Mesa surfaceless EGL driver"]
+    fn renders_a_grayscale_atlas_glyph() -> Result<()> {
+        const PLATFORM_SURFACELESS_MESA: egl::Enum = 0x31dd;
+        // This platform uses no native window or device.
+        let display = unsafe {
+            egl::API.get_platform_display(
+                PLATFORM_SURFACELESS_MESA,
+                std::ptr::null_mut(),
+                &[egl::ATTRIB_NONE],
+            )?
+        };
+        let mut egl = Egl::open(display)?;
+        let config = egl.config(egl::PBUFFER_BIT, None)?;
+        let surface = egl::API.create_pbuffer_surface(
+            display,
+            config,
+            &[egl::WIDTH, 32, egl::HEIGHT, 32, egl::NONE],
+        )?;
+        let mut painter = Painter::new(egl.activate(config, surface)?, (32, 32))?;
+        painter.begin();
+        painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 255);
+        painter.finish();
+
+        let mut rgba = [0u8; 32 * 32 * 4];
+        unsafe {
+            painter.gl.read_pixels(
+                0,
+                0,
+                32,
+                32,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut rgba)),
+            );
+            assert_eq!(painter.gl.get_error(), glow::NO_ERROR);
+        }
+        let red = |x: usize, y: usize| rgba[((31 - y) * 32 + x) * 4];
+        assert_eq!(red(4, 5), 255);
+        assert_eq!(red(5, 5), 0);
+        assert!((127..=129).contains(&red(5, 6)));
+        assert_eq!(red(3, 5), 0);
+        Ok(())
+    }
+}

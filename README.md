@@ -2,6 +2,24 @@
 
 `main` は Linux の仮想コンソール上で DRM/KMS に直接描画します。描画は Fontconfig で解決したフォントから必要な字形だけを `ab_glyph` でラスタライズし、1 つの接続済み出力に XRGB8888 のバッファを表示します。入力などで画面が変わるたび、描画済みのバッファを KMS のページフリップで表示に反映します。背景シェーダは今回の比較対象外です。
 
+## GLES 版の起動時間を比較する
+
+`gles` ブランチでは、既定で EGL + GBM 上の OpenGL ES 3.0 を使います。フォントの字形は `ab_glyph` でラスタライズし、GPU の単色アトラスに載せて合成します。背景は比較用に単色です。GLES ビルドには、EGL と GBM を提供する Mesa などのドライバーが必要です。Arch Linux では通常 `mesa` が提供します。
+
+```sh
+cargo build --release --locked --no-default-features --target-dir target/cpu
+cargo build --release --locked --target-dir target/gles
+```
+
+同じ実機の Linux VT、同じ解像度とフォントで、次の２つを順に起動します。それぞれ左下の `Startup: … ms` が、プロセスの開始から最初の DRM 描画要求が完了するまでの時間です。初回と２回目以降は分けて記録すると、初回だけのドライバー準備と定常的な差を見比べられます。
+
+```sh
+./target/cpu/release/drmgreet --preview
+./target/gles/release/drmgreet --preview
+```
+
+`make test-qemu` は 2D の virtio-vga で起動するため、このブランチでも CPU 描画版を使用します。
+
 ## ビルド
 
 リポジトリのルートで実行します。ビルドには `make`、Cargo、`pkg-config` と Fontconfig が必要です。実行時は `getent`、`date`、`libfontconfig` とシステムフォントが必要です。

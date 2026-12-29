@@ -276,7 +276,7 @@ impl<'a> Screen<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::Fonts;
+    use crate::text::{Fonts, Target};
 
     #[test]
     #[ignore = "requires a system Fontconfig installation and a font"]
@@ -290,8 +290,10 @@ mod tests {
             pixels.fill(0);
             line(
                 &mut Canvas {
-                    pixels: &mut pixels,
-                    pitch,
+                    target: Target::Pixels {
+                        pixels: &mut pixels,
+                        pitch,
+                    },
                     width,
                     height,
                     fonts: &mut fonts,
@@ -347,8 +349,10 @@ mod tests {
             pixels.fill(0);
             paint(
                 &mut Canvas {
-                    pixels: &mut pixels,
-                    pitch,
+                    target: Target::Pixels {
+                        pixels: &mut pixels,
+                        pitch,
+                    },
                     width,
                     height,
                     fonts: &mut fonts,

@@ -1,14 +1,19 @@
+#[cfg(feature = "gles")]
+use crate::gles::Renderer;
 use crate::{
-    text::{Canvas, Fonts},
+    text::{Canvas, Fonts, Target},
     vt::Vt,
     Result,
 };
+#[cfg(feature = "gles")]
+use drm::{buffer::PlanarBuffer, control::FbCmd2Flags};
+#[cfg(not(feature = "gles"))]
 use drm::{
     buffer::{Buffer, DrmFourcc},
-    control::{
-        connector, crtc, dumbbuffer::DumbBuffer, framebuffer, Device as ControlDevice, Event, Mode,
-        PageFlipFlags,
-    },
+    control::dumbbuffer::DumbBuffer,
+};
+use drm::{
+    control::{connector, crtc, framebuffer, Device as ControlDevice, Event, Mode, PageFlipFlags},
     Device,
 };
 use rustix::event::{poll, PollFd, PollFlags};
@@ -124,11 +129,13 @@ fn open_card() -> Result<(Card, Output)> {
     Err(format!("could not open a DRM output: {}", errors.join("; ")).into())
 }
 
+#[cfg(not(feature = "gles"))]
 struct Frame {
     buffer: DumbBuffer,
     framebuffer: framebuffer::Handle,
 }
 
+#[cfg(not(feature = "gles"))]
 impl Frame {
     fn new(card: &Card, size: (u16, u16)) -> io::Result<Self> {
         let buffer =
@@ -152,11 +159,24 @@ impl Frame {
     }
 }
 
+#[cfg(feature = "gles")]
+struct Scanout {
+    // Keep the GBM buffer locked until KMS retires the framebuffer.
+    _buffer: gbm::BufferObject<()>,
+    id: framebuffer::Handle,
+}
+
 pub(crate) struct Display {
     card: Card,
     output: Output,
+    #[cfg(not(feature = "gles"))]
     frames: [Frame; 2],
+    #[cfg(not(feature = "gles"))]
     front: Option<usize>,
+    #[cfg(feature = "gles")]
+    front: Option<Scanout>,
+    #[cfg(feature = "gles")]
+    renderer: Renderer,
     page_flips: bool,
     fonts: Fonts,
     active: bool,
@@ -176,18 +196,28 @@ impl Display {
         })?;
         let (card, output) = open_card()?;
         let size = output.mode.size();
-        let first = Frame::new(&card, size)?;
-        let second = match Frame::new(&card, size) {
-            Ok(frame) => frame,
-            Err(error) => {
-                first.destroy(&card);
-                return Err(error.into());
-            }
+        #[cfg(feature = "gles")]
+        let renderer = Renderer::open(card.0.try_clone()?, size)
+            .map_err(|error| format!("could not start GLES on the DRM device: {error}"))?;
+        #[cfg(not(feature = "gles"))]
+        let frames = {
+            let first = Frame::new(&card, size)?;
+            let second = match Frame::new(&card, size) {
+                Ok(frame) => frame,
+                Err(error) => {
+                    first.destroy(&card);
+                    return Err(error.into());
+                }
+            };
+            [first, second]
         };
         Ok(Self {
             card,
             output,
-            frames: [first, second],
+            #[cfg(not(feature = "gles"))]
+            frames,
+            #[cfg(feature = "gles")]
+            renderer,
             front: None,
             page_flips: true,
             fonts,
@@ -216,6 +246,7 @@ impl Display {
         self.needs_modeset
     }
 
+    #[cfg(not(feature = "gles"))]
     pub(crate) fn draw(&mut self, paint: impl FnOnce(&mut Canvas)) -> io::Result<()> {
         let next = self.front.map_or(0, |front| 1 - front);
         let (width, height) = self.output.mode.size();
@@ -225,8 +256,10 @@ impl Display {
             let mut mapping = self.card.map_dumb_buffer(&mut frame.buffer)?;
             mapping.as_mut().fill(0);
             paint(&mut Canvas {
-                pixels: mapping.as_mut(),
-                pitch,
+                target: Target::Pixels {
+                    pixels: mapping.as_mut(),
+                    pitch,
+                },
                 width,
                 height,
                 fonts: &mut self.fonts,
@@ -235,6 +268,38 @@ impl Display {
         let framebuffer = frame.framebuffer;
         self.present(framebuffer)?;
         self.front = Some(next);
+        Ok(())
+    }
+
+    #[cfg(feature = "gles")]
+    pub(crate) fn draw(&mut self, paint: impl FnOnce(&mut Canvas)) -> io::Result<()> {
+        let (width, height) = self.output.mode.size();
+        self.renderer.painter.begin();
+        paint(&mut Canvas {
+            target: Target::Gles(&mut self.renderer.painter),
+            width,
+            height,
+            fonts: &mut self.fonts,
+        });
+        let buffer = self.renderer.swap()?;
+        let flags = if PlanarBuffer::modifier(&buffer)
+            .is_some_and(|modifier| modifier != gbm::Modifier::Invalid)
+        {
+            FbCmd2Flags::MODIFIERS
+        } else {
+            FbCmd2Flags::empty()
+        };
+        let id = self.card.add_planar_framebuffer(&buffer, flags)?;
+        if let Err(error) = self.present(id) {
+            let _ = self.card.destroy_framebuffer(id);
+            return Err(error);
+        }
+        if let Some(previous) = self.front.replace(Scanout {
+            _buffer: buffer,
+            id,
+        }) {
+            let _ = self.card.destroy_framebuffer(previous.id);
+        }
         Ok(())
     }
 
@@ -308,6 +373,11 @@ impl Display {
 
 impl Drop for Display {
     fn drop(&mut self) {
+        #[cfg(feature = "gles")]
+        if let Some(front) = self.front.take() {
+            let _ = self.card.destroy_framebuffer(front.id);
+        }
+        #[cfg(not(feature = "gles"))]
         for frame in &self.frames {
             frame.destroy(&self.card);
         }

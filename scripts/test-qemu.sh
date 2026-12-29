@@ -91,7 +91,7 @@ mkdir -p -- "$output"
 work=$(mktemp -d "$output/build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
-cargo build --locked --release --manifest-path "$root/Cargo.toml" --target-dir "$output/cargo"
+cargo build --locked --release --no-default-features --manifest-path "$root/Cargo.toml" --target-dir "$output/cargo"
 export GREETER_QEMU_PAYLOAD="$work"
 export GREETER_QEMU_BINARY="$output/cargo/release/drmgreet"
 export GREETER_QEMU_BUSYBOX="$busybox"

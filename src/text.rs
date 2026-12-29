@@ -169,9 +169,15 @@ impl Fonts {
     }
 }
 
+pub(crate) enum Target<'a> {
+    #[cfg(any(not(feature = "gles"), test))]
+    Pixels { pixels: &'a mut [u8], pitch: usize },
+    #[cfg(feature = "gles")]
+    Gles(&'a mut crate::gles::Painter),
+}
+
 pub(crate) struct Canvas<'a> {
-    pub(crate) pixels: &'a mut [u8],
-    pub(crate) pitch: usize,
+    pub(crate) target: Target<'a>,
     pub(crate) width: u16,
     pub(crate) height: u16,
     pub(crate) fonts: &'a mut Fonts,
@@ -228,23 +234,37 @@ impl Canvas<'_> {
                 }
                 let glyph_x = x + glyph.left;
                 let glyph_y = baseline + glyph.top;
-                for (offset, alpha) in glyph
-                    .pixels
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .filter(|(_, alpha)| *alpha != 0)
-                {
-                    let px = glyph_x + (offset % glyph.width) as i32;
-                    let py = glyph_y + (offset / glyph.width) as i32;
-                    if px >= 0
-                        && px < i32::from(self.width)
-                        && py >= 0
-                        && py < i32::from(self.height)
-                    {
-                        let pixel = py as usize * self.pitch + px as usize * 4;
-                        let value = (u16::from(alpha) * u16::from(brightness)).div_ceil(255) as u8;
-                        self.pixels[pixel..pixel + 4].copy_from_slice(&[value, value, value, 0]);
+                match &mut self.target {
+                    #[cfg(feature = "gles")]
+                    Target::Gles(painter) => painter.glyph(
+                        ch,
+                        (glyph_x, glyph_y),
+                        glyph.width,
+                        &glyph.pixels,
+                        brightness,
+                    ),
+                    #[cfg(any(not(feature = "gles"), test))]
+                    Target::Pixels { pixels, pitch } => {
+                        for (offset, alpha) in glyph
+                            .pixels
+                            .iter()
+                            .copied()
+                            .enumerate()
+                            .filter(|(_, alpha)| *alpha != 0)
+                        {
+                            let px = glyph_x + (offset % glyph.width) as i32;
+                            let py = glyph_y + (offset / glyph.width) as i32;
+                            if px >= 0
+                                && px < i32::from(self.width)
+                                && py >= 0
+                                && py < i32::from(self.height)
+                            {
+                                let pixel = py as usize * *pitch + px as usize * 4;
+                                let value =
+                                    (u16::from(alpha) * u16::from(brightness)).div_ceil(255) as u8;
+                                pixels[pixel..pixel + 4].copy_from_slice(&[value, value, value, 0]);
+                            }
+                        }
                     }
                 }
             }

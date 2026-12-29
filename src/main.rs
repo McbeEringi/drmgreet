@@ -2,6 +2,8 @@ mod config;
 mod display;
 mod font_match;
 mod form;
+#[cfg(feature = "gles")]
+mod gles;
 mod ipc;
 mod login;
 mod screen;
