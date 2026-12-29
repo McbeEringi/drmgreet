@@ -1,5 +1,5 @@
 CARGO ?= cargo
-PREFIX ?= /usr/local
+PREFIX ?= /usr
 BINDIR ?= $(PREFIX)/bin
 DATADIR ?= /usr/share
 TMPFILESDIR ?= /usr/lib/tmpfiles.d

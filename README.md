@@ -101,7 +101,7 @@ cargo build --release --target-dir target/drm
 
 ## greetd から起動する
 
-ビルドしてから `/usr/local/bin/drmgreet` にインストールします。`make install` は必要に応じてビルドと設定テンプレートの生成を行います。
+ビルドしてから `/usr/bin/drmgreet` にインストールします。`make install` は必要に応じてビルドと設定テンプレートの生成を行います。
 
 ```sh
 make
@@ -132,7 +132,7 @@ sudoedit /etc/drmgreet/config.toml
 vt = 1
 
 [default_session]
-command = "/usr/local/bin/drmgreet"
+command = "/usr/bin/drmgreet"
 user = "greeter"
 ```
 
