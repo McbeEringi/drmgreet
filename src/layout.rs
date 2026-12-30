@@ -156,7 +156,6 @@ impl<'a> Layout<'a> {
         settings: &Settings,
         text: impl Fn(u8) -> &'a str,
         notice: (&'a str, u8),
-        startup: Option<&'a str>,
     ) -> Self {
         let (width, height) = size;
         let inset =
@@ -165,15 +164,14 @@ impl<'a> Layout<'a> {
         let mut panels = Vec::new();
         for (index, style) in settings.panel.iter().enumerate() {
             let number = (index + 1) as u8;
-            let entries = style.entry.iter().enumerate().filter_map(|(index, entry)| {
+            let entries = style.entry.iter().enumerate().map(|(index, entry)| {
                 let id = tag(number, (index + 1) as u8);
                 let content = match entry {
                     Entry::Text(_) => Content::Text(text(id)),
                     Entry::Notice => Content::Notice(notice.0, notice.1),
-                    Entry::StartupTime => Content::Text(startup?),
                     field => Content::Field(field.field().expect("field entry")),
                 };
-                Some((id, content))
+                (id, content)
             });
             let position =
                 Position::parse(&style.position).unwrap_or(Position([Offset::CENTER; 2]));
@@ -349,10 +347,15 @@ mod tests {
     fn default_notice_keeps_its_region_and_startup_is_bottom_left() {
         let config = Settings::default();
         let build = |notice, startup| {
-            Layout::new((800, 600), &config, |_| "Welcome", (notice, 255), startup)
+            Layout::new(
+                (800, 600),
+                &config,
+                |id| if id == 0x21 { startup } else { "Welcome" },
+                (notice, 255),
+            )
         };
-        let blank = build("", None);
-        let with_notice = build("Preview mode", Some("Startup: 25 ms"));
+        let blank = build("", "");
+        let with_notice = build("Preview mode", "Startup: 25 ms");
         let empty_entry = blank.panels[0].entries.last().unwrap();
         let notice_entry = with_notice.panels[0].entries.last().unwrap();
         assert_eq!(empty_entry.tag, 0x15);
@@ -396,7 +399,7 @@ panel position="right bottom" width=300 margin=8 {
 "#,
         )?;
         let text = |id| if id == 0x11 { "first\nsecond" } else { "" };
-        let layout = Layout::new((800, 600), &config, text, ("Preview mode", 255), None);
+        let layout = Layout::new((800, 600), &config, text, ("Preview mode", 255));
         let [first, second] = layout.panels.as_slice() else {
             panic!("expected two configured panels");
         };

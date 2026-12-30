@@ -34,9 +34,10 @@ impl Drop for Running {
 }
 
 impl Running {
-    fn start(cmd: &str) -> io::Result<Self> {
+    fn start(cmd: &str, startup_time: &str) -> io::Result<Self> {
         let mut child = Command::new("/bin/sh")
             .args(["-c", cmd])
+            .env("STARTUP_TIME", startup_time)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -64,7 +65,7 @@ impl Running {
                 Ok(n) if self.output.len() + n <= OUTPUT_LIMIT => {
                     self.output.extend_from_slice(&buffer[..n]);
                 }
-                Ok(_) => return Err(io::Error::other("greeting output is too large")),
+                Ok(_) => return Err(io::Error::other("text command output is too large")),
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
                 Err(error) => return Err(error),
             }
@@ -77,14 +78,14 @@ impl Running {
                     .trim_end_matches(['\r', '\n'])
                     .into(),
             )),
-            Some(_) => Err(io::Error::other("greeting command failed")),
+            Some(_) => Err(io::Error::other("text command failed")),
             None => Ok(None),
         }
     }
 }
 
 impl TextOutput {
-    pub(crate) fn update(&mut self, settings: &TextSettings) -> bool {
+    pub(crate) fn update(&mut self, settings: &TextSettings, startup_time: &str) -> bool {
         let now = Instant::now();
         if let Some(running) = &mut self.running {
             match running.poll() {
@@ -104,7 +105,7 @@ impl TextOutput {
             })
         {
             self.last_run = Some(now);
-            self.running = Running::start(&settings.cmd).ok();
+            self.running = Running::start(&settings.cmd, startup_time).ok();
         }
         false
     }
@@ -117,17 +118,17 @@ mod tests {
     #[test]
     fn reads_multiple_lines_and_runs_once_when_update_is_zero() {
         let settings = TextSettings {
-            cmd: "printf '%s\\n' 'Welcome back!' 'second line'".into(),
+            cmd: "printf '%s\\n' 'Welcome back!'; echo Startup: $STARTUP_TIME".into(),
             update: 0,
         };
         let mut greeting = TextOutput::default();
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !greeting.update(&settings) {
+        while !greeting.update(&settings, "25 ms") {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(greeting.text, "Welcome back!\nsecond line");
-        assert!(!greeting.update(&settings));
+        assert_eq!(greeting.text, "Welcome back!\nStartup: 25 ms");
+        assert!(!greeting.update(&settings, "25 ms"));
         assert!(greeting.running.is_none());
     }
 }

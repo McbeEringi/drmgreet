@@ -4,7 +4,7 @@ drmgreet は Linux の仮想コンソール上で EGL + GBM 上の OpenGL ES 3.0
 
 選択した DRM カードの利用可能な各出力に、同じログインフォームを各画面の解像度に合わせて中央表示します。表示中は DRM のホットプラグ通知で出力を更新し、VT に戻ったときにも接続状態を確認します。
 
-既定の `startup-time` entry は画面左下に `Startup: … ms` を表示します。非表示にするには entry を外します。表示する値は、プロセスの開始から初回の DRM 描画要求が完了するまでの時間です。
+既定の左下パネルは `text cmd="echo Startup: $STARTUP_TIME" update=0` で起動時間を表示します。非表示にするにはこの entry を外します。
 
 ## ビルド
 
@@ -168,11 +168,11 @@ panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
 }
 
 panel position="bottom left" width=180 {
-    startup-time
+    text cmd="echo Startup: $STARTUP_TIME" update=0
 }
 ```
 
-`notice` は空でも1行分の領域を確保し、新しいメッセージをフェードインします。Esc で即座に非表示になります。`startup-time` は初回の DRM 描画までの時間を表示します。独自のパネル構成を使う場合も、表示したい位置にこれらの entry を記述してください。
+`notice` は空でも1行分の領域を確保し、新しいメッセージをフェードインします。Esc で即座に非表示になります。各 `text` コマンドは最初の DRM 描画後に実行されます。環境変数 `STARTUP_TIME` はプロセス開始からその描画が完了するまでの時間で、値は `25 ms` のように単位を含みます。旧 `startup-time` は上の `text` と同じ動作です。
 
 アニメーションの時間はミリ秒で指定します。`0` にすると、その効果は即時に切り替わります。
 

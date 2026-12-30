@@ -41,7 +41,7 @@ impl Default for Settings {
                 PanelSettings {
                     position: "bottom left".into(),
                     width: NonZeroU16::new(180).unwrap(),
-                    entry: vec![Entry::StartupTime],
+                    entry: vec![Entry::Text(TextSettings::startup_time())],
                     ..PanelSettings::default()
                 },
             ],
@@ -82,14 +82,13 @@ pub(crate) enum Entry {
     User,
     Password,
     Notice,
-    StartupTime,
 }
 
 impl Entry {
     pub(crate) fn field(&self) -> Option<crate::form::Field> {
         use crate::form::Field;
         match self {
-            Self::Text(_) | Self::Notice | Self::StartupTime => None,
+            Self::Text(_) | Self::Notice => None,
             Self::Session => Some(Field::Session),
             Self::User => Some(Field::User),
             Self::Password => Some(Field::Password),
@@ -101,6 +100,15 @@ impl Entry {
 pub(crate) struct TextSettings {
     pub(crate) cmd: String,
     pub(crate) update: u32,
+}
+
+impl TextSettings {
+    fn startup_time() -> Self {
+        Self {
+            cmd: "echo Startup: $STARTUP_TIME".into(),
+            update: 0,
+        }
+    }
 }
 
 impl Default for TextSettings {
@@ -207,7 +215,7 @@ impl Entry {
             "user" => Self::User,
             "password" => Self::Password,
             "notice" => Self::Notice,
-            "startup-time" => Self::StartupTime,
+            "startup-time" => Self::Text(TextSettings::startup_time()),
             name => return Err(format!("panel: unknown entry {name}").into()),
         })
     }
@@ -308,7 +316,6 @@ impl Settings {
                     Entry::User => writeln!(output, "    user")?,
                     Entry::Password => writeln!(output, "    password")?,
                     Entry::Notice => writeln!(output, "    notice")?,
-                    Entry::StartupTime => writeln!(output, "    startup-time")?,
                 }
             }
             writeln!(output, "}}")?;
@@ -426,6 +433,7 @@ mod tests {
     #[test]
     fn template_includes_optional_fields_and_keeps_other_defaults() -> Result<()> {
         let generated = Settings::default_config_kdl()?;
+        assert!(generated.contains("text cmd=\"echo Startup: $STARTUP_TIME\" update=0"));
         let mut template = Settings::parse(&generated)?;
         assert!(template.session_dirs.take().is_some());
         assert_eq!(template, Settings::default());

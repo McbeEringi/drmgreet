@@ -34,7 +34,7 @@ pub(crate) struct Screen<'a> {
     stopping: Arc<AtomicBool>,
     text: HashMap<u8, TextOutput>,
     started: Instant,
-    startup: Option<String>,
+    startup_time: Option<String>,
     notice: NoticeFade,
     focus: Option<Animation>,
     alignment: HashMap<(u16, u16), [Option<FieldAnimation>; 3]>,
@@ -334,7 +334,7 @@ impl<'a> Screen<'a> {
             stopping,
             text: HashMap::new(),
             started,
-            startup: None,
+            startup_time: None,
             notice: NoticeFade::new(Duration::from_millis(
                 settings.animation.notice_fade_ms.into(),
             )),
@@ -354,41 +354,26 @@ impl<'a> Screen<'a> {
         let settings = self.settings;
         let text = &self.text;
         let time = now.duration_since(self.started).as_secs_f32();
-        let mut present = |display: &mut Display, startup: Option<&str>, redraw_ui| {
-            display.draw(
-                focus,
-                redraw_ui,
-                time,
-                |size| {
-                    Layout::new(
-                        size,
-                        settings,
-                        |id| text.get(&id).map_or("", |output| &output.text),
-                        (&self.notice.text, self.notice.brightness),
-                        startup,
-                    )
-                },
-                |out, layout, focus| {
-                    let fields = self.alignment.entry((out.width, out.height)).or_default();
-                    let mut alignment = AlignmentFrame { fields, now };
-                    paint(out, settings, layout, focus, form, sessions, &mut alignment);
-                },
-            )
-        };
-        present(&mut self.display, self.startup.as_deref(), redraw_ui)?;
-        if self.startup.is_none()
-            && settings
-                .panel
-                .iter()
-                .flat_map(|panel| &panel.entry)
-                .any(|entry| matches!(entry, Entry::StartupTime))
-        {
-            // The first DRM commit has returned. Show the time in the next frame.
-            self.startup = Some(format!(
-                "Startup: {} ms",
-                self.started.elapsed().as_millis()
-            ));
-            present(&mut self.display, self.startup.as_deref(), true)?;
+        self.display.draw(
+            focus,
+            redraw_ui,
+            time,
+            |size| {
+                Layout::new(
+                    size,
+                    settings,
+                    |id| text.get(&id).map_or("", |output| &output.text),
+                    (&self.notice.text, self.notice.brightness),
+                )
+            },
+            |out, layout, focus| {
+                let fields = self.alignment.entry((out.width, out.height)).or_default();
+                let mut alignment = AlignmentFrame { fields, now };
+                paint(out, settings, layout, focus, form, sessions, &mut alignment);
+            },
+        )?;
+        if self.startup_time.is_none() && self.display.has_outputs() {
+            self.startup_time = Some(format!("{} ms", self.started.elapsed().as_millis()));
         }
         Ok(())
     }
@@ -425,11 +410,17 @@ impl<'a> Screen<'a> {
             {
                 return Err("terminal disconnected".into());
             }
-            for (panel, style) in self.settings.panel.iter().enumerate() {
-                for (entry, settings) in style.entry.iter().enumerate() {
-                    if let Entry::Text(settings) = settings {
-                        let id = tag((panel + 1) as u8, (entry + 1) as u8);
-                        redraw |= self.text.entry(id).or_default().update(settings);
+            if let Some(startup_time) = &self.startup_time {
+                for (panel, style) in self.settings.panel.iter().enumerate() {
+                    for (entry, settings) in style.entry.iter().enumerate() {
+                        if let Entry::Text(settings) = settings {
+                            let id = tag((panel + 1) as u8, (entry + 1) as u8);
+                            redraw |= self
+                                .text
+                                .entry(id)
+                                .or_default()
+                                .update(settings, startup_time);
+                        }
                     }
                 }
             }
@@ -455,11 +446,14 @@ impl<'a> Screen<'a> {
             }
             let redraw_ui = redraw || modeset || self.animating_fields();
             let shader_animated = self.display.uses_shader_time();
+            let measuring_startup = self.startup_time.is_none();
             if redraw_ui || moving || shader_animated {
                 self.draw(form, sessions, focus, redraw_ui, frame_start)?;
                 redraw = false;
             }
-            let timeout = if shader_animated
+            let timeout = if measuring_startup && self.startup_time.is_some() {
+                Duration::ZERO
+            } else if shader_animated
                 || focus_running
                 || self.animating_fields()
                 || self.notice.animation.running()
@@ -686,7 +680,7 @@ mod tests {
                 height,
                 fonts: &mut fonts,
             };
-            let rect = Layout::new((width, height), &settings, |_| "", ("", 0), None)
+            let rect = Layout::new((width, height), &settings, |_| "", ("", 0))
                 .focus(0.0)
                 .rect;
             let origin = canvas.field_text_origin(text, rect, i32::from(settings.panel[0].padding));
@@ -712,7 +706,7 @@ mod tests {
         render("Odd");
         render("Even");
         let span = render(&"W".repeat(50));
-        let [left, _, width, _] = Layout::new((width, height), &settings, |_| "", ("", 0), None)
+        let [left, _, width, _] = Layout::new((width, height), &settings, |_| "", ("", 0))
             .focus(0.0)
             .rect;
         assert!(span.start as f32 >= left);
@@ -763,7 +757,6 @@ mod tests {
                     &settings,
                     |_| "Welcome back!\n2026-12-29 00:00",
                     (&form.notice, 255),
-                    None,
                 ),
                 Shape {
                     rect: [0.0; 4],
