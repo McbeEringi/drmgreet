@@ -179,6 +179,19 @@ pub(crate) enum UiElement {
     Startup = 10,
 }
 
+impl UiElement {
+    #[cfg(feature = "gles")]
+    pub(crate) fn tag(self) -> u8 {
+        let region = match self {
+            Self::Session => 2,
+            Self::User => 3,
+            Self::Password => 4,
+            _ => 0,
+        };
+        ((self as u8) << 3) | region
+    }
+}
+
 pub(crate) enum Target<'a> {
     #[cfg(any(not(feature = "gles"), test))]
     Pixels { pixels: &'a mut [u8], pitch: usize },
@@ -201,6 +214,14 @@ impl Canvas<'_> {
     pub(crate) fn baseline(&self, row: i32) -> i32 {
         let inset = (i32::from(self.height) - i32::from(self.rows()) * CELL_HEIGHT as i32) / 2;
         inset + row * CELL_HEIGHT as i32 + 18
+    }
+
+    pub(crate) fn panel_bounds(&mut self, _rect: [f32; 4]) {
+        #[cfg(feature = "gles")]
+        if let Target::Gles(painter) = &mut self.target {
+            let [x, y, width, height] = _rect.map(|value| value as i32);
+            painter.element_bounds(x..x + width, y..y + height, 1);
+        }
     }
 
     pub(crate) fn measure<'a>(&mut self, text: &'a str, max_width: i32) -> (&'a str, Range<i32>) {
@@ -355,7 +376,7 @@ impl Canvas<'_> {
         if let (Target::Gles(painter), Some((xs, ys))) =
             (&mut self.target, _field_bounds.or(bounds))
         {
-            painter.element_bounds(xs, ys, _element as u8);
+            painter.element_bounds(xs, ys, _element.tag());
         }
     }
 }

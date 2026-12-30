@@ -232,18 +232,16 @@ fn login_with_keys(
         answer: String::new(),
         prompt: None,
         notice: String::new(),
+        new_notice_batch: false,
         verifying: false,
     };
     let mut redraw_ui = true;
     let mut answer_edited = false;
-    let mut cancel_pending = false;
     loop {
         let response = match transport.poll_verification()? {
             Some(VerificationEvent::Notice(notice)) => {
-                if !cancel_pending {
-                    form.add_notice(&notice);
-                    redraw_ui = true;
-                }
+                form.add_notice(&notice);
+                redraw_ui = true;
                 None
             }
             Some(VerificationEvent::Complete(response)) => Some(response),
@@ -257,10 +255,7 @@ fn login_with_keys(
             form.verifying = false;
             form.prompt = None;
             redraw_ui = true;
-            if cancel_pending {
-                transport.send(json!({"type":"cancel_session"}))?;
-                cancel_pending = false;
-            } else if reply["type"] == "success" {
+            if reply["type"] == "success" {
                 let session = &sessions[form.session.ok_or("missing session")?];
                 let mut env = vec![
                     "XDG_SESSION_TYPE=wayland".into(),
@@ -287,10 +282,12 @@ fn login_with_keys(
                     return Err("unexpected start_session response".into());
                 }
                 transport.send(json!({"type":"cancel_session"}))?;
-                form.notice = reply["description"]
-                    .as_str()
-                    .unwrap_or("Could not start session.")
-                    .into();
+                form.new_notice_batch = true;
+                form.add_notice(
+                    reply["description"]
+                        .as_str()
+                        .unwrap_or("Could not start session."),
+                );
             } else {
                 match reply["type"].as_str() {
                     Some("auth_message") => {
@@ -331,20 +328,14 @@ fn login_with_keys(
                 return Err("interrupted".into());
             }
             KeyCode::Char('s') if control => Some(Field::Session),
-            KeyCode::Esc if form.focus == Field::Password && !form.answer.is_empty() => {
-                form.answer.clear();
-                answer_edited = true;
-                continue;
-            }
             KeyCode::Esc => {
-                if form.verifying {
-                    cancel_pending = true;
+                form.notice.clear();
+                if form.focus == Field::Password {
+                    answer_edited |= !form.answer.is_empty();
                     form.answer.clear();
-                    form.notice.clear();
-                } else if form.user_edit.take().is_none() {
-                    form.cancel(&mut |message| transport.send(message))?;
                 }
-                Some(Field::User)
+                form.user_edit = None;
+                continue;
             }
             KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 Some(form.focus.step(false))
@@ -357,7 +348,7 @@ fn login_with_keys(
             _ => None,
         };
         if let Some(target) = next {
-            redraw_ui = key.code == KeyCode::Esc || form.user_edit.is_some();
+            redraw_ui = form.user_edit.is_some();
             if let Some(draft) = form.user_edit.take() {
                 let old_user = form.user.clone();
                 form.change_user(draft.trim().into(), &mut |message| transport.send(message))?;
@@ -410,9 +401,7 @@ fn login_with_keys(
                 }
             }
             (Field::Password, KeyCode::Enter) if !form.verifying => {
-                if form.prompt.is_none() {
-                    form.notice.clear();
-                }
+                form.new_notice_batch |= form.prompt.is_none();
                 transport.verify(Submission::new(&form))?;
                 form.verifying = true;
                 answer_edited = false;
@@ -690,15 +679,17 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn escape_clears_password_before_leaving_the_field() {
+    fn escape_clears_password_and_notice_without_moving_focus() {
         for pending in [false, true] {
             let cancelled = Cell::new(false);
             let mut transport = TestTransport::new(|message: Value| {
                 Ok(match message["type"].as_str().unwrap() {
                     "create_session" => json!({
-                        "type":"auth_message", "auth_message_type":"secret", "auth_message":"Password:"
+                        "type":"auth_message", "auth_message_type":"secret", "auth_message":"PAM notice\nPassword:"
                     }),
-                    "post_auth_message_response" => json!({"type":"success"}),
+                    "post_auth_message_response" => {
+                        json!({"type":"error", "description":"incorrect"})
+                    }
                     "cancel_session" => {
                         cancelled.set(true);
                         json!({"type":"success"})
@@ -724,6 +715,7 @@ mod tests {
                         n if n == 3 + usize::from(pending) => {
                             assert!(form.focus == Field::Password);
                             assert_eq!(form.answer, "x");
+                            assert_eq!(form.notice, if pending { "PAM notice" } else { "" });
                             assert_eq!(form.verifying, pending);
                             KeyCode::Esc
                         }
@@ -732,15 +724,17 @@ mod tests {
                             assert!(form.answer.is_empty());
                             assert_eq!(form.verifying, pending);
                             assert!(!cancelled.get());
+                            assert!(form.notice.is_empty());
                             KeyCode::Esc
                         }
                         _ => {
-                            assert!(form.focus == Field::User);
+                            assert!(form.focus == Field::Password);
                             assert!(form.answer.is_empty());
                             if form.verifying {
                                 return Ok(None);
                             }
                             assert_eq!(cancelled.get(), pending);
+                            assert_eq!(form.notice, if pending { "incorrect" } else { "" });
                             return Err("test finished".into());
                         }
                     };

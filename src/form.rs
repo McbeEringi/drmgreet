@@ -61,6 +61,7 @@ pub(crate) struct Form {
     pub(crate) answer: String,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) notice: String,
+    pub(crate) new_notice_batch: bool,
     pub(crate) verifying: bool,
 }
 
@@ -92,12 +93,17 @@ impl Form {
             send(json!({"type":"cancel_session"}))?;
         }
         self.answer.clear();
-        self.notice.clear();
         Ok(())
     }
 
     pub(crate) fn add_notice(&mut self, notice: &str) {
-        if notice.is_empty() || notice == self.notice {
+        if notice.is_empty() {
+            return;
+        }
+        if std::mem::take(&mut self.new_notice_batch) {
+            self.notice.clear();
+        }
+        if notice == self.notice {
             return;
         }
         if !self.notice.is_empty() {

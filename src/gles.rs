@@ -168,8 +168,20 @@ impl Renderer {
         Ok(())
     }
 
-    pub(crate) fn swap(&mut self, focus_rect: [f32; 4]) -> io::Result<BufferObject<()>> {
-        self.painter.finish(self.current, focus_rect);
+    pub(crate) fn swap(
+        &mut self,
+        focus_rect: [f32; 4],
+        focus_radius: f32,
+        panel_rect: [f32; 4],
+        panel_radius: f32,
+    ) -> io::Result<BufferObject<()>> {
+        self.painter.finish(
+            self.current,
+            focus_rect,
+            focus_radius,
+            panel_rect,
+            panel_radius,
+        );
         egl::API
             .swap_buffers(self.egl.display, self.egl.windows[self.current])
             .map_err(io::Error::other)?;
@@ -331,6 +343,9 @@ pub(crate) struct Painter {
     composite: glow::Program,
     resolution: Option<glow::UniformLocation>,
     focus_rect: Option<glow::UniformLocation>,
+    focus_radius: Option<glow::UniformLocation>,
+    panel_rect: Option<glow::UniformLocation>,
+    panel_radius: Option<glow::UniformLocation>,
     atlas: glow::Texture,
     targets: Vec<UiTarget>,
     vao: glow::VertexArray,
@@ -350,6 +365,9 @@ impl Painter {
             let composite = composite_program(&gl, shader)?;
             let resolution = gl.get_uniform_location(composite, "resolution");
             let focus_rect = gl.get_uniform_location(composite, "focus_rect");
+            let focus_radius = gl.get_uniform_location(composite, "focus_radius");
+            let panel_rect = gl.get_uniform_location(composite, "panel_rect");
+            let panel_radius = gl.get_uniform_location(composite, "panel_radius");
             let atlas = gl.create_texture()?;
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(atlas));
@@ -381,6 +399,9 @@ impl Painter {
                 composite,
                 resolution,
                 focus_rect,
+                focus_radius,
+                panel_rect,
+                panel_radius,
                 atlas,
                 targets,
                 vao,
@@ -532,11 +553,19 @@ impl Painter {
         self.vertices.clear();
     }
 
-    fn finish(&mut self, index: usize, focus_rect: [f32; 4]) {
+    fn finish(
+        &mut self,
+        index: usize,
+        focus_rect: [f32; 4],
+        focus_radius: f32,
+        panel_rect: [f32; 4],
+        panel_radius: f32,
+    ) {
         self.flush();
         let target = &self.targets[index];
-        let [x, top, width, height] = focus_rect;
-        let focus_rect = [x, f32::from(target.size.1) - top - height, width, height];
+        let bottom_left = |[x, top, width, height]: [f32; 4]| {
+            [x, f32::from(target.size.1) - top - height, width, height]
+        };
         unsafe {
             self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             self.gl.bind_texture(glow::TEXTURE_2D, Some(target.texture));
@@ -552,7 +581,13 @@ impl Painter {
                 target.size.1.into(),
             );
             self.gl
-                .uniform_4_f32_slice(self.focus_rect.as_ref(), &focus_rect);
+                .uniform_4_f32_slice(self.focus_rect.as_ref(), &bottom_left(focus_rect));
+            self.gl
+                .uniform_1_f32(self.focus_radius.as_ref(), focus_radius);
+            self.gl
+                .uniform_4_f32_slice(self.panel_rect.as_ref(), &bottom_left(panel_rect));
+            self.gl
+                .uniform_1_f32(self.panel_radius.as_ref(), panel_radius);
             self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             // The legacy KMS page-flip path has no explicit input fence.
             self.gl.finish();
@@ -602,12 +637,13 @@ mod tests {
         egl.windows.push(surface);
         let mut painter = Painter::new(egl.activate(config)?, &[(32, 32)], None)?;
         painter.begin(0);
+        painter.element_bounds(2..20, 3..11, 1);
         painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 255, None);
-        painter.element_bounds(4..7, 5..8, 4);
+        painter.element_bounds(4..7, 5..8, 35);
         painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128], 128, None);
-        painter.element_bounds(8..10, 5..7, 4);
+        painter.element_bounds(8..10, 5..7, 35);
         painter.glyph('x', (12, 5), 2, &[255, 0, 0, 128], 0, None);
-        painter.element_bounds(12..14, 5..7, 5);
+        painter.element_bounds(12..14, 5..7, 44);
         painter.glyph('x', (17, 5), 2, &[255, 0, 0, 128], 255, None);
         painter.flush();
 
@@ -629,17 +665,17 @@ mod tests {
         };
         let pixel = |x: usize, y: usize| ((31 - y) * 32 + x) * 4;
         let mask = read_frame(&painter);
-        assert_eq!(&mask[pixel(4, 5)..][..2], &[255, 4]);
-        assert_eq!(&mask[pixel(5, 5)..][..2], &[0, 4]);
-        assert_eq!(&mask[pixel(6, 7)..][..2], &[0, 4]);
-        assert_eq!(&mask[pixel(7, 7)..][..2], &[0, 0]);
-        assert_eq!(&mask[pixel(5, 6)..][..2], &[128, 4]);
-        assert_eq!(&mask[pixel(8, 5)..][..2], &[128, 4]);
-        assert_eq!(&mask[pixel(9, 6)..][..2], &[64, 4]);
-        assert_eq!(&mask[pixel(12, 5)..][..2], &[0, 5]);
-        assert_eq!(&mask[pixel(17, 5)..][..2], &[255, 0]);
+        assert_eq!(&mask[pixel(4, 5)..][..2], &[255, 35]);
+        assert_eq!(&mask[pixel(5, 5)..][..2], &[0, 35]);
+        assert_eq!(&mask[pixel(6, 7)..][..2], &[0, 35]);
+        assert_eq!(&mask[pixel(7, 7)..][..2], &[0, 1]);
+        assert_eq!(&mask[pixel(5, 6)..][..2], &[128, 35]);
+        assert_eq!(&mask[pixel(8, 5)..][..2], &[128, 35]);
+        assert_eq!(&mask[pixel(9, 6)..][..2], &[64, 35]);
+        assert_eq!(&mask[pixel(12, 5)..][..2], &[0, 44]);
+        assert_eq!(&mask[pixel(17, 5)..][..2], &[255, 1]);
 
-        painter.finish(0, [0.0; 4]);
+        painter.finish(0, [0.0; 4], 6.0, [0.0; 4], 0.0);
         let rgba = read_frame(&painter);
         let red = |x, y| rgba[pixel(x, y)];
         assert_eq!(red(4, 5), 255);
@@ -650,14 +686,20 @@ mod tests {
         assert_eq!(red(17, 5), 0);
 
         // Recompose the same UI texture at another focus position without repainting it.
-        painter.finish(0, [1.0, 12.0, 25.0, 8.0]);
+        painter.finish(0, [1.0, 12.0, 25.0, 8.0], 6.0, [0.0; 4], 0.0);
         let frame = read_frame(&painter);
         assert_eq!(frame[pixel(10, 15)], 36);
         assert_eq!(frame[pixel(4, 5)], 255);
-        painter.finish(0, [1.0, 22.0, 25.0, 8.0]);
+        painter.finish(0, [1.0, 22.0, 25.0, 8.0], 6.0, [0.0; 4], 0.0);
         let frame = read_frame(&painter);
         assert_eq!(frame[pixel(10, 15)], 0);
         assert_eq!(frame[pixel(10, 25)], 36);
+        assert_eq!(frame[pixel(4, 5)], 255);
+
+        painter.finish(0, [0.0; 4], 0.0, [2.0, 3.0, 18.0, 8.0], 4.0);
+        let frame = read_frame(&painter);
+        assert_eq!(frame[pixel(2, 3)], 0);
+        assert_eq!(frame[pixel(17, 5)], 18);
         assert_eq!(frame[pixel(4, 5)], 255);
 
         Ok(())

@@ -3,7 +3,7 @@ use crate::gles::Renderer;
 use crate::{
     config::Settings,
     hotplug::Monitor,
-    layout::field_rect,
+    layout::FormLayout,
     text::{Canvas, Fonts, Target},
     vt::Vt,
     Result,
@@ -375,14 +375,15 @@ impl Display {
     pub(crate) fn draw(
         &mut self,
         focus: f32,
-        field_width: u16,
+        settings: &Settings,
         _redraw_ui: bool,
         mut paint: impl FnMut(&mut Canvas),
     ) -> io::Result<()> {
         let mut flips = Vec::new();
         for (index, state) in self.outputs.iter_mut().enumerate() {
             let (width, height) = state.output.mode.size();
-            let focus_rect = field_rect(width, height, focus, field_width);
+            let layout = FormLayout::new(width, height, settings);
+            let focus_rect = layout.field(focus);
             #[cfg(not(feature = "gles"))]
             let framebuffer = {
                 let _ = index;
@@ -390,7 +391,22 @@ impl Display {
                 let pitch = frame.buffer.pitch() as usize;
                 let mut mapping = self.card.map_dumb_buffer(&mut frame.buffer)?;
                 mapping.as_mut().fill(0);
-                crate::layout::paint_focus(mapping.as_mut(), pitch, height, focus_rect);
+                crate::layout::paint_rounded(
+                    mapping.as_mut(),
+                    pitch,
+                    height,
+                    layout.panel,
+                    layout.panel_radius,
+                    [28, 22, 18, 0],
+                );
+                crate::layout::paint_rounded(
+                    mapping.as_mut(),
+                    pitch,
+                    height,
+                    focus_rect,
+                    layout.field_radius,
+                    [61, 46, 36, 0],
+                );
                 paint(&mut Canvas {
                     target: Target::Pixels {
                         pixels: mapping.as_mut(),
@@ -418,7 +434,15 @@ impl Display {
                         fonts: &mut self.fonts,
                     });
                 }
-                let frame = register_scanout(&self.card, renderer.swap(focus_rect)?)?;
+                let frame = register_scanout(
+                    &self.card,
+                    renderer.swap(
+                        focus_rect,
+                        layout.field_radius,
+                        layout.panel,
+                        layout.panel_radius,
+                    )?,
+                )?;
                 let id = frame.id;
                 state.pending = Some(frame);
                 id

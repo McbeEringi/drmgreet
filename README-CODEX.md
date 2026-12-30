@@ -148,6 +148,10 @@ user = "greeter"
 | TOML key | Default and behavior |
 | --- | --- |
 | `field_width` | Maximum input field width in pixels. Defaults to `320`. Fields shrink on narrow outputs. |
+| `field_padding` | Vertical padding on each side of the field text. Defaults to `4`. |
+| `field_gap` | Gap between fields. Defaults to `4`. |
+| `field_radius` | Corner radius of the fields and focus highlight. Defaults to `6`. |
+| `panel_padding` | Padding around the field group inside the panel. Defaults to `8`. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
 | `greeting` | `Welcome back!` |
 | `show_startup_time` | `false`. Set to `true` to show the time until the first DRM drawing request completes. |
@@ -176,11 +180,11 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader draws the final frame from an `RG8` UI texture using four fullscreen vertices. It must sample `uniform sampler2D ui_texture` and can use `uniform vec2 resolution` for the current output size. Use `texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` to read a pixel without interpolating element IDs.
 
 - `R` is glyph coverage multiplied by brightness, from 0 to 1.
-- `G` encodes a byte. Decode it with `int(round(ui.g * 255.0))`. The byte is the element ID listed in `main.frag`. The tag fills the complete input field rectangle or, for other elements, the text bounding box including gaps between glyphs. Where boxes overlap, the last box supplies the tag.
+- Decode `G` with `int tag = int(round(ui.g * 255.0));`. The top five bits (`tag >> 3`) carry the element ID. The bottom three bits (`tag & 7`) identify rectangular regions. `0` is outside the panel, `1` is the panel between and around the fields, `2` is Session, `3` is User, and `4` is Password.
 
-Moving text can leave nonzero ink outside its field. To clip it at pixel boundaries in a custom shader, use `float ink = ui.g > 0.0 ? ui.r : 0.0;` after reading the RG8 texel.
+Use `float ink = (tag >> 3) != 0 ? ui.r : 0.0;` to clip glyphs that slide outside a field.
 
-The optional `uniform vec4 focus_rect` carries the animated focus panel as `x, y, width, height` in pixels from the bottom-left corner, matching `gl_FragCoord.xy`. The built-in shader draws a rounded focus panel and composites the grayscale text over it. Custom shaders can use `focus_rect` to draw their own focus indicator. It is used if the file is absent or the custom shader fails to load, compile, link, or provide the UI sampler. Existing background-only shaders need to sample the UI texture to serve as compositing shaders. The CPU renderer keeps its built-in appearance.
+The optional `uniform vec4 focus_rect` and `uniform vec4 panel_rect` carry `x, y, width, height` in pixels from the bottom-left corner. The optional `uniform float focus_radius` and `uniform float panel_radius` carry their corner radii in pixels. The panel radius adds the effective panel padding to the field radius. The built-in shader is used when the custom shader cannot load.
 
 drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user.
 
@@ -205,6 +209,6 @@ Three fields are stacked in the center of the display in this order: session, us
 
 - Use Up, Down, Tab, or Shift-Tab to move between fields. Ctrl-S jumps to the session field.
 - In the session and user fields, use Left and Right to cycle through the options. The new option slides in from one character cell on the side of the arrow you pressed. Press Enter to advance to the next field. You can also type the username directly.
-- You can start typing a masked password before selecting a user. With the user and session selected, press Enter in the password field to start authentication. Moving focus and typing alone never start a login attempt. Password editing remains available during verification, and the masked text dims while the request is pending. If verification fails, the draft is preserved, its normal brightness returns, and the error message appears below the fields. Press Enter to try again. In the password field, Esc clears the current draft if it is nonempty, including during verification. Press Esc with an empty password field to return to the user field and cancel any pending verification. Ctrl-C exits.
+- You can start typing a masked password before selecting a user. With the user and session selected, press Enter in the password field to start authentication. Moving focus and typing alone never start a login attempt. Password editing remains available during verification, and the masked text dims while the request is pending. If verification fails, the draft is preserved, its normal brightness returns, and the error message appears below the fields. Press Enter to try again. In the password field, Esc clears the current draft if it is nonempty, including during verification. Esc dismisses notices and keeps focus in the current field. Pending verification continues and the next notice appears when it arrives. Ctrl-C exits.
 
 drmgreet uses the Linux VT keymap for input and releases or reacquires DRM master when switching VTs. Verify physical display output and the handoff to Hyprland on a machine with an accessible DRM device.

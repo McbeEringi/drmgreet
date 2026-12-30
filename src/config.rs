@@ -14,6 +14,10 @@ pub(crate) struct Settings {
     pub(crate) default_session: String,
     pub(crate) font: String,
     pub(crate) field_width: NonZeroU16,
+    pub(crate) field_padding: u16,
+    pub(crate) field_gap: u16,
+    pub(crate) field_radius: u16,
+    pub(crate) panel_padding: u16,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
     pub(crate) animation: AnimationSettings,
 }
@@ -27,6 +31,10 @@ impl Default for Settings {
             default_session: "hyprland".into(),
             font: "monospace".into(),
             field_width: NonZeroU16::new(320).unwrap(),
+            field_padding: 4,
+            field_gap: 4,
+            field_radius: 6,
+            panel_padding: 8,
             session_dirs: None,
             animation: AnimationSettings::default(),
         }

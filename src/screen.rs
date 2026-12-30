@@ -2,7 +2,7 @@ use crate::{
     config::{AnimationSettings, Settings},
     display::Display,
     form::{Field, Form, Prompt, SelectionSlide},
-    layout::field_rect,
+    layout::{FormLayout, CELL_HEIGHT},
     sessions::Session,
     text::{Canvas, UiElement, CELL_WIDTH},
     Result,
@@ -193,13 +193,17 @@ fn line(out: &mut Canvas, text: &str, row: i32, height: u16, element: UiElement,
     if !(0..i32::from(height)).contains(&row) {
         return;
     }
+    line_at(out, text, out.baseline(row), element, brightness);
+}
+
+fn line_at(out: &mut Canvas, text: &str, baseline: i32, element: UiElement, brightness: u8) {
     let width = i32::from(out.width);
     let text = safe(text);
     let (visible, bounds) = out.measure(&text, width);
     let text_width = bounds.end - bounds.start;
     out.text(
         (width - text_width) / 2 - bounds.start,
-        out.baseline(row),
+        baseline,
         visible,
         element,
         brightness,
@@ -216,16 +220,23 @@ fn paint(
     alignment: &mut AlignmentFrame,
 ) {
     let height = out.rows();
-    let middle = i32::from(height) / 2;
-    line(
-        out,
-        &settings.greeting,
-        middle - 4,
-        height,
-        UiElement::Greeting,
-        255,
-    );
-    line(out, clock, middle - 3, height, UiElement::Clock, 255);
+    let layout = FormLayout::new(out.width, out.height, settings);
+    let cell = CELL_HEIGHT as i32;
+    let panel_top = layout.panel[1] as i32;
+    let panel_bottom = panel_top + layout.panel[3] as i32;
+    out.panel_bounds(layout.panel);
+    if panel_top >= cell {
+        line_at(out, clock, panel_top - 6, UiElement::Clock, 255);
+    }
+    if panel_top >= 2 * cell {
+        line_at(
+            out,
+            &settings.greeting,
+            panel_top - cell - 6,
+            UiElement::Greeting,
+            255,
+        );
+    }
     let (auth_label, auth_value) = match &form.prompt {
         Some(Prompt::Text { label, secret }) => {
             let label = if label.is_empty() {
@@ -261,10 +272,6 @@ fn paint(
         (Field::Password, auth_label, &auth_value),
     ];
     for (field, label, value) in rows {
-        let row = middle - 1 + field.row() as i32;
-        if !(0..i32::from(height)).contains(&row) {
-            continue;
-        }
         let content = if field == Field::Password && form.verifying {
             FieldContent::Verifying
         } else if value.is_empty() {
@@ -285,12 +292,8 @@ fn paint(
             Field::Password => UiElement::Password,
         };
         let text = safe(text);
-        let rect = field_rect(
-            out.width,
-            out.height,
-            field.row() as f32,
-            settings.field_width.get(),
-        );
+        let rect = layout.field(field.row() as f32);
+        let baseline = rect[1] as i32 + i32::from(settings.field_padding) + 18;
         let target = out.field_text_origin(&text, rect) as f32;
         let animation = alignment.fields[field.row()]
             .get_or_insert_with(|| FieldAnimation::new(content, target, &settings.animation));
@@ -298,7 +301,7 @@ fn paint(
             animation.update(content, target, alignment.now, &settings.animation);
         out.field_text(
             origin.round() as i32,
-            out.baseline(row),
+            baseline,
             &text,
             element,
             brightness,
@@ -307,16 +310,17 @@ fn paint(
     }
 
     let preview_banner = height >= 10 && preview;
-    let notice_end = height.saturating_sub(if preview_banner { 3 } else { 2 });
+    let notice_end = out.baseline(i32::from(height.saturating_sub(if preview_banner {
+        3
+    } else {
+        2
+    })));
     for (index, text) in form.notice.lines().enumerate() {
-        line(
-            out,
-            text,
-            middle + 3 + index as i32,
-            notice_end,
-            UiElement::Notice,
-            255,
-        );
+        let baseline = panel_bottom + 18 + index as i32 * cell;
+        if baseline >= notice_end {
+            break;
+        }
+        line_at(out, text, baseline, UiElement::Notice, 255);
     }
     if preview_banner {
         line(
@@ -393,7 +397,7 @@ impl<'a> Screen<'a> {
         let preview = self.preview;
         let clock = &self.clock;
         let mut present = |display: &mut Display, startup: Option<&str>, redraw_ui| {
-            display.draw(focus, settings.field_width.get(), redraw_ui, |out| {
+            display.draw(focus, settings, redraw_ui, |out| {
                 let fields = self.alignment.entry(out.width).or_default();
                 let mut alignment = AlignmentFrame { fields, now };
                 paint(
@@ -682,8 +686,8 @@ mod tests {
     #[ignore = "requires a system Fontconfig installation and a font"]
     fn centers_glyph_ink_and_clips_text_to_the_field() -> Result<()> {
         let width = 801u16;
-        let height = 48u16;
-        let field_width = Settings::default().field_width.get();
+        let height = 160u16;
+        let settings = Settings::default();
         let pitch = usize::from(width) * 4;
         let mut pixels = vec![0; pitch * usize::from(height)];
         let mut fonts = Fonts::load("monospace")?;
@@ -698,9 +702,16 @@ mod tests {
                 height,
                 fonts: &mut fonts,
             };
-            let rect = field_rect(width, height, 0.0, field_width);
+            let rect = FormLayout::new(width, height, &settings).field(0.0);
             let origin = canvas.field_text_origin(text, rect);
-            canvas.field_text(origin, canvas.baseline(0), text, UiElement::User, 255, rect);
+            canvas.field_text(
+                origin,
+                rect[1] as i32 + i32::from(settings.field_padding) + 18,
+                text,
+                UiElement::User,
+                255,
+                rect,
+            );
             let mut columns = (0..width).filter(|&x| {
                 pixels
                     .chunks_exact(pitch)
@@ -716,7 +727,7 @@ mod tests {
         render("Odd");
         render("Even");
         let span = render(&"W".repeat(50));
-        let [left, _, width, _] = field_rect(width, height, 0.0, field_width);
+        let [left, _, width, _] = FormLayout::new(width, height, &settings).field(0.0);
         assert!(span.start as f32 >= left);
         assert!((span.end as f32) < left + width);
         Ok(())
@@ -743,6 +754,7 @@ mod tests {
             answer: "test".into(),
             prompt: None,
             notice: String::new(),
+            new_notice_batch: false,
             verifying: false,
         };
         let sessions = crate::sessions::load(true, None);
