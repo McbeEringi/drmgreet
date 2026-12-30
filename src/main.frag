@@ -40,9 +40,9 @@ void main() {
     vec3 diffuse = vec3(0);
 
     // background
+    // diffuse = vec3(pixel/resolution, sin(time)*.5+.5);
     vec4 img = cover(pixel);
     diffuse = mix(diffuse, img.rgb, img.a);
-    // diffuse = vec3(pixel/resolution, sin(time)*.5+.5);
 
     // panel
     diffuse = mix(diffuse, vec3(.1), (tag >> 4)!=0?.8:0.);
