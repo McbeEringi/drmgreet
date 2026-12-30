@@ -4,7 +4,7 @@ drmgreet renders directly to DRM/KMS on a Linux virtual console using OpenGL ES 
 
 The greeter displays the same form on each usable output of the selected DRM card, centered at each output’s resolution. It updates the outputs on DRM hotplug events and checks them again when its VT becomes active.
 
-The default bottom-left panel displays the startup time with `text cmd="echo Startup: $STARTUP_TIME" update=0`. Remove that entry to hide it.
+The default bottom-left panel displays the startup time with `text cmd="echo Startup: $STARTUP_TIME ms" update=0`. Remove that entry to hide it.
 
 ## Build
 
@@ -168,11 +168,11 @@ panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
 }
 
 panel position="bottom left" width=180 {
-    text cmd="echo Startup: $STARTUP_TIME" update=0
+    text cmd="echo Startup: $STARTUP_TIME ms" update=0
 }
 ```
 
-A `notice` entry reserves one line when empty and fades in new messages. Esc clears it immediately. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame, including the unit as in `25 ms`. The older `startup-time` entry is an alias for the `text` entry above.
+A `notice` entry reserves one line when empty and fades in new messages. Esc clears it immediately. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame as an integer number of milliseconds. The older `startup-time` entry is an alias for the `text` entry above.
 
 Animation durations are set in milliseconds. Use `0` to disable an individual animation.
 

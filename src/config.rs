@@ -105,7 +105,7 @@ pub(crate) struct TextSettings {
 impl TextSettings {
     fn startup_time() -> Self {
         Self {
-            cmd: "echo Startup: $STARTUP_TIME".into(),
+            cmd: "echo Startup: $STARTUP_TIME ms".into(),
             update: 0,
         }
     }
@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn template_includes_optional_fields_and_keeps_other_defaults() -> Result<()> {
         let generated = Settings::default_config_kdl()?;
-        assert!(generated.contains("text cmd=\"echo Startup: $STARTUP_TIME\" update=0"));
+        assert!(generated.contains("text cmd=\"echo Startup: $STARTUP_TIME ms\" update=0"));
         let mut template = Settings::parse(&generated)?;
         assert!(template.session_dirs.take().is_some());
         assert_eq!(template, Settings::default());

@@ -118,17 +118,17 @@ mod tests {
     #[test]
     fn reads_multiple_lines_and_runs_once_when_update_is_zero() {
         let settings = TextSettings {
-            cmd: "printf '%s\\n' 'Welcome back!'; echo Startup: $STARTUP_TIME".into(),
+            cmd: "printf '%s\\n' 'Welcome back!'; echo Startup: $STARTUP_TIME ms".into(),
             update: 0,
         };
         let mut greeting = TextOutput::default();
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !greeting.update(&settings, "25 ms") {
+        while !greeting.update(&settings, "25") {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(greeting.text, "Welcome back!\nStartup: 25 ms");
-        assert!(!greeting.update(&settings, "25 ms"));
+        assert!(!greeting.update(&settings, "25"));
         assert!(greeting.running.is_none());
     }
 }

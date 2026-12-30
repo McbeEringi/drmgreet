@@ -373,7 +373,7 @@ impl<'a> Screen<'a> {
             },
         )?;
         if self.startup_time.is_none() && self.display.has_outputs() {
-            self.startup_time = Some(format!("{} ms", self.started.elapsed().as_millis()));
+            self.startup_time = Some(self.started.elapsed().as_millis().to_string());
         }
         Ok(())
     }
