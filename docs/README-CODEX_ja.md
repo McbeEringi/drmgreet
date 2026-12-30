@@ -174,7 +174,7 @@ user = "greeter"
 display-padding 16
 
 panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
-    notice placeholder="Welcome back!"
+    notice placeholder="Welcome back!" verifying="..."
     text template="${date:%F %R}"
     separator
     session
@@ -191,7 +191,7 @@ panel position="top left" align=left {
 // }
 ```
 
-`notice` は空でも1行分の領域を確保します。`placeholder="Welcome back!"` を指定すると、通知がないときにその文言を表示します。通知の切り替えと、Esc でプレースホルダーに戻るときはクロスフェードします。各 `text` コマンドは最初の DRM 描画後に実行されます。環境変数 `STARTUP_TIME` はプロセス開始からその描画が完了するまでの時間を、単位を含まないミリ秒の整数で渡します。旧 `startup-time` は上の `text` と同じ動作です。
+`notice` は空でも1行分の領域を確保します。`placeholder="Welcome back!"` を指定すると、通知がないときにその文言を表示します。`verifying="..."` は認証応答を待っている間に、その試行の通知がまだなければ表示する文言です。省略時はプレースホルダーを使います。通知の切り替えと、Esc でプレースホルダーに戻るときはクロスフェードします。各 `text` コマンドは最初の DRM 描画後に実行されます。環境変数 `STARTUP_TIME` はプロセス開始からその描画が完了するまでの時間を、単位を含まないミリ秒の整数で渡します。旧 `startup-time` は上の `text` と同じ動作です。
 
 `${log}` はシェーダーのコンパイル・リンク失敗や背景画像の読み込み失敗など、動作を継続できる診断を表示します。`text template="${log}"` はログが空のときに領域を取らず、その entry だけのパネルも表示されません。
 

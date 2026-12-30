@@ -135,21 +135,20 @@ pub(crate) enum Content<'a> {
 }
 
 pub(crate) struct Notice<'a> {
-    layers: &'a [(&'a str, u8)],
+    layers: &'a [(Option<&'a str>, u8)],
     placeholder: &'a str,
+    verifying: Option<&'a str>,
 }
 
 impl<'a> Notice<'a> {
     pub(crate) fn layers(&self) -> impl Iterator<Item = (&'a str, u8)> + '_ {
         self.layers.iter().map(|&(text, opacity)| {
-            (
-                if text.is_empty() {
-                    self.placeholder
-                } else {
-                    text
-                },
-                opacity,
-            )
+            let text = match text {
+                None => self.verifying.unwrap_or(self.placeholder),
+                Some("") => self.placeholder,
+                Some(text) => text,
+            };
+            (text, opacity)
         })
     }
 }
@@ -178,7 +177,7 @@ impl<'a> Layout<'a> {
         size: (u16, u16),
         settings: &'a Settings,
         text: impl Fn(u8) -> &'a str,
-        notice: &'a [(&'a str, u8)],
+        notice: &'a [(Option<&'a str>, u8)],
         fields: [(&str, &str); 3],
         mut measure: impl FnMut(&str, i32) -> (usize, i32),
     ) -> Self {
@@ -193,9 +192,13 @@ impl<'a> Layout<'a> {
                 let id = tag(number, (index + 1) as u8);
                 let content = match entry {
                     Entry::Text(_, wrap) => Content::Text(text(id), *wrap),
-                    Entry::Notice { placeholder } => Content::Notice(Notice {
+                    Entry::Notice {
+                        placeholder,
+                        verifying,
+                    } => Content::Notice(Notice {
                         layers: notice,
                         placeholder,
+                        verifying: verifying.as_deref(),
                     }),
                     Entry::Separator(thickness) => Content::Separator(*thickness),
                     field => Content::Field(field.field().expect("field entry")),
@@ -514,8 +517,8 @@ mod tests {
                 |line, _| (line.len(), 0),
             )
         };
-        let blank = build(&[("", 255)], "");
-        let with_notice = build(&[("Preview mode", 255)], "Shader failed");
+        let blank = build(&[(Some(""), 255)], "");
+        let with_notice = build(&[(Some("Preview mode"), 255)], "Shader failed");
         let empty_entry = &blank.panels[0].entries[0];
         let notice_entry = &with_notice.panels[0].entries[0];
         assert_eq!(empty_entry.tag, 0x11);
@@ -527,6 +530,11 @@ mod tests {
             [("Welcome back!", 255)]
         );
         assert_eq!(empty_entry.shape.rect, notice_entry.shape.rect);
+        let verifying = build(&[(None, 255)], "");
+        let Content::Notice(ref notice) = verifying.panels[0].entries[0].content else {
+            panic!("expected the verification notice");
+        };
+        assert_eq!(notice.layers().collect::<Vec<_>>(), [("...", 255)]);
         assert_eq!(blank.panels.len(), 1);
         let log = &with_notice.panels[1];
         assert_eq!(log.entries[0].tag, 0x21);
@@ -691,7 +699,7 @@ panel position="right bottom" width=300 margin=8 {
             (800, 600),
             &config,
             text,
-            &[("Preview mode", 255)],
+            &[(Some("Preview mode"), 255)],
             [("", ""); 3],
             |line, _| (line.len(), 0),
         );

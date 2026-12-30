@@ -174,7 +174,7 @@ Use a `panel` block for each panel and list its entries inside in display order.
 display-padding 16
 
 panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
-    notice placeholder="Welcome back!"
+    notice placeholder="Welcome back!" verifying="..."
     text template="${date:%F %R}"
     separator
     session
@@ -191,7 +191,7 @@ panel position="top left" align=left {
 // }
 ```
 
-A `notice` entry reserves one line when empty. Set `placeholder="Welcome back!"` to show a message while no notice is active. Notice changes crossfade, including the return to the placeholder on Esc. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame as an integer number of milliseconds. The older `startup-time` entry is an alias for the `text` entry above.
+A `notice` entry reserves one line when empty. Set `placeholder="Welcome back!"` to show a message while no notice is active. Set `verifying="..."` to show text while an authentication reply is pending and there is no notice from that attempt. If omitted, the placeholder is used. Notice changes crossfade, including the return to the placeholder on Esc. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame as an integer number of milliseconds. The older `startup-time` entry is an alias for the `text` entry above.
 
 `${log}` shows recoverable diagnostics such as shader compilation and link failures or background image errors. An empty `text template="${log}"` takes no space, and its panel is hidden if it has no other visible entries.
 

@@ -103,51 +103,62 @@ impl Animation {
 }
 
 struct NoticeFade {
-    target: String,
-    layers: Vec<(String, f32)>,
+    // None is the verification layer. An empty message is the placeholder layer.
+    target: Option<String>,
+    layers: Vec<(Option<String>, f32)>,
     animation: Animation,
 }
 
 impl NoticeFade {
     fn new(duration: Duration) -> Self {
         Self {
-            target: String::new(),
-            layers: vec![(String::new(), 1.0)],
+            target: Some(String::new()),
+            layers: vec![(Some(String::new()), 1.0)],
             animation: Animation::new(1.0, duration),
         }
     }
 
-    fn opacity(&self, text: &str, from: f32, progress: f32) -> f32 {
-        let target = if text == self.target { 1.0 } else { 0.0 };
+    fn opacity(&self, text: Option<&str>, from: f32, progress: f32) -> f32 {
+        let target = if text == self.target.as_deref() {
+            1.0
+        } else {
+            0.0
+        };
         from + (target - from) * progress
     }
 
-    fn visible(&self, now: Instant) -> impl Iterator<Item = (&str, u8)> {
+    fn visible(&self, now: Instant) -> impl Iterator<Item = (Option<&str>, u8)> {
         let progress = self.animation.position(now);
         self.layers.iter().filter_map(move |(text, from)| {
-            let opacity = (self.opacity(text, *from, progress) * 255.0).round() as u8;
+            let opacity = (self.opacity(text.as_deref(), *from, progress) * 255.0).round() as u8;
             // Keep the incoming text in the layout even at the start of its fade.
-            (opacity != 0 || *text == self.target).then_some((text.as_str(), opacity))
+            (opacity != 0 || text.as_deref() == self.target.as_deref())
+                .then_some((text.as_deref(), opacity))
         })
     }
 
-    fn update(&mut self, text: &str, now: Instant) -> bool {
-        let changed = self.target != text;
+    fn update(&mut self, text: Option<&str>, now: Instant) -> bool {
+        let changed = self.target.as_deref() != text;
         if changed {
             self.layers = self
                 .visible(now)
                 .filter(|(_, opacity)| *opacity != 0)
-                .map(|(text, opacity)| (text.to_owned(), f32::from(opacity) / 255.0))
+                .map(|(text, opacity)| (text.map(str::to_owned), f32::from(opacity) / 255.0))
                 .collect();
-            self.target = text.to_owned();
-            if !self.layers.iter().any(|(layer, _)| layer == text) {
-                self.layers.push((text.to_owned(), 0.0));
+            self.target = text.map(str::to_owned);
+            if !self
+                .layers
+                .iter()
+                .any(|(layer, _)| layer.as_deref() == text)
+            {
+                self.layers.push((self.target.clone(), 0.0));
             }
             self.animation = Animation::new(0.0, self.animation.duration);
         }
         let (_, redraw) = self.animation.update(1.0, now);
         if redraw && !self.animation.running() {
-            self.layers.retain(|(text, _)| *text == self.target);
+            self.layers
+                .retain(|(text, _)| text.as_deref() == self.target.as_deref());
         }
         changed || redraw
     }
@@ -485,7 +496,12 @@ impl<'a> Screen<'a> {
                 continue;
             }
             let frame_start = Instant::now();
-            redraw |= self.notice.update(&form.notice, frame_start);
+            let notice = if form.verifying && (form.new_notice_batch || form.notice.is_empty()) {
+                None
+            } else {
+                Some(form.notice.as_str())
+            };
+            redraw |= self.notice.update(notice, frame_start);
             let target = form.focus.row() as f32;
             let duration = Duration::from_millis(self.settings.animation.focus_ms.into());
             let animation = self
@@ -546,17 +562,35 @@ mod tests {
         let now = Instant::now();
         let duration = Duration::from_millis(120);
         let mut notice = NoticeFade::new(duration);
-        assert_eq!(notice.visible(now).collect::<Vec<_>>(), [("", 255)]);
-        notice.update("Error", now);
+        assert_eq!(notice.visible(now).collect::<Vec<_>>(), [(Some(""), 255)]);
+        notice.update(Some("Error"), now);
         assert_eq!(
             notice.visible(now + duration / 2).collect::<Vec<_>>(),
-            [("", 128), ("Error", 128)]
+            [(Some(""), 128), (Some("Error"), 128)]
         );
         let cleared = now + duration;
-        notice.update("", cleared);
+        notice.update(Some(""), cleared);
         assert_eq!(
             notice.visible(cleared + duration / 2).collect::<Vec<_>>(),
-            [("Error", 128), ("", 128)]
+            [(Some("Error"), 128), (Some(""), 128)]
+        );
+    }
+
+    #[test]
+    fn verification_layer_crossfades_into_an_authentication_notice() {
+        let now = Instant::now();
+        let duration = Duration::from_millis(120);
+        let mut notice = NoticeFade::new(duration);
+        assert!(notice.update(None, now));
+        assert_eq!(
+            notice.visible(now + duration / 2).collect::<Vec<_>>(),
+            [(Some(""), 128), (None, 128)]
+        );
+        let reply = now + duration;
+        assert!(notice.update(Some("Incorrect password"), reply));
+        assert_eq!(
+            notice.visible(reply + duration / 2).collect::<Vec<_>>(),
+            [(None, 128), (Some("Incorrect password"), 128)]
         );
     }
 
@@ -568,24 +602,26 @@ mod tests {
         let visible = |notice: &NoticeFade, now| {
             notice
                 .visible(now)
-                .filter(|(text, _)| !text.is_empty())
-                .map(|(text, opacity)| (text.to_owned(), opacity))
+                .filter_map(|(text, opacity)| {
+                    text.filter(|text| !text.is_empty())
+                        .map(|text| (text.to_owned(), opacity))
+                })
                 .collect::<Vec<_>>()
         };
-        assert!(notice.update("Preview", now));
+        assert!(notice.update(Some("Preview"), now));
         let change = now + duration;
-        assert!(notice.update("Incorrect password", change));
+        assert!(notice.update(Some("Incorrect password"), change));
         let midway = change + duration / 2;
         assert_eq!(
             visible(&notice, midway),
             [("Preview".into(), 128), ("Incorrect password".into(), 128)]
         );
-        assert!(notice.update("", midway));
+        assert!(notice.update(Some(""), midway));
         assert_eq!(
             visible(&notice, midway + duration / 2),
             [("Preview".into(), 64), ("Incorrect password".into(), 64)]
         );
-        assert!(notice.update("", midway + duration));
+        assert!(notice.update(Some(""), midway + duration));
         assert!(visible(&notice, midway + duration).is_empty());
         assert!(!notice.animation.running());
     }
@@ -865,7 +901,7 @@ mod tests {
                             ""
                         }
                     },
-                    &[(&form.notice, 255)],
+                    &[(Some(form.notice.as_str()), 255)],
                     [("", ""); 3],
                     |line, _| (line.len(), 0),
                 ),

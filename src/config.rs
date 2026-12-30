@@ -86,7 +86,10 @@ pub(crate) enum Entry {
     Session,
     User,
     Password,
-    Notice { placeholder: String },
+    Notice {
+        placeholder: String,
+        verifying: Option<String>,
+    },
     Separator(u16),
 }
 
@@ -245,13 +248,18 @@ impl Entry {
                 return Err(invalid(node, "notice without child nodes"));
             }
             let mut placeholder = String::new();
+            let mut verifying = None;
             for (key, value) in properties(node, node.entries())? {
-                if key != "placeholder" {
-                    return Err(format!("notice: unknown property {key}").into());
+                match key {
+                    "placeholder" => placeholder = string(node, value)?,
+                    "verifying" => verifying = Some(string(node, value)?),
+                    _ => return Err(format!("notice: unknown property {key}").into()),
                 }
-                placeholder = string(node, value)?;
             }
-            return Ok(Self::Notice { placeholder });
+            return Ok(Self::Notice {
+                placeholder,
+                verifying,
+            });
         }
         if node.name().value() == "separator" {
             if node.children().is_some() {
