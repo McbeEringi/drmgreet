@@ -218,9 +218,13 @@ impl Canvas<'_> {
 
     pub(crate) fn panel_bounds(&mut self, _rect: [f32; 4]) {
         #[cfg(feature = "gles")]
-        if let Target::Gles(painter) = &mut self.target {
-            let [x, y, width, height] = _rect.map(|value| value as i32);
-            painter.element_bounds(x..x + width, y..y + height, 1);
+        match &mut self.target {
+            Target::Gles(painter) => {
+                let [x, y, width, height] = _rect.map(|value| value as i32);
+                painter.element_bounds(x..x + width, y..y + height, 1);
+            }
+            #[cfg(test)]
+            Target::Pixels { .. } => {}
         }
     }
 

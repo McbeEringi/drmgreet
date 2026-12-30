@@ -48,7 +48,7 @@ Fontconfig で選べるフォントが少なくとも１つ必要です。ゲス
 make test-qemu
 ```
 
-既定では 2D virtio-vga 上で Mesa のソフトウェア GLES を使います。CPU 描画を試す場合は `make test-qemu GREETER_QEMU_RENDERER=cpu` を実行します。
+QEMU ゲストは 2D virtio-vga 上で Mesa のソフトウェア GLES を使います。
 
 GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示されます。矢印キーで候補や欄を変え、パスワード入力に合わせて `*` が増えることを確認できます。デモ用パスワードは `demo` です。終了後に Enter でプレビューを再実行でき、ウィンドウを閉じると VM が終了します。
 

@@ -48,7 +48,7 @@ At least one font must be available through Fontconfig. The guest uses the insta
 make test-qemu
 ```
 
-The default uses Mesa software GLES with a 2D virtio-vga device. To try CPU rendering, run `make test-qemu GREETER_QEMU_RENDERER=cpu`.
+The QEMU guest uses Mesa software GLES with a 2D virtio-vga device.
 
 The DRM preview appears on the guest's VT1 in a GTK window. Use the arrow keys to change fields or cycle through options. Each character typed in the password field adds an asterisk. The demo password is `demo`. After exiting the preview, press Enter to run it again. Close the window to stop the VM.
 
