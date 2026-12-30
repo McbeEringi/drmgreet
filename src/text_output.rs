@@ -1,4 +1,4 @@
-use crate::config::GreetingSettings;
+use crate::config::TextSettings;
 use std::{
     io::{self, Read},
     os::{fd::AsRawFd, unix::process::CommandExt},
@@ -10,7 +10,7 @@ const OUTPUT_LIMIT: usize = 16 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
-pub(crate) struct Greeting {
+pub(crate) struct TextOutput {
     pub(crate) text: String,
     last_run: Option<Instant>,
     running: Option<Running>,
@@ -83,8 +83,8 @@ impl Running {
     }
 }
 
-impl Greeting {
-    pub(crate) fn update(&mut self, settings: &GreetingSettings) -> bool {
+impl TextOutput {
+    pub(crate) fn update(&mut self, settings: &TextSettings) -> bool {
         let now = Instant::now();
         if let Some(running) = &mut self.running {
             match running.poll() {
@@ -116,11 +116,11 @@ mod tests {
 
     #[test]
     fn reads_multiple_lines_and_runs_once_when_update_is_zero() {
-        let settings = GreetingSettings {
+        let settings = TextSettings {
             cmd: "printf '%s\\n' 'Welcome back!' 'second line'".into(),
             update: 0,
         };
-        let mut greeting = Greeting::default();
+        let mut greeting = TextOutput::default();
         let deadline = Instant::now() + Duration::from_secs(2);
         while !greeting.update(&settings) {
             assert!(Instant::now() < deadline);

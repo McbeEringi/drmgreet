@@ -4,7 +4,6 @@ mod font_match;
 mod form;
 #[cfg(feature = "gles")]
 mod gles;
-mod greeting;
 mod hotplug;
 mod ipc;
 mod layout;
@@ -13,6 +12,7 @@ mod screen;
 mod sessions;
 mod state;
 mod text;
+mod text_output;
 mod vt;
 
 use config::Settings;

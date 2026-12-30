@@ -172,16 +172,8 @@ impl Renderer {
         &mut self,
         focus_rect: [f32; 4],
         focus_radius: f32,
-        panel_rect: [f32; 4],
-        panel_radius: f32,
     ) -> io::Result<BufferObject<()>> {
-        self.painter.finish(
-            self.current,
-            focus_rect,
-            focus_radius,
-            panel_rect,
-            panel_radius,
-        );
+        self.painter.finish(self.current, focus_rect, focus_radius);
         egl::API
             .swap_buffers(self.egl.display, self.egl.windows[self.current])
             .map_err(io::Error::other)?;
@@ -344,8 +336,6 @@ pub(crate) struct Painter {
     resolution: Option<glow::UniformLocation>,
     focus_rect: Option<glow::UniformLocation>,
     focus_radius: Option<glow::UniformLocation>,
-    panel_rect: Option<glow::UniformLocation>,
-    panel_radius: Option<glow::UniformLocation>,
     atlas: glow::Texture,
     targets: Vec<UiTarget>,
     vao: glow::VertexArray,
@@ -366,8 +356,6 @@ impl Painter {
             let resolution = gl.get_uniform_location(composite, "resolution");
             let focus_rect = gl.get_uniform_location(composite, "focus_rect");
             let focus_radius = gl.get_uniform_location(composite, "focus_radius");
-            let panel_rect = gl.get_uniform_location(composite, "panel_rect");
-            let panel_radius = gl.get_uniform_location(composite, "panel_radius");
             let atlas = gl.create_texture()?;
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(atlas));
@@ -400,8 +388,6 @@ impl Painter {
                 resolution,
                 focus_rect,
                 focus_radius,
-                panel_rect,
-                panel_radius,
                 atlas,
                 targets,
                 vao,
@@ -440,9 +426,9 @@ impl Painter {
         if left >= right || top >= bottom {
             return;
         }
-        // Fill only the ID channel. Queued glyphs independently write coverage to R.
+        // A foreground region replaces the coverage and ID below it.
         unsafe {
-            self.gl.color_mask(false, true, false, false);
+            self.gl.color_mask(true, true, false, false);
             self.gl.enable(glow::SCISSOR_TEST);
             self.gl
                 .scissor(left, height - bottom, right - left, bottom - top);
@@ -460,16 +446,24 @@ impl Painter {
         width: usize,
         pixels: &[u8],
         brightness: u8,
-        clip_y: Option<&Range<i32>>,
+        clip: Option<&(Range<i32>, Range<i32>)>,
     ) {
         if width == 0 || pixels.is_empty() {
             return;
         }
         let (w, h) = (width as i32, (pixels.len() / width) as i32);
         let (x, y) = position;
-        let (top, bottom) = clip_y.map_or((y, y + h), |ys| (y.max(ys.start), (y + h).min(ys.end)));
+        let (left, top, right, bottom) = clip.map_or((x, y, x + w, y + h), |(xs, ys)| {
+            (
+                x.max(xs.start),
+                y.max(ys.start),
+                (x + w).min(xs.end),
+                (y + h).min(ys.end),
+            )
+        });
         if w > ATLAS_SIZE
             || h > ATLAS_SIZE
+            || left >= right
             || top >= bottom
             || x + w <= 0
             || x >= i32::from(self.size.0)
@@ -510,19 +504,19 @@ impl Painter {
             (x, y)
         };
         let (l, r) = (
-            2. * x as f32 / f32::from(self.size.0) - 1.,
-            2. * (x + w) as f32 / f32::from(self.size.0) - 1.,
+            2. * left as f32 / f32::from(self.size.0) - 1.,
+            2. * right as f32 / f32::from(self.size.0) - 1.,
         );
         let (t, b) = (
             1. - 2. * top as f32 / f32::from(self.size.1),
             1. - 2. * bottom as f32 / f32::from(self.size.1),
         );
         let (u, v) = (
-            tx as f32 / ATLAS_SIZE as f32,
+            (tx + left - x) as f32 / ATLAS_SIZE as f32,
             (ty + top - y) as f32 / ATLAS_SIZE as f32,
         );
         let (u2, v2) = (
-            (tx + w) as f32 / ATLAS_SIZE as f32,
+            (tx + right - x) as f32 / ATLAS_SIZE as f32,
             (ty + bottom - y) as f32 / ATLAS_SIZE as f32,
         );
         let brightness = f32::from(brightness) / 255.;
@@ -540,7 +534,7 @@ impl Painter {
         }
     }
 
-    fn flush(&mut self) {
+    pub(crate) fn flush(&mut self) {
         if self.vertices.is_empty() {
             return;
         }
@@ -553,14 +547,7 @@ impl Painter {
         self.vertices.clear();
     }
 
-    fn finish(
-        &mut self,
-        index: usize,
-        focus_rect: [f32; 4],
-        focus_radius: f32,
-        panel_rect: [f32; 4],
-        panel_radius: f32,
-    ) {
+    fn finish(&mut self, index: usize, focus_rect: [f32; 4], focus_radius: f32) {
         self.flush();
         let target = &self.targets[index];
         let bottom_left = |[x, top, width, height]: [f32; 4]| {
@@ -584,10 +571,6 @@ impl Painter {
                 .uniform_4_f32_slice(self.focus_rect.as_ref(), &bottom_left(focus_rect));
             self.gl
                 .uniform_1_f32(self.focus_radius.as_ref(), focus_radius);
-            self.gl
-                .uniform_4_f32_slice(self.panel_rect.as_ref(), &bottom_left(panel_rect));
-            self.gl
-                .uniform_1_f32(self.panel_radius.as_ref(), panel_radius);
             self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             // The legacy KMS page-flip path has no explicit input fence.
             self.gl.finish();
@@ -637,13 +620,13 @@ mod tests {
         egl.windows.push(surface);
         let mut painter = Painter::new(egl.activate(config)?, &[(32, 32)], None)?;
         painter.begin(0);
-        painter.element_bounds(2..20, 3..11, 128);
+        painter.element_bounds(2..20, 3..11, 16);
+        painter.element_bounds(4..10, 5..8, 17);
+        painter.element_bounds(7..8, 7..8, 16);
+        painter.element_bounds(12..14, 5..7, 33);
         painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 255, None);
-        painter.element_bounds(4..7, 5..8, 131);
         painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128], 128, None);
-        painter.element_bounds(8..10, 5..7, 131);
         painter.glyph('x', (12, 5), 2, &[255, 0, 0, 128], 0, None);
-        painter.element_bounds(12..14, 5..7, 132);
         painter.glyph('x', (17, 5), 2, &[255, 0, 0, 128], 255, None);
         painter.flush();
 
@@ -665,41 +648,35 @@ mod tests {
         };
         let pixel = |x: usize, y: usize| ((31 - y) * 32 + x) * 4;
         let mask = read_frame(&painter);
-        assert_eq!(&mask[pixel(4, 5)..][..2], &[255, 131]);
-        assert_eq!(&mask[pixel(5, 5)..][..2], &[0, 131]);
-        assert_eq!(&mask[pixel(6, 7)..][..2], &[0, 131]);
-        assert_eq!(&mask[pixel(7, 7)..][..2], &[0, 128]);
-        assert_eq!(&mask[pixel(5, 6)..][..2], &[128, 131]);
-        assert_eq!(&mask[pixel(8, 5)..][..2], &[128, 131]);
-        assert_eq!(&mask[pixel(9, 6)..][..2], &[64, 131]);
-        assert_eq!(&mask[pixel(12, 5)..][..2], &[0, 132]);
-        assert_eq!(&mask[pixel(17, 5)..][..2], &[255, 128]);
+        assert_eq!(&mask[pixel(4, 5)..][..2], &[255, 17]);
+        assert_eq!(&mask[pixel(5, 5)..][..2], &[0, 17]);
+        assert_eq!(&mask[pixel(6, 7)..][..2], &[0, 17]);
+        assert_eq!(&mask[pixel(7, 7)..][..2], &[0, 16]);
+        assert_eq!(&mask[pixel(5, 6)..][..2], &[128, 17]);
+        assert_eq!(&mask[pixel(8, 5)..][..2], &[128, 17]);
+        assert_eq!(&mask[pixel(9, 6)..][..2], &[64, 17]);
+        assert_eq!(&mask[pixel(12, 5)..][..2], &[0, 33]);
+        assert_eq!(&mask[pixel(17, 5)..][..2], &[255, 16]);
 
-        painter.finish(0, [0.0; 4], 6.0, [0.0; 4], 0.0);
+        painter.finish(0, [0.0; 4], 6.0);
         let rgba = read_frame(&painter);
         let red = |x, y| rgba[pixel(x, y)];
         assert_eq!(red(4, 5), 255);
-        assert_eq!(red(5, 5), 0);
-        assert!((127..=129).contains(&red(5, 6)));
-        assert!((127..=129).contains(&red(8, 5)));
-        assert_eq!(red(3, 5), 0);
-        assert_eq!(red(17, 5), 0);
+        assert_eq!(red(5, 5), 18);
+        assert!((136..=138).contains(&red(5, 6)));
+        assert!((136..=138).contains(&red(8, 5)));
+        assert_eq!(red(3, 5), 18);
+        assert_eq!(red(17, 5), 18);
 
         // Recompose the same UI texture at another focus position without repainting it.
-        painter.finish(0, [1.0, 12.0, 25.0, 8.0], 6.0, [0.0; 4], 0.0);
+        painter.finish(0, [1.0, 12.0, 25.0, 8.0], 6.0);
         let frame = read_frame(&painter);
         assert_eq!(frame[pixel(10, 15)], 36);
         assert_eq!(frame[pixel(4, 5)], 255);
-        painter.finish(0, [1.0, 22.0, 25.0, 8.0], 6.0, [0.0; 4], 0.0);
+        painter.finish(0, [1.0, 22.0, 25.0, 8.0], 6.0);
         let frame = read_frame(&painter);
         assert_eq!(frame[pixel(10, 15)], 0);
         assert_eq!(frame[pixel(10, 25)], 36);
-        assert_eq!(frame[pixel(4, 5)], 255);
-
-        painter.finish(0, [0.0; 4], 0.0, [2.0, 3.0, 18.0, 8.0], 4.0);
-        let frame = read_frame(&painter);
-        assert_eq!(frame[pixel(2, 3)], 0);
-        assert_eq!(frame[pixel(17, 5)], 18);
         assert_eq!(frame[pixel(4, 5)], 255);
 
         Ok(())

@@ -1,54 +1,330 @@
+use crate::{
+    config::{PanelSettings, Settings, NOTICE_PANEL, STARTUP_PANEL},
+    form::Field,
+};
+
 pub(crate) const CELL_HEIGHT: usize = 24;
-const SCREEN_MARGIN: i32 = 8;
-
-use crate::config::Settings;
-
-pub(crate) struct FormLayout {
-    first: [f32; 4],
-    step: f32,
-    pub(crate) panel: [f32; 4],
-    pub(crate) field_radius: f32,
-    pub(crate) panel_radius: f32,
+pub(crate) const fn tag(panel: u8, entry: u8) -> u8 {
+    (panel << 4) | entry
 }
 
-impl FormLayout {
-    pub(crate) fn new(width: u16, height: u16, settings: &Settings) -> Self {
-        let width = i32::from(width);
-        let height = i32::from(height);
-        let available_width = (width - 2 * SCREEN_MARGIN).max(0);
-        let padding = i32::from(settings.panel_padding).min((available_width - 1).max(0) / 2);
-        let field_width = (available_width - 2 * padding).min(settings.field_width.get().into());
-        let field_height = CELL_HEIGHT as i32 + 2 * i32::from(settings.field_padding);
-        let step = field_height + i32::from(settings.field_gap);
-        let panel_height = field_height + 2 * step + 2 * padding;
-        let left = (width - field_width) / 2;
-        let top = (height - panel_height).div_euclid(2);
-        let field_radius = f32::from(settings.field_radius)
-            .min(field_width as f32 / 2.0)
-            .min(field_height as f32 / 2.0);
-        Self {
-            first: [
-                left as f32,
-                (top + padding) as f32,
-                field_width as f32,
-                field_height as f32,
-            ],
-            step: step as f32,
-            panel: [
-                (left - padding) as f32,
-                top as f32,
-                (field_width + 2 * padding) as f32,
-                panel_height as f32,
-            ],
-            field_radius,
-            panel_radius: field_radius + padding as f32,
+#[derive(Clone, Copy)]
+struct Offset {
+    fraction: f64,
+    pixels: f64,
+}
+
+impl Offset {
+    const START: Self = Self {
+        fraction: 0.0,
+        pixels: 0.0,
+    };
+    const CENTER: Self = Self {
+        fraction: 0.5,
+        pixels: 0.0,
+    };
+    const END: Self = Self {
+        fraction: 1.0,
+        pixels: 0.0,
+    };
+
+    fn parse(value: &str) -> Option<Self> {
+        let (number, unit) = value
+            .strip_suffix('%')
+            .map(|n| (n, "%"))
+            .or_else(|| value.strip_suffix("px").map(|n| (n, "px")))
+            .or_else(|| (value == "0").then_some((value, "px")))?;
+        let number: f64 = number.parse().ok()?;
+        if !number.is_finite() {
+            return None;
         }
+        Some(if unit == "%" {
+            Self {
+                fraction: number / 100.0,
+                pixels: 0.0,
+            }
+        } else {
+            Self {
+                fraction: 0.0,
+                pixels: number,
+            }
+        })
     }
 
-    pub(crate) fn field(&self, position: f32) -> [f32; 4] {
-        let mut rect = self.first;
-        rect[1] += position * self.step;
-        rect
+    fn at(self, available: i32) -> i32 {
+        (f64::from(available) * self.fraction + self.pixels)
+            .round()
+            .clamp(0.0, f64::from(available.max(0))) as i32
+    }
+}
+
+pub(crate) struct Position([Offset; 2]);
+
+impl Position {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        #[derive(Clone, Copy)]
+        enum Axis {
+            Horizontal,
+            Vertical,
+            Either,
+        }
+        let token = |value: &str| match value {
+            "left" => Some((Axis::Horizontal, Offset::START)),
+            "right" => Some((Axis::Horizontal, Offset::END)),
+            "top" => Some((Axis::Vertical, Offset::START)),
+            "bottom" => Some((Axis::Vertical, Offset::END)),
+            "center" => Some((Axis::Either, Offset::CENTER)),
+            other => Some((Axis::Either, Offset::parse(other)?)),
+        };
+        let words: Vec<_> = value.split_ascii_whitespace().collect();
+        if (3..=4).contains(&words.len()) {
+            let mut words = words.into_iter().peekable();
+            let mut axes = [None, None];
+            while let Some(word) = words.next() {
+                let (axis, edge) = token(word)?;
+                let index = match axis {
+                    Axis::Horizontal => 0,
+                    Axis::Vertical => 1,
+                    Axis::Either => return None,
+                };
+                if axes[index].is_some() {
+                    return None;
+                }
+                let offset = words
+                    .peek()
+                    .and_then(|word| Offset::parse(word))
+                    .inspect(|_| {
+                        words.next();
+                    });
+                let direction = if edge.fraction == 0.0 { 1.0 } else { -1.0 };
+                axes[index] = Some(offset.map_or(edge, |offset| Offset {
+                    fraction: edge.fraction + direction * offset.fraction,
+                    pixels: direction * offset.pixels,
+                }));
+            }
+            return Some(Self([axes[0]?, axes[1]?]));
+        }
+        let [x, y] = match words.as_slice() {
+            [word] => match token(word)? {
+                (Axis::Vertical, y) => [Offset::CENTER, y],
+                (_, x) => [x, Offset::CENTER],
+            },
+            [first, second] => match (token(first)?, token(second)?) {
+                ((Axis::Vertical, _), (Axis::Vertical, _))
+                | ((Axis::Horizontal, _), (Axis::Horizontal, _)) => return None,
+                ((Axis::Vertical, y), (_, x)) | ((_, y), (Axis::Horizontal, x)) => [x, y],
+                ((_, x), (_, y)) => [x, y],
+            },
+            _ => return None,
+        };
+        Some(Self([x, y]))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Shape {
+    pub(crate) rect: [f32; 4],
+    pub(crate) radius: f32,
+}
+
+pub(crate) enum Content<'a> {
+    Text(&'a str),
+    Field(Field),
+}
+
+pub(crate) struct PanelEntry<'a> {
+    pub(crate) tag: u8,
+    pub(crate) content: Content<'a>,
+    pub(crate) shape: Shape,
+}
+
+pub(crate) struct Panel<'a> {
+    pub(crate) tag: u8,
+    pub(crate) shape: Shape,
+    pub(crate) padding: i32,
+    pub(crate) entries: Vec<PanelEntry<'a>>,
+}
+
+pub(crate) struct Layout<'a> {
+    pub(crate) panels: Vec<Panel<'a>>,
+}
+
+impl<'a> Layout<'a> {
+    pub(crate) fn new(
+        size: (u16, u16),
+        settings: &Settings,
+        text: impl Fn(u8) -> &'a str,
+        notice: &'a str,
+        startup: Option<&'a str>,
+    ) -> Self {
+        let (width, height) = size;
+        let inset =
+            i32::from(settings.display_padding).min((i32::from(width.min(height)) - 1).max(0) / 2);
+        let available = [i32::from(width) - 2 * inset, i32::from(height) - 2 * inset];
+        let mut panels = Vec::new();
+        for (index, style) in settings.panel.iter().enumerate() {
+            let number = (index + 1) as u8;
+            let entries = style.entry.iter().enumerate().map(|(index, entry)| {
+                let id = tag(number, (index + 1) as u8);
+                let content = entry
+                    .field()
+                    .map_or_else(|| Content::Text(text(id)), Content::Field);
+                (id, content)
+            });
+            let position =
+                Position::parse(&style.position).unwrap_or(Position([Offset::CENTER; 2]));
+            if let Some(panel) = Panel::new(number, style, position, available, inset, entries) {
+                panels.push(panel);
+            }
+        }
+
+        let overlay = PanelSettings {
+            width: std::num::NonZeroU16::new(480).unwrap(),
+            margin: 0,
+            ..PanelSettings::default()
+        };
+        let startup = startup.and_then(|text| {
+            Panel::new(
+                STARTUP_PANEL,
+                &PanelSettings {
+                    width: std::num::NonZeroU16::new(180).unwrap(),
+                    ..PanelSettings::default()
+                },
+                Position([Offset::START, Offset::END]),
+                available,
+                inset,
+                [(tag(STARTUP_PANEL, 1), Content::Text(text))],
+            )
+        });
+        let mut notice_area = available;
+        if let Some(panel) = &startup {
+            notice_area[1] = (notice_area[1] - panel.shape.rect[3] as i32 - 4).max(0);
+        }
+        if let Some(panel) = Panel::new(
+            NOTICE_PANEL,
+            &overlay,
+            Position([Offset::CENTER, Offset::END]),
+            notice_area,
+            inset,
+            [(tag(NOTICE_PANEL, 1), Content::Text(notice))],
+        ) {
+            panels.push(panel);
+        }
+        panels.extend(startup);
+        Self { panels }
+    }
+
+    pub(crate) fn focus(&self, position: f32) -> Shape {
+        let position = position.clamp(0.0, 2.0);
+        let find = |row| {
+            self.panels
+                .iter()
+                .flat_map(|panel| &panel.entries)
+                .find_map(|entry| match entry.content {
+                    Content::Field(field) if field.row() == row => Some(entry.shape),
+                    _ => None,
+                })
+                .unwrap_or(Shape {
+                    rect: [0.; 4],
+                    radius: 0.,
+                })
+        };
+        let first = find(position.floor() as usize);
+        let second = find(position.ceil() as usize);
+        let fraction = position.fract();
+        Shape {
+            rect: std::array::from_fn(|i| {
+                first.rect[i] + (second.rect[i] - first.rect[i]) * fraction
+            }),
+            radius: first.radius + (second.radius - first.radius) * fraction,
+        }
+    }
+}
+
+impl<'a> Panel<'a> {
+    fn new(
+        number: u8,
+        style: &PanelSettings,
+        position: Position,
+        available: [i32; 2],
+        inset: i32,
+        entries: impl IntoIterator<Item = (u8, Content<'a>)>,
+    ) -> Option<Self> {
+        let entries: Vec<_> = entries.into_iter().collect();
+        let fields = entries
+            .iter()
+            .filter(|(_, entry)| matches!(entry, Content::Field(_)))
+            .count() as i32;
+        let cell = CELL_HEIGHT as i32;
+        let fixed = (fields.max(1) * cell).min(available[1]);
+        let margin = i32::from(style.margin)
+            .min((available[1] - fixed).max(0) / 2)
+            .min((available[0] - 1).max(0) / 2);
+        let width = i32::from(style.width.get()).min(available[0] - 2 * margin);
+        let padding = i32::from(style.padding)
+            .min((available[1] - 2 * margin - fixed).max(0) / (fields.max(1) * 2));
+        let gap = i32::from(style.gap);
+        let mut remaining = available[1] - 2 * margin - fields * (cell + 2 * padding);
+        let mut offset = 0;
+        let mut placed = Vec::new();
+        let mut fields_left = fields;
+        for (id, content) in entries {
+            let is_field = matches!(content, Content::Field(_));
+            let entry_gap = if offset == 0 {
+                0
+            } else if is_field {
+                gap.min(remaining.max(0))
+            } else {
+                gap
+            };
+            let height = match content {
+                Content::Field(_) => {
+                    fields_left -= 1;
+                    remaining -= entry_gap;
+                    cell + 2 * padding
+                }
+                Content::Text(text) => {
+                    let future_gap = gap.saturating_mul(fields_left);
+                    let budget = (remaining - entry_gap - future_gap - 2 * padding).max(0);
+                    let lines = text.lines().take((budget / cell) as usize).count() as i32;
+                    if lines == 0 {
+                        continue;
+                    }
+                    let height = lines * cell + 2 * padding;
+                    remaining -= height + entry_gap;
+                    height
+                }
+            };
+            offset += entry_gap;
+            placed.push(PanelEntry {
+                tag: id,
+                content,
+                shape: Shape {
+                    rect: [0.0, offset as f32, width as f32, height as f32],
+                    radius: f32::from(style.radius),
+                },
+            });
+            offset += height;
+        }
+        if placed.is_empty() {
+            return None;
+        }
+        let size = [width + 2 * margin, offset + 2 * margin];
+        let x = inset + position.0[0].at(available[0] - size[0]);
+        let y = inset + position.0[1].at(available[1] - size[1]);
+        for entry in &mut placed {
+            entry.shape.rect[0] = (x + margin) as f32;
+            entry.shape.rect[1] += (y + margin) as f32;
+        }
+        Some(Self {
+            tag: tag(number, 0),
+            shape: Shape {
+                rect: [x as f32, y as f32, size[0] as f32, size[1] as f32],
+                radius: f32::from(style.radius) + margin as f32,
+            },
+            padding,
+            entries: placed,
+        })
     }
 }
 
@@ -82,49 +358,69 @@ pub(crate) fn rounded_rows(
     }
 }
 
-#[cfg(not(feature = "gles"))]
-pub(crate) fn paint_rounded(
-    pixels: &mut [u8],
-    pitch: usize,
-    height: u16,
-    rect: [f32; 4],
-    radius: f32,
-    color: [u8; 4],
-) {
-    let [left, top, width, box_height] = rect;
-    let radius = radius.min(width / 2.0).min(box_height / 2.0);
-    for y in
-        (top.floor().max(0.0) as usize)..((top + box_height).ceil().min(height.into()) as usize)
-    {
-        for x in (left as usize)..((left + width) as usize) {
-            let dx =
-                ((x as f32 + 0.5 - left - width / 2.0).abs() - (width / 2.0 - radius)).max(0.0);
-            let dy = ((y as f32 + 0.5 - top - box_height / 2.0).abs()
-                - (box_height / 2.0 - radius))
-                .max(0.0);
-            if dx * dx + dy * dy <= radius * radius {
-                let offset = y * pitch + x * 4;
-                pixels[offset..offset + 4].copy_from_slice(&color);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn field_width_is_shared_and_clamped_to_screen_margins() -> crate::Result<()> {
-        let defaults = crate::config::Settings::default();
-        assert_eq!(FormLayout::new(800, 600, &defaults).field(0.0)[2], 320.0);
-        let custom = toml::from_str("field_width = 400\nfield_padding = 3\nfield_gap = 6\nfield_radius = 7\npanel_padding = 10")?;
-        let layout = FormLayout::new(800, 600, &custom);
-        assert_eq!(layout.field(1.0), [200.0, 285.0, 400.0, 30.0]);
-        assert_eq!(layout.panel, [190.0, 239.0, 420.0, 122.0]);
-        assert_eq!(layout.panel_radius, 17.0);
-        assert_eq!(FormLayout::new(300, 600, &custom).field(1.5)[2], 264.0);
-        assert!(toml::from_str::<crate::config::Settings>("field_width = 0").is_err());
+    fn positions_support_css_keywords_percentages_and_edge_offsets() {
+        let offsets = |position| {
+            Position::parse(position)
+                .unwrap()
+                .0
+                .map(|offset| offset.at(200))
+        };
+        assert_eq!(offsets("bottom"), [100, 200]);
+        assert_eq!(offsets("25% 75%"), [50, 150]);
+        assert_eq!(offsets("right 12px bottom 20%"), [188, 160]);
+        assert!(Position::parse("left right").is_none());
+    }
+
+    #[test]
+    fn lays_out_multiple_panels_and_keeps_multiline_text_in_one_entry() -> crate::Result<()> {
+        let config = Settings::parse(
+            r#"
+display_padding = 16
+
+[[panel]]
+position = "left top"
+width = 200
+margin = 8
+
+[[panel.entry]]
+type = "text"
+cmd = "ignored by layout"
+
+[[panel.entry]]
+type = "session"
+
+[[panel]]
+position = "right bottom"
+width = 300
+margin = 8
+
+[[panel.entry]]
+type = "user"
+
+[[panel.entry]]
+type = "password"
+"#,
+        )?;
+        let text = |id| if id == 0x11 { "first\nsecond" } else { "" };
+        let layout = Layout::new((800, 600), &config, text, "Preview mode", None);
+        let [first, second, notice] = layout.panels.as_slice() else {
+            panic!("expected two configured panels and a notice");
+        };
+        assert_eq!(first.shape.rect[..2], [16.0, 16.0]);
+        assert_eq!(first.entries.len(), 2);
+        assert_eq!(first.entries[0].tag, 0x11);
+        assert_eq!(first.entries[0].shape.rect[3], 56.0);
+        assert_eq!(first.entries[1].tag, 0x12);
+        assert_eq!(first.entries[1].shape.rect[1], 84.0);
+        assert_eq!(second.shape.rect, [468.0, 500.0, 316.0, 84.0]);
+        assert_eq!(layout.focus(1.0).rect, second.entries[0].shape.rect);
+        assert_eq!(layout.focus(2.0).rect, second.entries[1].shape.rect);
+        assert_eq!(notice.entries[0].tag, 0xe1);
         Ok(())
     }
 }

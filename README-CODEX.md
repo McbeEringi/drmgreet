@@ -147,24 +147,42 @@ user = "greeter"
 
 | TOML key | Default and behavior |
 | --- | --- |
-| `field_width` | Maximum input field width in pixels. Defaults to `320`. Fields shrink on narrow outputs. |
-| `field_padding` | Vertical padding on each side of the field text. Defaults to `4`. |
-| `field_gap` | Gap between fields. Defaults to `4`. |
-| `field_radius` | Corner radius of the fields and focus highlight. Defaults to `6`. |
-| `panel_padding` | Padding around the field group inside the panel. Defaults to `8`. |
+| `display_padding` | Minimum inset between a panel and the edge of the display. Defaults to `16` px. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
 | `show_startup_time` | `false`. Set to `true` to show the time until the first DRM drawing request completes. |
 | `default_session` | `hyprland`. Use the `.desktop` filename without its extension. |
 | `session_dirs` | An array of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
 
-`[greeting].cmd` runs under `/bin/sh` as the greeter user. Its stdout is displayed line by line. `update` is the refresh interval in seconds and defaults to 1. Use `0` to run once at startup or set `cmd = ""` to hide the greeting.
+Use `[[panel]]` for each panel and `[[panel.entry]]` for its entries in display order. Configure `session`, `user`, and `password` exactly once each across all panels. You can add multiple `text` entries. Each command runs under `/bin/sh` as the greeter user and displays its multiline stdout as one entry. `update` is the refresh interval in seconds. It defaults to 1, and `0` runs the command once at startup.
+
+`position` accepts CSS-style values such as `center`, `left top`, `75% 25%`, or `right 12px bottom 8px`. Use `width` for the maximum entry width, `padding` for the space inside entries, `gap` for the space between entries, `radius` for entry corner radius, and `margin` for the space from the entries to the panel edge. Sizes are in pixels. Panels shrink on narrow outputs.
 
 ```toml
-[greeting]
+display_padding = 16
+
+[[panel]]
+position = "center"
+width = 320
+padding = 4
+gap = 4
+radius = 6
+margin = 8
+
+[[panel.entry]]
+type = "text"
 cmd = '''
 printf '%s\n' 'Welcome back!' "$(date '+%F %R')"
 '''
 update = 1
+
+[[panel.entry]]
+type = "session"
+
+[[panel.entry]]
+type = "user"
+
+[[panel.entry]]
+type = "password"
 ```
 
 Animation durations are set in milliseconds. Use `0` to disable an individual animation.
@@ -188,11 +206,9 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader draws the final frame from an `RG8` UI texture using four fullscreen vertices. It must sample `uniform sampler2D ui_texture` and can use `uniform vec2 resolution` for the current output size. Use `texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` to read a pixel without interpolating element IDs.
 
 - `R` is glyph coverage multiplied by brightness, from 0 to 1.
-- Decode `G` with `int tag = int(round(ui.g * 255.0));`. Bits 0–2 (`tag & 7`) identify the element: `0` empty, `1` greeting, `2` Session, `3` User, `4` Password, `5` notice, and `6` startup time. Bit 7 (`tag & 128`) independently marks the shared field panel, including the fields. Bits 3–6 are reserved.
+- Decode `G` with `int tag = int(round(ui.g * 255.0));`. The upper four bits (`tag >> 4`) identify the panel. The lower four bits (`tag & 15`) identify the entry. Configured panels are numbered `1`–`13` and entries are numbered `1`–`15` within each panel, in configuration order. Panel `0` is outside the panels and entry `0` is panel padding or a gap. The notice uses panel `14`, and startup time uses panel `15`, both with entry `1`. At overlapping pixels, regions drawn later take precedence.
 
-Use `float ink = (tag & 7) != 0 ? ui.r : 0.0;` to clip glyphs that slide outside a field. Greeting, notice, and startup-time boxes also use `field_padding` and `field_radius`.
-
-The optional `uniform vec4 focus_rect` and `uniform vec4 panel_rect` carry `x, y, width, height` in pixels from the bottom-left corner. The optional `uniform float focus_radius` and `uniform float panel_radius` carry their corner radii in pixels. The panel radius adds the effective panel padding to the field radius. The built-in shader is used when the custom shader cannot load.
+`uniform vec4 focus_rect` contains the animated focus rectangle as `x, y, width, height` in pixels from the bottom-left corner. `uniform float focus_radius` carries its corner radius. Rounded panel bounds are encoded in G.
 
 drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user.
 
@@ -213,7 +229,7 @@ Use `make aur-files` to generate the files without publishing. The default outpu
 
 ## Controls
 
-Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered within fields up to 320 pixels wide by default. Set `field_width` to change the maximum. A rounded highlight moves to the focused field over 140 ms by default. The field accepts input as soon as focus changes. The first typed value immediately replaces the placeholder or selected option. Subsequent edits animate the text alignment. Clearing the field fades its placeholder in at its final position. Long values scroll so their end remains visible.
+Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered within fields up to 320 pixels wide by default. Set the panel’s `width` to change the maximum. A rounded highlight moves to the focused field over 140 ms by default. The field accepts input as soon as focus changes. The first typed value immediately replaces the placeholder or selected option. Subsequent edits animate the text alignment. Clearing the field fades its placeholder in at its final position. Long values scroll so their end remains visible.
 
 - Use Up, Down, Tab, or Shift-Tab to move between fields. Ctrl-S jumps to the session field.
 - In the session and user fields, use Left and Right to cycle through the options. The new option slides in from one character cell on the side of the arrow you pressed. Press Enter to advance to the next field. You can also type the username directly.

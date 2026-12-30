@@ -8,33 +8,85 @@ const CONFIG_PATH: &str = "/etc/drmgreet/config.toml";
 #[cfg_attr(test, derive(Debug, PartialEq))]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
-    pub(crate) greeting: GreetingSettings,
+    pub(crate) display_padding: u16,
     pub(crate) show_startup_time: bool,
     pub(crate) default_session: String,
     pub(crate) font: String,
-    pub(crate) field_width: NonZeroU16,
-    pub(crate) field_padding: u16,
-    pub(crate) field_gap: u16,
-    pub(crate) field_radius: u16,
-    pub(crate) panel_padding: u16,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
+    pub(crate) panel: Vec<PanelSettings>,
     pub(crate) animation: AnimationSettings,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            greeting: GreetingSettings::default(),
+            display_padding: 16,
             show_startup_time: false,
             default_session: "hyprland".into(),
             font: "monospace".into(),
-            field_width: NonZeroU16::new(320).unwrap(),
-            field_padding: 4,
-            field_gap: 4,
-            field_radius: 6,
-            panel_padding: 8,
             session_dirs: None,
+            panel: vec![PanelSettings {
+                entry: vec![
+                    Entry::Text(TextSettings::default()),
+                    Entry::Session,
+                    Entry::User,
+                    Entry::Password,
+                ],
+                ..PanelSettings::default()
+            }],
             animation: AnimationSettings::default(),
+        }
+    }
+}
+
+pub(crate) const NOTICE_PANEL: u8 = 14;
+pub(crate) const STARTUP_PANEL: u8 = 15;
+
+#[derive(Deserialize, Serialize)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct PanelSettings {
+    pub(crate) position: String,
+    pub(crate) width: NonZeroU16,
+    pub(crate) padding: u16,
+    pub(crate) gap: u16,
+    pub(crate) radius: u16,
+    pub(crate) margin: u16,
+    pub(crate) entry: Vec<Entry>,
+}
+
+impl Default for PanelSettings {
+    fn default() -> Self {
+        Self {
+            position: "center".into(),
+            width: NonZeroU16::new(320).unwrap(),
+            padding: 4,
+            gap: 4,
+            radius: 6,
+            margin: 8,
+            entry: Vec::new(),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub(crate) enum Entry {
+    Text(TextSettings),
+    Session,
+    User,
+    Password,
+}
+
+impl Entry {
+    pub(crate) fn field(&self) -> Option<crate::form::Field> {
+        use crate::form::Field;
+        match self {
+            Self::Text(_) => None,
+            Self::Session => Some(Field::Session),
+            Self::User => Some(Field::User),
+            Self::Password => Some(Field::Password),
         }
     }
 }
@@ -42,7 +94,7 @@ impl Default for Settings {
 #[derive(Deserialize, Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct GreetingSettings {
+pub(crate) struct TextSettings {
     pub(crate) cmd: String,
     pub(crate) update: u32,
 }
@@ -56,7 +108,7 @@ fn greeting_command(text: &str, date_format: &str) -> String {
     )
 }
 
-impl Default for GreetingSettings {
+impl Default for TextSettings {
     fn default() -> Self {
         Self {
             cmd: greeting_command("Welcome back!", "%F %R"),
@@ -99,7 +151,7 @@ impl Settings {
         Ok(toml::to_string_pretty(&template)?)
     }
 
-    fn parse(contents: &str) -> std::result::Result<Self, toml::de::Error> {
+    pub(crate) fn parse(contents: &str) -> Result<Self> {
         let mut table = toml::from_str::<toml::Table>(contents)?;
         // Older configurations may still contain these unused settings.
         for key in ["drm_device", "shader_path", "shader_pass", "state"] {
@@ -119,25 +171,79 @@ impl Settings {
             }
         }
         let legacy_date = table.remove("time_format");
-        let legacy_greeting = table.get("greeting").and_then(toml::Value::as_str);
-        if legacy_greeting.is_some() || (legacy_date.is_some() && !table.contains_key("greeting")) {
-            let cmd = greeting_command(
-                legacy_greeting.unwrap_or("Welcome back!"),
-                legacy_date
-                    .as_ref()
-                    .and_then(toml::Value::as_str)
-                    .unwrap_or("%F %R"),
-            );
-            table.insert(
-                "greeting".into(),
-                toml::Value::Table(
+        let legacy_greeting = table.remove("greeting");
+        let legacy_keys = [
+            ("field_width", "width"),
+            ("field_padding", "padding"),
+            ("field_gap", "gap"),
+            ("field_radius", "radius"),
+            ("panel_padding", "margin"),
+        ];
+        let legacy_style: Vec<_> = legacy_keys
+            .into_iter()
+            .filter_map(|(old, new)| table.remove(old).map(|value| (new, value)))
+            .collect();
+        if !table.contains_key("panel")
+            && (legacy_greeting.is_some() || legacy_date.is_some() || !legacy_style.is_empty())
+        {
+            let mut panel = toml::Value::try_from(Self::default().panel.remove(0))?;
+            let panel_table = panel.as_table_mut().expect("serialized panel table");
+            let mut text = match legacy_greeting {
+                Some(toml::Value::Table(settings)) => settings,
+                greeting => {
+                    let cmd = greeting_command(
+                        greeting
+                            .as_ref()
+                            .and_then(toml::Value::as_str)
+                            .unwrap_or("Welcome back!"),
+                        legacy_date
+                            .as_ref()
+                            .and_then(toml::Value::as_str)
+                            .unwrap_or("%F %R"),
+                    );
                     [("cmd".into(), toml::Value::String(cmd))]
                         .into_iter()
-                        .collect(),
-                ),
-            );
+                        .collect()
+                }
+            };
+            text.insert("type".into(), toml::Value::String("text".into()));
+            panel_table
+                .get_mut("entry")
+                .and_then(toml::Value::as_array_mut)
+                .expect("serialized entries")[0] = toml::Value::Table(text);
+            for (key, value) in legacy_style {
+                panel_table.insert(key.into(), value);
+            }
+            table.insert("panel".into(), toml::Value::Array(vec![panel]));
         }
-        table.try_into()
+
+        let settings: Self = table.try_into()?;
+        if settings.panel.len() >= usize::from(NOTICE_PANEL) {
+            return Err("at most 13 configured panels are supported".into());
+        }
+        let mut fields = [0; 3];
+        for (index, panel) in settings.panel.iter().enumerate() {
+            if crate::layout::Position::parse(&panel.position).is_none() {
+                return Err(format!(
+                    "panel {} has an invalid position: {}",
+                    index + 1,
+                    panel.position
+                )
+                .into());
+            }
+            if panel.entry.is_empty() || panel.entry.len() > 15 {
+                return Err(format!("panel {} must have 1 to 15 entries", index + 1).into());
+            }
+            for entry in &panel.entry {
+                if let Some(field) = entry.field() {
+                    fields[field.row()] += 1;
+                }
+            }
+        }
+        if fields != [1; 3] {
+            return Err("configure exactly one session, user and password entry".into());
+        }
+        Ok(settings)
     }
 
     pub(crate) fn load() -> Result<Self> {
@@ -197,17 +303,17 @@ mod tests {
         let settings = Settings::parse(
             "greeting = 'こんにちは'\nshow_startup_time = true\nsession_dirs = ['/usr/share/wayland-sessions']",
         )?;
+        assert!(settings.show_startup_time);
         assert_eq!(
-            settings,
-            Settings {
-                greeting: GreetingSettings {
-                    cmd: greeting_command("こんにちは", "%F %R"),
-                    update: 1
-                },
-                show_startup_time: true,
-                session_dirs: Some(vec!["/usr/share/wayland-sessions".into()]),
-                ..Settings::default()
-            }
+            settings.session_dirs,
+            Some(vec!["/usr/share/wayland-sessions".into()])
+        );
+        assert_eq!(
+            settings.panel[0].entry[0],
+            Entry::Text(TextSettings {
+                cmd: greeting_command("こんにちは", "%F %R"),
+                update: 1,
+            })
         );
         Ok(())
     }

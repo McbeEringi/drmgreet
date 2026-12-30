@@ -3,7 +3,7 @@ use crate::gles::Renderer;
 use crate::{
     config::Settings,
     hotplug::Monitor,
-    layout::FormLayout,
+    layout::{Layout, Shape},
     text::{Canvas, Fonts, Target},
     vt::Vt,
     Result,
@@ -372,18 +372,18 @@ impl Display {
         self.needs_modeset
     }
 
-    pub(crate) fn draw(
+    pub(crate) fn draw<'ui>(
         &mut self,
         focus: f32,
-        settings: &Settings,
         _redraw_ui: bool,
-        mut paint: impl FnMut(&mut Canvas),
+        layout: impl Fn((u16, u16)) -> Layout<'ui>,
+        mut paint: impl FnMut(&mut Canvas, &Layout<'ui>, Shape),
     ) -> io::Result<()> {
         let mut flips = Vec::new();
         for (index, state) in self.outputs.iter_mut().enumerate() {
             let (width, height) = state.output.mode.size();
-            let layout = FormLayout::new(width, height, settings);
-            let focus_rect = layout.field(focus);
+            let layout = layout((width, height));
+            let focus_shape = layout.focus(focus);
             #[cfg(not(feature = "gles"))]
             let framebuffer = {
                 let _ = index;
@@ -391,31 +391,19 @@ impl Display {
                 let pitch = frame.buffer.pitch() as usize;
                 let mut mapping = self.card.map_dumb_buffer(&mut frame.buffer)?;
                 mapping.as_mut().fill(0);
-                crate::layout::paint_rounded(
-                    mapping.as_mut(),
-                    pitch,
-                    height,
-                    layout.panel,
-                    layout.panel_radius,
-                    [28, 22, 18, 0],
-                );
-                crate::layout::paint_rounded(
-                    mapping.as_mut(),
-                    pitch,
-                    height,
-                    focus_rect,
-                    layout.field_radius,
-                    [61, 46, 36, 0],
-                );
-                paint(&mut Canvas {
-                    target: Target::Pixels {
-                        pixels: mapping.as_mut(),
-                        pitch,
+                paint(
+                    &mut Canvas {
+                        target: Target::Pixels {
+                            pixels: mapping.as_mut(),
+                            pitch,
+                        },
+                        width,
+                        height,
+                        fonts: &mut self.fonts,
                     },
-                    width,
-                    height,
-                    fonts: &mut self.fonts,
-                });
+                    &layout,
+                    focus_shape,
+                );
                 frame.framebuffer
             };
             #[cfg(feature = "gles")]
@@ -427,21 +415,20 @@ impl Display {
                 renderer.select_output(index)?;
                 if _redraw_ui {
                     renderer.painter.begin(index);
-                    paint(&mut Canvas {
-                        target: Target::Gles(&mut renderer.painter),
-                        width,
-                        height,
-                        fonts: &mut self.fonts,
-                    });
+                    paint(
+                        &mut Canvas {
+                            target: Target::Gles(&mut renderer.painter),
+                            width,
+                            height,
+                            fonts: &mut self.fonts,
+                        },
+                        &layout,
+                        focus_shape,
+                    );
                 }
                 let frame = register_scanout(
                     &self.card,
-                    renderer.swap(
-                        focus_rect,
-                        layout.field_radius,
-                        layout.panel,
-                        layout.panel_radius,
-                    )?,
+                    renderer.swap(focus_shape.rect, focus_shape.radius)?,
                 )?;
                 let id = frame.id;
                 state.pending = Some(frame);

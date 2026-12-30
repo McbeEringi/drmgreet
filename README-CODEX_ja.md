@@ -147,24 +147,42 @@ user = "greeter"
 
 | TOML キー | 既定値・動作 |
 | --- | --- |
-| `field_width` | 入力欄の最大幅（ピクセル）。既定は `320`。画面が狭い場合は縮みます。 |
-| `field_padding` | 欄の上下それぞれの余白。既定は `4` px。 |
-| `field_gap` | 欄同士の間隔。既定は `4` px。 |
-| `field_radius` | 欄とフォーカス表示の角丸半径。既定は `6` px。 |
-| `panel_padding` | 3欄の外側から座布団の端までの余白。既定は `8` px。 |
+| `display_padding` | 画面端とパネルの間に確保する余白。既定は `16` px。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
 | `show_startup_time` | `false`。初回の DRM 描画要求が完了するまでの時間を表示するには `true` にします。 |
 | `default_session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
 | `session_dirs` | Wayland の `.desktop` を探すディレクトリの文字列の配列。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
 
-`[greeting]` の `cmd` を `/bin/sh` で実行し、標準出力を改行ごとに表示します。`update` は秒単位の更新間隔です。既定は1秒で、`0` なら起動時に一度だけ実行します。`cmd = ""` で非表示にできます。コマンドは greeter の実行ユーザー権限で動きます。
+`[[panel]]` にパネルを、`[[panel.entry]]` にその中の要素を表示順で指定します。入力欄の `session`、`user`、`password` は構成全体に一つずつ必要です。`text` は複数配置できます。コマンドは greeter の権限で `/bin/sh` が実行し、複数行の出力を一つの entry に表示します。`update` は秒単位で、既定は1秒、`0` は起動時のみです。
+
+`position` は `center`、`left top`、`75% 25%`、`right 12px bottom 8px` などの指定を受け付けます。`width` は entry の最大幅、`padding` は entry 内の余白、`gap` は entry 同士の間隔、`radius` は entry の角丸半径、`margin` は entry の外側からパネル端までの余白です。いずれもピクセル単位です。画面が狭い場合はパネル幅を縮めます。
 
 ```toml
-[greeting]
+display_padding = 16
+
+[[panel]]
+position = "center"
+width = 320
+padding = 4
+gap = 4
+radius = 6
+margin = 8
+
+[[panel.entry]]
+type = "text"
 cmd = '''
 printf '%s\n' 'Welcome back!' "$(date '+%F %R')"
 '''
 update = 1
+
+[[panel.entry]]
+type = "session"
+
+[[panel.entry]]
+type = "user"
+
+[[panel.entry]]
+type = "password"
 ```
 
 アニメーションの時間はミリ秒で指定します。`0` にすると、その効果は即時に切り替わります。
@@ -188,11 +206,9 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet は `/etc/drmgreet/main.frag` を自動で読み込みます。GLSL ES 3.00 のシェーダーは、全画面の4頂点で `RG8` の UI テクスチャを画面に合成します。`uniform sampler2D ui_texture` のサンプリングが必要です。`uniform vec2 resolution` で画面サイズを取得できます。`texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` で要素 ID を補間せずに読み出せます。
 
 - `R` は字形の被覆率に明るさを掛けた値（0〜1）です。
-- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。ビット 0–2 (`tag & 7`) は `0` 空、`1` greeting、`2` セッション、`3` ユーザー、`4` パスワード、`5` notice、`6` 起動時間です。ビット 7 (`tag & 128`) は3欄を囲む座布団の有無を表し、入力欄の矩形内でも立ちます。ビット 3–6 は予約です。
+- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。上位4ビット (`tag >> 4`) が panel 番号、下位4ビット (`tag & 15`) が entry 番号です。設定順に panel は `1`–`13`、各 panel の entry は `1`–`15` を割り当てます。panel `0` は画面背景、entry `0` はパネル内の余白です。notice は panel `14`、起動時間は panel `15` の entry `1` です。パネルや entry が重なると、後から描く領域のタグが優先されます。
 
-欄外へはみ出した文字をクリップするには `float ink = (tag & 7) != 0 ? ui.r : 0.0;` を使います。greeting、notice、起動時間の背景にも `field_padding` と `field_radius` を使います。
-
-`uniform vec4 focus_rect` と `uniform vec4 panel_rect` は左下原点の `x, y, 幅, 高さ` をピクセルで渡します。`uniform float focus_radius` と `uniform float panel_radius` はそれぞれの角丸半径です。座布団の半径は入力欄の半径に実際の外側余白を加えて算出します。カスタムシェーダーを読み込めない場合は組み込みシェーダーを使います。
+`uniform vec4 focus_rect` は左下を原点とするピクセル座標で、移動中のフォーカス表示の `x, y, 幅, 高さ` を渡します。`uniform float focus_radius` はその角丸半径です。パネルの角丸は G の領域に反映されます。
 
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
 
@@ -213,7 +229,7 @@ make aur
 
 ## 操作
 
-セッション、ユーザー、パスワードの順に、画面中央に３つの欄が並びます。空欄の名前は薄く表示され、入力すると値に置き換わります。各欄は既定で幅 320 ピクセルを上限にし、文字を中央揃えにします。上限は `field_width` で変更できます。フォーカスを変えると角丸の座布団が既定では 140 ms で移動します。入力先はフォーカスが変わった時点で切り替わります。プレースホルダーや選択候補から手入力に移ると、最初の入力は即時に表示されます。その後は文字が増減すると揃え位置が滑らかに移動し、長い入力では末尾が見えるようにスクロールします。入力を空にすると、プレースホルダーは所定の位置でフェードインします。
+セッション、ユーザー、パスワードの順に、画面中央に３つの欄が並びます。空欄の名前は薄く表示され、入力すると値に置き換わります。各欄は既定で幅 320 ピクセルを上限にし、文字を中央揃えにします。上限は各パネルの `width` で変更できます。フォーカスを変えると角丸の座布団が既定では 140 ms で移動します。入力先はフォーカスが変わった時点で切り替わります。プレースホルダーや選択候補から手入力に移ると、最初の入力は即時に表示されます。その後は文字が増減すると揃え位置が滑らかに移動し、長い入力では末尾が見えるようにスクロールします。入力を空にすると、プレースホルダーは所定の位置でフェードインします。
 
 - 上下矢印、Tab、Shift-Tab で欄を切り替えます。Ctrl-S でセッション欄に移動できます。
 - セッション欄とユーザー欄では左右矢印で候補を切り替え、Enter で次の欄へ進みます。新しい候補は押した矢印の側に1文字分ずれた位置からスライドします。ユーザー欄は手入力もできます。

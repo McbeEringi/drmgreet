@@ -163,31 +163,6 @@ impl Fonts {
     }
 }
 
-#[cfg(feature = "gles")]
-pub(crate) const PANEL_TAG: u8 = 1 << 7;
-
-// Public shader IDs stored in the low three bits of the green channel.
-#[derive(Clone, Copy)]
-#[repr(u8)]
-pub(crate) enum UiElement {
-    Greeting = 1,
-    Session = 2,
-    User = 3,
-    Password = 4,
-    Notice = 5,
-    Startup = 6,
-}
-
-impl UiElement {
-    #[cfg(feature = "gles")]
-    pub(crate) fn tag(self) -> u8 {
-        match self {
-            Self::Session | Self::User | Self::Password => (self as u8) | PANEL_TAG,
-            _ => self as u8,
-        }
-    }
-}
-
 pub(crate) enum Target<'a> {
     #[cfg(any(not(feature = "gles"), test))]
     Pixels { pixels: &'a mut [u8], pitch: usize },
@@ -203,16 +178,56 @@ pub(crate) struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
-    pub(crate) fn panel_bounds(&mut self, _rect: [f32; 4]) {
+    pub(crate) fn region(&mut self, shape: crate::layout::Shape, tag: u8) {
         #[cfg(feature = "gles")]
         match &mut self.target {
             Target::Gles(painter) => {
-                let [x, y, width, height] = _rect.map(|value| value as i32);
-                painter.element_bounds(x..x + width, y..y + height, PANEL_TAG);
+                painter.flush();
+                self.fill_shape(shape, tag, [28, 22, 18, 0]);
             }
             #[cfg(test)]
             Target::Pixels { .. } => {}
         }
+        #[cfg(not(feature = "gles"))]
+        let _ = (shape, tag);
+    }
+
+    pub(crate) fn paint_pixel_background(
+        &mut self,
+        layout: &crate::layout::Layout,
+        focus: crate::layout::Shape,
+    ) {
+        #[cfg(any(not(feature = "gles"), test))]
+        if matches!(self.target, Target::Pixels { .. }) {
+            for panel in &layout.panels {
+                self.fill_shape(panel.shape, panel.tag, [28, 22, 18, 0]);
+            }
+            self.fill_shape(focus, 0, [61, 46, 36, 0]);
+        }
+        #[cfg(all(feature = "gles", not(test)))]
+        let _ = (layout, focus);
+    }
+
+    fn fill_shape(&mut self, shape: crate::layout::Shape, _tag: u8, _color: [u8; 4]) {
+        crate::layout::rounded_rows(
+            shape.rect,
+            shape.radius,
+            self.width,
+            self.height,
+            |xs, ys| match &mut self.target {
+                #[cfg(feature = "gles")]
+                Target::Gles(painter) => painter.element_bounds(xs, ys, _tag),
+                #[cfg(any(not(feature = "gles"), test))]
+                Target::Pixels { pixels, pitch } => {
+                    for y in ys {
+                        for x in xs.clone() {
+                            let offset = y as usize * *pitch + x as usize * 4;
+                            pixels[offset..offset + 4].copy_from_slice(&_color);
+                        }
+                    }
+                }
+            },
+        );
     }
 
     pub(crate) fn measure<'a>(&mut self, text: &'a str, max_width: i32) -> (&'a str, Range<i32>) {
@@ -246,69 +261,29 @@ impl Canvas<'_> {
         (&text[..end], bounds)
     }
 
-    pub(crate) fn text_box(
-        &mut self,
-        rect: [i32; 4],
-        radius: u16,
-        ink_start: i32,
-        padding: i32,
-        text: &str,
-        element: UiElement,
-    ) {
-        let [left, top, _, _] = rect;
-        crate::layout::rounded_rows(
-            rect.map(|n| n as f32),
-            radius.into(),
-            self.width,
-            self.height,
-            |xs, ys| match &mut self.target {
-                #[cfg(feature = "gles")]
-                Target::Gles(painter) => painter.element_bounds(xs, ys, element.tag()),
-                #[cfg(any(not(feature = "gles"), test))]
-                Target::Pixels { pixels, pitch } => {
-                    for y in ys {
-                        for x in xs.clone() {
-                            let offset = y as usize * *pitch + x as usize * 4;
-                            pixels[offset..offset + 4].copy_from_slice(&[28, 22, 18, 0]);
-                        }
-                    }
-                }
-            },
-        );
-        self.paint_text(
-            left + padding - ink_start,
-            top + padding + 18,
-            text,
-            element,
-            255,
-            None,
-        );
-    }
-
-    pub(crate) fn field_text_origin(&mut self, text: &str, rect: [f32; 4]) -> i32 {
+    pub(crate) fn field_text_origin(&mut self, text: &str, rect: [f32; 4], padding: i32) -> i32 {
         let [left, _, width, _] = rect.map(|value| value as i32);
         let (_, ink) = self.measure(text, i32::MAX);
         let text_width = ink.end - ink.start;
-        let padding = (CELL_WIDTH as i32).min(width / 2);
+        let padding = padding.max(CELL_WIDTH as i32).min(width / 2);
         if text_width > width - 2 * padding {
             left + width - padding - ink.end
         } else {
-            (i32::from(self.width) - text_width) / 2 - ink.start
+            left + (width - text_width) / 2 - ink.start
         }
     }
 
-    pub(crate) fn field_text(
+    pub(crate) fn entry_text(
         &mut self,
         x: i32,
         baseline: i32,
         text: &str,
-        element: UiElement,
         brightness: u8,
         rect: [f32; 4],
     ) {
         let [left, top, width, height] = rect.map(|value| value as i32);
         let bounds = (left..left + width, top..top + height);
-        self.paint_text(x, baseline, text, element, brightness, Some(bounds));
+        self.paint_text(x, baseline, text, brightness, &bounds);
     }
 
     fn paint_text(
@@ -316,9 +291,8 @@ impl Canvas<'_> {
         mut x: i32,
         baseline: i32,
         text: &str,
-        _element: UiElement,
         brightness: u8,
-        _field_bounds: Option<(Range<i32>, Range<i32>)>,
+        bounds: &(Range<i32>, Range<i32>),
     ) {
         for ch in text.chars() {
             let mut step = advance(ch);
@@ -339,7 +313,7 @@ impl Canvas<'_> {
                                 glyph.width,
                                 &glyph.pixels,
                                 brightness,
-                                _field_bounds.as_ref().map(|(_, ys)| ys),
+                                Some(bounds),
                             );
                         }
                     }
@@ -358,9 +332,8 @@ impl Canvas<'_> {
                                 && px < i32::from(self.width)
                                 && py >= 0
                                 && py < i32::from(self.height)
-                                && _field_bounds
-                                    .as_ref()
-                                    .is_none_or(|(xs, ys)| xs.contains(&px) && ys.contains(&py))
+                                && bounds.0.contains(&px)
+                                && bounds.1.contains(&py)
                             {
                                 let pixel = py as usize * *pitch + px as usize * 4;
                                 let alpha = u16::from(alpha);
@@ -375,10 +348,6 @@ impl Canvas<'_> {
                 }
             }
             x += step;
-        }
-        #[cfg(feature = "gles")]
-        if let (Target::Gles(painter), Some((xs, ys))) = (&mut self.target, _field_bounds) {
-            painter.element_bounds(xs, ys, _element.tag());
         }
     }
 }

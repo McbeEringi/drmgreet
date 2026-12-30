@@ -1,11 +1,11 @@
 use crate::{
-    config::{AnimationSettings, Settings},
+    config::{AnimationSettings, Entry, Settings},
     display::Display,
     form::{Field, Form, Prompt, SelectionSlide},
-    greeting::Greeting,
-    layout::{FormLayout, CELL_HEIGHT},
+    layout::{tag, Content, Layout, Shape, CELL_HEIGHT},
     sessions::Session,
-    text::{Canvas, UiElement, CELL_WIDTH},
+    text::{Canvas, CELL_WIDTH},
+    text_output::TextOutput,
     Result,
 };
 use crossterm::{
@@ -32,11 +32,11 @@ pub(crate) struct Screen<'a> {
     settings: &'a Settings,
     display: Display,
     stopping: Arc<AtomicBool>,
-    greeting: Greeting,
+    text: HashMap<u8, TextOutput>,
     started: Instant,
     startup: Option<String>,
     focus: Option<Animation>,
-    alignment: HashMap<u16, [Option<FieldAnimation>; 3]>,
+    alignment: HashMap<(u16, u16), [Option<FieldAnimation>; 3]>,
 }
 
 impl Drop for Screen<'_> {
@@ -187,64 +187,15 @@ struct AlignmentFrame<'a> {
     now: Instant,
 }
 
-fn text_line(
-    out: &mut Canvas,
-    settings: &Settings,
-    text: &str,
-    top: i32,
-    element: UiElement,
-    centered: bool,
-) {
-    let text = safe(text);
-    if text.trim().is_empty() {
-        return;
-    }
-    let padding = i32::from(settings.field_padding);
-    let margin = 8;
-    let width = i32::from(out.width);
-    let available = (width - 2 * (margin + padding)).max(0);
-    let (visible, bounds) = out.measure(&text, available);
-    if visible.is_empty() {
-        return;
-    }
-    let box_width = bounds.end - bounds.start + padding * 2;
-    let left = if centered {
-        (width - box_width) / 2
-    } else {
-        margin
-    };
-    let rect = [left, top, box_width, CELL_HEIGHT as i32 + 2 * padding];
-    out.text_box(
-        rect,
-        settings.field_radius,
-        bounds.start,
-        padding,
-        visible,
-        element,
-    );
-}
-
 fn paint(
     out: &mut Canvas,
     settings: &Settings,
-    greeting: &str,
+    layout: &Layout,
+    focus: Shape,
     form: &Form,
     sessions: &[Session],
     alignment: &mut AlignmentFrame,
 ) {
-    let layout = FormLayout::new(out.width, out.height, settings);
-    let line_height = CELL_HEIGHT as i32 + 2 * i32::from(settings.field_padding);
-    let step = line_height + i32::from(settings.field_gap);
-    let panel_top = layout.panel[1] as i32;
-    let panel_bottom = panel_top + layout.panel[3] as i32;
-    out.panel_bounds(layout.panel);
-    let greeting_count = (panel_top.max(0) / step) as usize;
-    let lines = greeting.lines().take(greeting_count);
-    let count = lines.clone().count() as i32;
-    for (index, text) in lines.enumerate() {
-        let top = panel_top - step * (count - index as i32);
-        text_line(out, settings, text, top, UiElement::Greeting, true);
-    }
     let (auth_label, auth_value) = match &form.prompt {
         Some(Prompt::Text { label, secret }) => {
             let label = if label.is_empty() {
@@ -279,64 +230,52 @@ fn paint(
         ),
         (Field::Password, auth_label, &auth_value),
     ];
-    for (field, label, value) in rows {
-        let content = if field == Field::Password && form.verifying {
-            FieldContent::Verifying
-        } else if value.is_empty() {
-            FieldContent::Placeholder
-        } else {
-            match field {
-                Field::Session => FieldContent::Choice(form.session_slide),
-                Field::User if form.user_edit.is_none() && !form.user_typed => {
-                    FieldContent::Choice(form.user_slide)
+    out.paint_pixel_background(layout, focus);
+    for panel in &layout.panels {
+        out.region(panel.shape, panel.tag);
+        for entry in &panel.entries {
+            out.region(entry.shape, entry.tag);
+            let rect = entry.shape.rect;
+            let [left, top, width, height] = rect.map(|value| value as i32);
+            let baseline = top + panel.padding + 18;
+            let available = (width - 2 * panel.padding).max(0);
+            match entry.content {
+                Content::Text(text) => {
+                    let cell = CELL_HEIGHT as i32;
+                    let lines = ((height - 2 * panel.padding) / cell).max(0) as usize;
+                    for (row, line) in text.lines().take(lines).enumerate() {
+                        let safe = safe(line);
+                        let (line, ink) = out.measure(&safe, available);
+                        let x = left + (width - (ink.end - ink.start)) / 2 - ink.start;
+                        out.entry_text(x, baseline + row as i32 * cell, line, 255, rect);
+                    }
                 }
-                Field::User | Field::Password => FieldContent::Input,
+                Content::Field(field) => {
+                    let (_, label, value) = rows[field.row()];
+                    let content = if field == Field::Password && form.verifying {
+                        FieldContent::Verifying
+                    } else if value.is_empty() {
+                        FieldContent::Placeholder
+                    } else {
+                        match field {
+                            Field::Session => FieldContent::Choice(form.session_slide),
+                            Field::User if form.user_edit.is_none() && !form.user_typed => {
+                                FieldContent::Choice(form.user_slide)
+                            }
+                            Field::User | Field::Password => FieldContent::Input,
+                        }
+                    };
+                    let text = safe(if value.is_empty() { label } else { value });
+                    let target = out.field_text_origin(&text, rect, panel.padding) as f32;
+                    let animation = alignment.fields[field.row()].get_or_insert_with(|| {
+                        FieldAnimation::new(content, target, &settings.animation)
+                    });
+                    let (origin, brightness) =
+                        animation.update(content, target, alignment.now, &settings.animation);
+                    out.entry_text(origin.round() as i32, baseline, &text, brightness, rect);
+                }
             }
-        };
-        let text = if value.is_empty() { label } else { value };
-        let element = match field {
-            Field::Session => UiElement::Session,
-            Field::User => UiElement::User,
-            Field::Password => UiElement::Password,
-        };
-        let text = safe(text);
-        let rect = layout.field(field.row() as f32);
-        let baseline = rect[1] as i32 + i32::from(settings.field_padding) + 18;
-        let target = out.field_text_origin(&text, rect) as f32;
-        let animation = alignment.fields[field.row()]
-            .get_or_insert_with(|| FieldAnimation::new(content, target, &settings.animation));
-        let (origin, brightness) =
-            animation.update(content, target, alignment.now, &settings.animation);
-        out.field_text(
-            origin.round() as i32,
-            baseline,
-            &text,
-            element,
-            brightness,
-            rect,
-        );
-    }
-
-    let footer_space = if settings.show_startup_time {
-        line_height + 8
-    } else {
-        8
-    };
-    let notice_end = i32::from(out.height) - footer_space;
-    for (index, text) in form.notice.lines().enumerate() {
-        let top = panel_bottom + i32::from(settings.field_gap) + index as i32 * step;
-        if top + line_height > notice_end {
-            break;
         }
-        text_line(out, settings, text, top, UiElement::Notice, true);
-    }
-}
-
-fn startup_footer(out: &mut Canvas, settings: &Settings, text: &str) {
-    let top =
-        i32::from(out.height) - CELL_HEIGHT as i32 - 2 * i32::from(settings.field_padding) - 8;
-    if top >= 0 {
-        text_line(out, settings, text, top, UiElement::Startup, false);
     }
 }
 
@@ -356,7 +295,7 @@ impl<'a> Screen<'a> {
             settings,
             display,
             stopping,
-            greeting: Greeting::default(),
+            text: HashMap::new(),
             started,
             startup: None,
             focus: None,
@@ -373,16 +312,26 @@ impl<'a> Screen<'a> {
         now: Instant,
     ) -> Result<()> {
         let settings = self.settings;
-        let greeting = &self.greeting.text;
+        let text = &self.text;
         let mut present = |display: &mut Display, startup: Option<&str>, redraw_ui| {
-            display.draw(focus, settings, redraw_ui, |out| {
-                let fields = self.alignment.entry(out.width).or_default();
-                let mut alignment = AlignmentFrame { fields, now };
-                paint(out, settings, greeting, form, sessions, &mut alignment);
-                if let Some(text) = startup {
-                    startup_footer(out, settings, text);
-                }
-            })
+            display.draw(
+                focus,
+                redraw_ui,
+                |size| {
+                    Layout::new(
+                        size,
+                        settings,
+                        |id| text.get(&id).map_or("", |output| &output.text),
+                        &form.notice,
+                        startup,
+                    )
+                },
+                |out, layout, focus| {
+                    let fields = self.alignment.entry((out.width, out.height)).or_default();
+                    let mut alignment = AlignmentFrame { fields, now };
+                    paint(out, settings, layout, focus, form, sessions, &mut alignment);
+                },
+            )
         };
         present(&mut self.display, self.startup.as_deref(), redraw_ui)?;
         if settings.show_startup_time && self.startup.is_none() {
@@ -428,7 +377,14 @@ impl<'a> Screen<'a> {
             {
                 return Err("terminal disconnected".into());
             }
-            redraw |= self.greeting.update(&self.settings.greeting);
+            for (panel, style) in self.settings.panel.iter().enumerate() {
+                for (entry, settings) in style.entry.iter().enumerate() {
+                    if let Entry::Text(settings) = settings {
+                        let id = tag((panel + 1) as u8, (entry + 1) as u8);
+                        redraw |= self.text.entry(id).or_default().update(settings);
+                    }
+                }
+            }
             if !self.display.update()? {
                 thread::sleep(INPUT_TIMEOUT);
                 if form.verifying {
@@ -658,13 +614,14 @@ mod tests {
                 height,
                 fonts: &mut fonts,
             };
-            let rect = FormLayout::new(width, height, &settings).field(0.0);
-            let origin = canvas.field_text_origin(text, rect);
-            canvas.field_text(
+            let rect = Layout::new((width, height), &settings, |_| "", "", None)
+                .focus(0.0)
+                .rect;
+            let origin = canvas.field_text_origin(text, rect, i32::from(settings.panel[0].padding));
+            canvas.entry_text(
                 origin,
-                rect[1] as i32 + i32::from(settings.field_padding) + 18,
+                rect[1] as i32 + i32::from(settings.panel[0].padding) + 18,
                 text,
-                UiElement::User,
                 255,
                 rect,
             );
@@ -683,7 +640,9 @@ mod tests {
         render("Odd");
         render("Even");
         let span = render(&"W".repeat(50));
-        let [left, _, width, _] = FormLayout::new(width, height, &settings).field(0.0);
+        let [left, _, width, _] = Layout::new((width, height), &settings, |_| "", "", None)
+            .focus(0.0)
+            .rect;
         assert!(span.start as f32 >= left);
         assert!((span.end as f32) < left + width);
         Ok(())
@@ -727,7 +686,17 @@ mod tests {
                     fonts: &mut fonts,
                 },
                 &settings,
-                "Welcome back!\n2026-12-29 00:00",
+                &Layout::new(
+                    (width, height),
+                    &settings,
+                    |_| "Welcome back!\n2026-12-29 00:00",
+                    &form.notice,
+                    None,
+                ),
+                Shape {
+                    rect: [0.0; 4],
+                    radius: 0.0,
+                },
                 form,
                 &sessions,
                 &mut AlignmentFrame {
