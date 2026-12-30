@@ -11,6 +11,9 @@ Fast simple and customizable greeter for greetd
 	- CJK, Nerd Fonts
 - OpenGL ES
 	- Custom GLSL UI compositing shader
+	- Texture loading for wallpaper
+- Customizable UI
+	- KDL config file
 
 ## Install
 
@@ -29,8 +32,12 @@ Fast simple and customizable greeter for greetd
 	```toml
 		command="drmgreet"
 	```
+1. (Optional) Place `/etc/drmgreet/image.*`
+	> Supported format: JPEG PNG WebP
 1. (Optional) Edit `/etc/drmgreet/config.kdl`
 	> Template at `/usr/share/drmgreet/config.kdl`
+1. (Optional) Edit `/etc/drmgreet/main.frag`
+	> Template at `/usr/share/drmgreet/main.frag`
 1. Enable greetd
 	```sh
 	systemctl enable greetd
