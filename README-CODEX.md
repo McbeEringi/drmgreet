@@ -52,6 +52,12 @@ The default uses Mesa software GLES with a 2D virtio-vga device. To try CPU rend
 
 The DRM preview appears on the guest's VT1 in a GTK window. Use the arrow keys to change fields or cycle through options. Each character typed in the password field adds an asterisk. The demo password is `demo`. After exiting the preview, press Enter to run it again. Close the window to stop the VM.
 
+To observe password verification and edit the draft while a response is pending, add a delay to the demo's authentication response.
+
+```sh
+make test-qemu GREETER_QEMU_AUTH_DELAY_MS=1500
+```
+
 To try a configuration in QEMU, pass a TOML file to the guest. If `main.frag` is beside the TOML file, the GLES guest receives it too.
 
 ```sh
@@ -200,6 +206,6 @@ Three fields are stacked in the center of the display in this order: session, us
 
 - Use Up, Down, Tab, or Shift-Tab to move between fields. Ctrl-S jumps to the session field.
 - In the session and user fields, use Left and Right to cycle through the options. The new option slides in from one character cell on the side of the arrow you pressed. Press Enter to advance to the next field. You can also type the username directly.
-- You can start typing a masked password before selecting a user. With the user and session selected, press Enter in the password field to start authentication. Moving focus and typing alone never start a login attempt. Password editing remains available during verification, and the masked text dims while the request is pending. If verification fails, the draft is preserved and its normal brightness returns. Press Enter to try again. Press Esc to return to the user field or Ctrl-C to exit.
+- You can start typing a masked password before selecting a user. With the user and session selected, press Enter in the password field to start authentication. Moving focus and typing alone never start a login attempt. Password editing remains available during verification, and the masked text dims while the request is pending. If verification fails, the draft is preserved, its normal brightness returns, and the error message appears below the fields. Press Enter to try again. Press Esc to return to the user field or Ctrl-C to exit.
 
 drmgreet uses the Linux VT keymap for input and releases or reacquires DRM master when switching VTs. Verify physical display output and the handoff to Hyprland on a machine with an accessible DRM device.

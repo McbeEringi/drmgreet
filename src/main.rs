@@ -21,14 +21,15 @@ use screen::Screen;
 use std::{
     env,
     io::{self, Write},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn run(preview: bool, started: Instant) -> Result<()> {
+fn run(preview_delay: Option<Duration>, started: Instant) -> Result<()> {
+    let preview = preview_delay.is_some();
     let settings = Settings::load()?;
-    let connection = Connection::open(preview)?;
+    let connection = Connection::open(preview_delay)?;
     let sessions = sessions::load(preview, settings.session_dirs.as_deref());
     if sessions.is_empty() {
         return Err("no Wayland sessions found".into());
@@ -37,14 +38,23 @@ fn run(preview: bool, started: Instant) -> Result<()> {
     login(&mut screen, &settings, connection, &sessions, preview)
 }
 
+fn run_preview(delay: Duration, started: Instant) -> Result<()> {
+    run(Some(delay), started)?;
+    println!("Preview: demo login accepted. No session started.");
+    Ok(())
+}
+
 fn main() {
     let started = Instant::now();
     let args: Vec<_> = env::args_os().skip(1).collect();
     let result = match args.as_slice() {
-        [] => run(false, started),
-        [arg] if arg == "--preview" => run(true, started).map(|()| {
-            println!("Preview: demo login accepted. No session started.");
-        }),
+        [] => run(None, started),
+        [arg] if arg == "--preview" => run_preview(Duration::ZERO, started),
+        [preview, option, delay] if preview == "--preview" && option == "--auth-delay-ms" => delay
+            .to_str()
+            .and_then(|value| value.parse::<u32>().ok())
+            .ok_or_else(|| "--auth-delay-ms expects an unsigned integer".into())
+            .and_then(|ms| run_preview(Duration::from_millis(ms.into()), started)),
         [arg] if arg == "--print-default-config" => Settings::default_config_toml()
             .and_then(|config| Ok(io::stdout().lock().write_all(config.as_bytes())?)),
         [arg] if arg == "--print-default-shader" => io::stdout()
@@ -53,7 +63,7 @@ fn main() {
             .map_err(Into::into),
         _ => {
             eprintln!(
-                "Usage: drmgreet [--preview | --print-default-config | --print-default-shader]"
+                "Usage: drmgreet [--preview [--auth-delay-ms MS] | --print-default-config | --print-default-shader]"
             );
             std::process::exit(2);
         }

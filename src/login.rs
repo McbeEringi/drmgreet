@@ -268,6 +268,10 @@ fn login_with_keys(
                     }
                     Some("error") => {
                         transport.send(json!({"type":"cancel_session"}))?;
+                        form.notice = reply["description"]
+                            .as_str()
+                            .unwrap_or("Login failed.")
+                            .into();
                     }
                     _ => return Err("unexpected greetd response".into()),
                 }
@@ -369,6 +373,9 @@ fn login_with_keys(
                 }
             }
             (Field::Password, KeyCode::Enter) if !form.verifying => {
+                if form.prompt.is_none() {
+                    form.notice.clear();
+                }
                 transport.verify(Submission::new(&form))?;
                 form.verifying = true;
                 answer_edited = false;
@@ -454,7 +461,7 @@ mod tests {
         ]
         .into_iter();
         let requests = RefCell::new(Vec::new());
-        let mut preview = Connection::Preview;
+        let mut preview = Connection::Preview(std::time::Duration::ZERO);
         login_with_keys(
             &Settings::default(),
             TestTransport::new(|message: Value| {
@@ -624,7 +631,7 @@ mod tests {
                     6 => {
                         assert!(!form.verifying);
                         assert_eq!(form.answer, "xy");
-                        assert!(form.notice.is_empty());
+                        assert_eq!(form.notice, "incorrect");
                         KeyCode::Enter
                     }
                     _ => return Ok(None),

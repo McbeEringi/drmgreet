@@ -53,7 +53,7 @@ fc-match --format 'QEMU drmgreet: Fontconfig matched %{family} (%{file})\n' -- "
 while :; do
     printf 'QEMU drmgreet: starting DRM preview on tty1\n'
     status=0
-    setsid --ctty --wait /usr/bin/drmgreet --preview </dev/tty1 >/dev/tty1 || status=$?
+    setsid --ctty --wait /usr/bin/drmgreet --preview --auth-delay-ms @PREVIEW_AUTH_DELAY_MS@ </dev/tty1 >/dev/tty1 || status=$?
     printf 'QEMU drmgreet: preview exited with status %s\n' "$status"
     printf '\nEnter: run the preview again. Close the QEMU window to quit.\n' >/dev/tty1
     setsid --ctty --wait /bin/sh -c 'read -r unused' </dev/tty1 >/dev/tty1 2>&1
@@ -243,7 +243,10 @@ def populate_guest(work, guest, binary, renderer, version, busybox, localtime):
         if not path.is_absolute():
             raise ValueError(f"Fontconfig returned a relative path: {file}")
         copy_into(guest, path)
-    (guest / "drmgreet-init").write_text(GUEST_INIT)
+    delay = os.environ.get("GREETER_QEMU_AUTH_DELAY_MS") or "0"
+    if not re.fullmatch(r"[0-9]{1,10}", delay) or int(delay) > 2**32 - 1:
+        raise ValueError("GREETER_QEMU_AUTH_DELAY_MS must be an unsigned 32-bit integer")
+    (guest / "drmgreet-init").write_text(GUEST_INIT.replace("@PREVIEW_AUTH_DELAY_MS@", str(int(delay))))
     (guest / "drmgreet-init").chmod(0o755)
 
 
@@ -289,7 +292,8 @@ def main():
   GREETER_QEMU_RESOLUTION  default (windowed) or WIDTHxHEIGHT.
   GREETER_QEMU_TIMEZONE    IANA time zone (default: host /etc/localtime).
   GREETER_QEMU_RENDERER    gles (default, software OpenGL ES) or cpu.
-  GREETER_QEMU_CONFIG      TOML file to install as /etc/drmgreet/config.toml in the guest.""",
+  GREETER_QEMU_CONFIG      TOML file to install as /etc/drmgreet/config.toml in the guest.
+  GREETER_QEMU_AUTH_DELAY_MS  Simulated password verification delay (default: 0).""",
     )
     parser.add_argument("--build-only", action="store_true", help="generate the initramfs without launching QEMU")
     args = parser.parse_args()

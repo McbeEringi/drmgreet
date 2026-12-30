@@ -4,17 +4,19 @@ use std::{
     env,
     io::{Read, Write},
     os::unix::net::UnixStream,
+    thread,
+    time::Duration,
 };
 
 pub(crate) enum Connection {
-    Preview,
+    Preview(Duration),
     Greetd(UnixStream),
 }
 
 impl Connection {
-    pub(crate) fn open(preview: bool) -> Result<Self> {
-        if preview {
-            Ok(Self::Preview)
+    pub(crate) fn open(preview_delay: Option<Duration>) -> Result<Self> {
+        if let Some(delay) = preview_delay {
+            Ok(Self::Preview(delay))
         } else {
             let path = env::var_os("GREETD_SOCK").ok_or("GREETD_SOCK is not set")?;
             Ok(Self::Greetd(UnixStream::connect(path)?))
@@ -23,14 +25,19 @@ impl Connection {
 
     pub(crate) fn try_clone(&self) -> Result<Self> {
         Ok(match self {
-            Self::Preview => Self::Preview,
+            Self::Preview(delay) => Self::Preview(*delay),
             Self::Greetd(socket) => Self::Greetd(socket.try_clone()?),
         })
     }
 
     pub(crate) fn send(&mut self, message: Value) -> Result<Value> {
         match self {
-            Self::Preview => preview_reply(message),
+            Self::Preview(delay) => {
+                if message["type"] == "post_auth_message_response" {
+                    thread::sleep(*delay);
+                }
+                preview_reply(message)
+            }
             Self::Greetd(socket) => request(socket, message),
         }
     }
