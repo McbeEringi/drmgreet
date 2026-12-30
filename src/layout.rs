@@ -128,7 +128,7 @@ pub(crate) struct Shape {
 }
 
 pub(crate) enum Content<'a> {
-    Text(&'a str),
+    Text(&'a str, bool),
     Notice(&'a [(&'a str, u8)]),
     Field(Field),
 }
@@ -137,6 +137,7 @@ pub(crate) struct PanelEntry<'a> {
     pub(crate) tag: u8,
     pub(crate) content: Content<'a>,
     pub(crate) shape: Shape,
+    pub(crate) text_lines: Vec<&'a str>,
 }
 
 pub(crate) struct Panel<'a> {
@@ -157,7 +158,8 @@ impl<'a> Layout<'a> {
         settings: &Settings,
         text: impl Fn(u8) -> &'a str,
         notice: &'a [(&'a str, u8)],
-        mut measure: impl FnMut(&Content<'a>, i32) -> i32,
+        fields: [(&str, &str); 3],
+        mut measure: impl FnMut(&str, i32) -> (usize, i32),
     ) -> Self {
         let (width, height) = size;
         let inset =
@@ -169,7 +171,7 @@ impl<'a> Layout<'a> {
             let entries = style.entry.iter().enumerate().map(|(index, entry)| {
                 let id = tag(number, (index + 1) as u8);
                 let content = match entry {
-                    Entry::Text(_) => Content::Text(text(id)),
+                    Entry::Text(_, wrap) => Content::Text(text(id), *wrap),
                     Entry::Notice => Content::Notice(notice),
                     field => Content::Field(field.field().expect("field entry")),
                 };
@@ -184,6 +186,7 @@ impl<'a> Layout<'a> {
                 available,
                 inset,
                 entries,
+                fields,
                 &mut measure,
             ) {
                 panels.push(panel);
@@ -228,7 +231,8 @@ impl<'a> Panel<'a> {
         available: [i32; 2],
         inset: i32,
         entries: impl IntoIterator<Item = (u8, Content<'a>)>,
-        measure: &mut impl FnMut(&Content<'a>, i32) -> i32,
+        fields: [(&str, &str); 3],
+        measure: &mut impl FnMut(&str, i32) -> (usize, i32),
     ) -> Option<Self> {
         let entries: Vec<_> = entries.into_iter().collect();
         let reserved = entries
@@ -243,6 +247,56 @@ impl<'a> Panel<'a> {
         let max_width = available[0] - 2 * margin;
         let padding = i32::from(style.padding)
             .min((available[1] - 2 * margin - fixed).max(0) / (reserved.max(1) * 2));
+        let width = style
+            .width
+            .map_or_else(
+                || {
+                    entries
+                        .iter()
+                        .filter_map(|(_, entry)| {
+                            let inset = if matches!(entry, Content::Field(_)) {
+                                padding.max(crate::text::CELL_WIDTH as i32)
+                            } else {
+                                padding
+                            }
+                            .min(max_width / 2);
+                            let limit = max_width - 2 * inset;
+                            let mut widest = |text: &str| {
+                                text.lines()
+                                    .map(|line| {
+                                        let (fitted, width) = measure(line, limit);
+                                        if fitted < line.len() {
+                                            limit
+                                        } else {
+                                            width
+                                        }
+                                    })
+                                    .max()
+                                    .unwrap_or(0)
+                            };
+                            let natural = match entry {
+                                Content::Text(text, _) if text.is_empty() => return None,
+                                Content::Text(text, _) => widest(text),
+                                Content::Notice(layers) => layers
+                                    .iter()
+                                    .map(|(text, _)| widest(text))
+                                    .max()
+                                    .unwrap_or(0),
+                                Content::Field(field) => {
+                                    let (label, value) = fields[field.row()];
+                                    widest(label).max(widest(value))
+                                }
+                            };
+                            Some(natural + 2 * inset)
+                        })
+                        .max()
+                        .unwrap_or(0)
+                        .max(1)
+                },
+                |width| i32::from(width.get()),
+            )
+            .min(max_width);
+        let text_width = width - 2 * padding.min(width / 2);
         let gap = i32::from(style.gap);
         let mut remaining = available[1] - 2 * margin - reserved * (cell + 2 * padding);
         let mut offset = 0;
@@ -257,6 +311,7 @@ impl<'a> Panel<'a> {
             } else {
                 gap
             };
+            let mut text_lines = Vec::new();
             let height = match content {
                 Content::Field(_) => {
                     reserved_left -= 1;
@@ -280,14 +335,30 @@ impl<'a> Panel<'a> {
                     remaining -= extra_height + entry_gap;
                     cell + 2 * padding + extra_height
                 }
-                Content::Text(text) => {
+                Content::Text(text, wrap) => {
                     let future_gap = gap.saturating_mul(reserved_left);
                     let budget = (remaining - entry_gap - future_gap - 2 * padding).max(0);
-                    let lines = text.lines().take((budget / cell) as usize).count() as i32;
-                    if lines == 0 {
+                    let limit = (budget / cell) as usize;
+                    if wrap {
+                        for line in text.lines() {
+                            let mut rest = Some(line);
+                            while text_lines.len() < limit {
+                                let Some(line) = wrap_line(&mut rest, text_width, measure) else {
+                                    break;
+                                };
+                                text_lines.push(line);
+                            }
+                            if text_lines.len() == limit {
+                                break;
+                            }
+                        }
+                    } else {
+                        text_lines.extend(text.lines().take(limit));
+                    }
+                    if text_lines.is_empty() {
                         continue;
                     }
-                    let height = lines * cell + 2 * padding;
+                    let height = text_lines.len() as i32 * cell + 2 * padding;
                     remaining -= height + entry_gap;
                     height
                 }
@@ -296,6 +367,7 @@ impl<'a> Panel<'a> {
             placed.push(PanelEntry {
                 tag: id,
                 content,
+                text_lines,
                 shape: Shape {
                     rect: [0.0, offset as f32, 0.0, height as f32],
                     radius: f32::from(style.radius),
@@ -306,27 +378,6 @@ impl<'a> Panel<'a> {
         if placed.is_empty() {
             return None;
         }
-        let width = style
-            .width
-            .map_or_else(
-                || {
-                    placed
-                        .iter()
-                        .map(|entry| {
-                            let padding = if matches!(entry.content, Content::Field(_)) {
-                                padding.max(crate::text::CELL_WIDTH as i32)
-                            } else {
-                                padding
-                            };
-                            measure(&entry.content, (max_width - 2 * padding).max(0)) + 2 * padding
-                        })
-                        .max()
-                        .unwrap_or(0)
-                        .max(1)
-                },
-                |width| i32::from(width.get()),
-            )
-            .min(max_width);
         let size = [width + 2 * margin, offset + 2 * margin];
         let x = inset + position.0[0].at(available[0] - size[0]);
         let y = inset + position.0[1].at(available[1] - size[1]);
@@ -346,6 +397,32 @@ impl<'a> Panel<'a> {
             entries: placed,
         })
     }
+}
+
+fn wrap_line<'a>(
+    remaining: &mut Option<&'a str>,
+    width: i32,
+    measure: &mut impl FnMut(&str, i32) -> (usize, i32),
+) -> Option<&'a str> {
+    let line = remaining.take()?;
+    let (fitted, _) = measure(line, width);
+    if fitted == line.len() {
+        return Some(line);
+    }
+    // Advance even when one glyph is wider than the available space.
+    let first_char = line.chars().next()?.len_utf8();
+    let hard_break = fitted.max(first_char);
+    let split = if line[hard_break..].starts_with(char::is_whitespace) {
+        hard_break
+    } else {
+        line[..hard_break]
+            .rfind(char::is_whitespace)
+            .filter(|&index| !line[..index].trim().is_empty())
+            .unwrap_or(hard_break)
+    };
+    let tail = line[split..].trim_start();
+    *remaining = (!tail.is_empty()).then_some(tail);
+    Some(line[..split].trim_end())
 }
 
 pub(crate) fn rounded_rows(
@@ -395,7 +472,8 @@ mod tests {
                     _ => "",
                 },
                 notice,
-                |_, _| 0,
+                [("", ""); 3],
+                |line, _| (line.len(), 0),
             )
         };
         let blank = build(&[], "");
@@ -428,9 +506,10 @@ panel position="left" { text template="${log}"; }
             &settings,
             |id| if id == 0x22 { "Second line" } else { "" },
             &[],
-            |entry, _| match entry {
-                Content::Text("Second line") => 90,
-                _ => panic!("only the visible text in the automatic-width panel is measured"),
+            [("", ""); 3],
+            |line, _| {
+                assert_eq!(line, "Second line");
+                (line.len(), 90)
             },
         );
         assert_eq!(layout.panels.len(), 2);
@@ -440,6 +519,48 @@ panel position="left" { text template="${log}"; }
         assert_eq!(panel.entries[0].shape.rect[2], 98.0);
         assert_eq!(panel.shape.rect[2], 114.0);
         assert_eq!(panel.shape.rect[0] + panel.shape.rect[2], 784.0);
+        Ok(())
+    }
+
+    #[test]
+    fn wraps_after_resolving_fixed_and_automatic_widths() -> crate::Result<()> {
+        let settings = Settings::parse(
+            r#"
+panel width=320 { session; user; password; }
+panel width=58 { text "fixed" wrap=#true; }
+panel width=#null { text "automatic" wrap=#true; }
+panel width=#null { text "short" wrap=#true; }
+"#,
+        )?;
+        let layout = Layout::new(
+            (110, 400),
+            &settings,
+            |id| match id {
+                0x21 => "ab cd ef\n日本語日本語",
+                0x31 => "one two three four",
+                0x41 => "short",
+                _ => "",
+            },
+            &[],
+            [("", ""); 3],
+            |line, width| {
+                let chars = (width.max(0) / 10) as usize;
+                let fit = line
+                    .char_indices()
+                    .nth(chars)
+                    .map_or(line.len(), |(index, _)| index);
+                (fit, line[..fit].chars().count() as i32 * 10)
+            },
+        );
+        let fixed = &layout.panels[1].entries[0];
+        assert_eq!(fixed.text_lines, ["ab cd", "ef", "日本語日本", "語"]);
+        assert_eq!(fixed.shape.rect[3], 104.0);
+        let automatic = &layout.panels[2].entries[0];
+        assert_eq!(automatic.shape.rect[2], 62.0);
+        assert_eq!(automatic.text_lines, ["one", "two", "three", "four"]);
+        let short = &layout.panels[3].entries[0];
+        assert_eq!(short.shape.rect[2], 58.0);
+        assert_eq!(short.text_lines, ["short"]);
         Ok(())
     }
 
@@ -480,7 +601,8 @@ panel position="right bottom" width=300 margin=8 {
             &config,
             text,
             &[("Preview mode", 255)],
-            |_, _| 0,
+            [("", ""); 3],
+            |line, _| (line.len(), 0),
         );
         let [first, second] = layout.panels.as_slice() else {
             panic!("expected two configured panels");

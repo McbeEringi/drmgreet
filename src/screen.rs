@@ -299,23 +299,26 @@ fn paint(
             let available = width - 2 * padding;
             let cell = CELL_HEIGHT as i32;
             let lines = ((height - 2 * panel.padding) / cell).max(0) as usize;
-            let mut draw_text = |text: &str, brightness| {
-                if brightness == 0 {
-                    return;
-                }
-                for (row, line) in text.lines().take(lines).enumerate() {
-                    let safe = safe(line);
-                    let (line, ink) = out.measure(&safe, available);
-                    let x = left + padding + panel.align.offset(available - (ink.end - ink.start))
-                        - ink.start;
-                    out.entry_text(x, baseline + row as i32 * cell, line, brightness, rect);
-                }
+            let mut draw_line = |row: usize, line: &str, brightness| {
+                let safe = safe(line);
+                let (line, ink) = out.measure(&safe, available);
+                let x = left + padding + panel.align.offset(available - (ink.end - ink.start))
+                    - ink.start;
+                out.entry_text(x, baseline + row as i32 * cell, line, brightness, rect);
             };
             match entry.content {
-                Content::Text(text) => draw_text(text, 255),
+                Content::Text(..) => {
+                    for (row, line) in entry.text_lines.iter().enumerate() {
+                        draw_line(row, line, 255);
+                    }
+                }
                 Content::Notice(layers) => {
                     for &(text, brightness) in layers {
-                        draw_text(text, brightness);
+                        if brightness != 0 {
+                            for (row, line) in text.lines().take(lines).enumerate() {
+                                draw_line(row, line, brightness);
+                            }
+                        }
                     }
                 }
                 Content::Field(field) => {
@@ -400,28 +403,10 @@ impl<'a> Screen<'a> {
                     settings,
                     |id| text.get(&id).map_or("", |output| &output.text),
                     &notice,
-                    |entry, max_width| {
-                        let mut measure = |text: &str| {
-                            text.lines()
-                                .map(|line| {
-                                    let (_, ink) = fonts.measure(&safe(line), max_width);
-                                    ink.end - ink.start
-                                })
-                                .max()
-                                .unwrap_or(0)
-                        };
-                        match entry {
-                            Content::Text(text) => measure(text),
-                            Content::Notice(layers) => layers
-                                .iter()
-                                .map(|(text, _)| measure(text))
-                                .max()
-                                .unwrap_or(0),
-                            Content::Field(field) => {
-                                let (label, value) = &rows[field.row()];
-                                measure(label).max(measure(value))
-                            }
-                        }
+                    std::array::from_fn(|index| (rows[index].0, rows[index].1.as_ref())),
+                    |line, max_width| {
+                        let (fitted, ink) = fonts.measure(line, max_width);
+                        (fitted.len(), ink.end - ink.start)
                     },
                 )
             },
@@ -479,7 +464,7 @@ impl<'a> Screen<'a> {
             text_frame.log_revision = self.log_revision;
             for (panel, style) in self.settings.panel.iter().enumerate() {
                 for (entry, settings) in style.entry.iter().enumerate() {
-                    if let Entry::Text(settings) = settings {
+                    if let Entry::Text(settings, _) = settings {
                         let id = tag((panel + 1) as u8, (entry + 1) as u8);
                         redraw |= self
                             .text
@@ -756,9 +741,16 @@ mod tests {
                 height,
                 fonts: &mut fonts,
             };
-            let rect = Layout::new((width, height), &settings, |_| "", &[], |_, _| 0)
-                .focus(0.0)
-                .rect;
+            let rect = Layout::new(
+                (width, height),
+                &settings,
+                |_| "",
+                &[],
+                [("", ""); 3],
+                |line, _| (line.len(), 0),
+            )
+            .focus(0.0)
+            .rect;
             let origin = canvas.field_text_origin(
                 text,
                 rect,
@@ -787,9 +779,16 @@ mod tests {
         render("Odd");
         render("Even");
         let span = render(&"W".repeat(50));
-        let [left, _, width, _] = Layout::new((width, height), &settings, |_| "", &[], |_, _| 0)
-            .focus(0.0)
-            .rect;
+        let [left, _, width, _] = Layout::new(
+            (width, height),
+            &settings,
+            |_| "",
+            &[],
+            [("", ""); 3],
+            |line, _| (line.len(), 0),
+        )
+        .focus(0.0)
+        .rect;
         assert!(span.start as f32 >= left);
         assert!((span.end as f32) < left + width);
         Ok(())
@@ -844,7 +843,8 @@ mod tests {
                         }
                     },
                     &[(&form.notice, 255)],
-                    |_, _| 0,
+                    [("", ""); 3],
+                    |line, _| (line.len(), 0),
                 ),
                 Shape {
                     rect: [0.0; 4],

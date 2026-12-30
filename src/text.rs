@@ -130,6 +130,10 @@ impl Fonts {
         let mut end = 0;
         let mut bounds = 0..0;
         for (index, ch) in text.char_indices() {
+            if ch.is_control() {
+                end = index + ch.len_utf8();
+                continue;
+            }
             let mut step = advance(ch);
             if ch != ' ' {
                 let ink = &self.glyph(ch).ink;

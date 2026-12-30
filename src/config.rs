@@ -1,5 +1,5 @@
 use crate::{text_template::Template, Result};
-use kdl::{KdlDocument, KdlNode, KdlValue};
+use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 use std::{
     collections::HashSet,
     fmt::Write,
@@ -31,7 +31,7 @@ impl Default for Settings {
                 PanelSettings {
                     width: NonZeroU16::new(320),
                     entry: vec![
-                        Entry::Text(TextSettings::default()),
+                        Entry::Text(TextSettings::default(), false),
                         Entry::Session,
                         Entry::User,
                         Entry::Password,
@@ -42,13 +42,13 @@ impl Default for Settings {
                 PanelSettings {
                     position: "bottom left".into(),
                     width: NonZeroU16::new(180),
-                    entry: vec![Entry::Text(TextSettings::startup_time())],
+                    entry: vec![Entry::Text(TextSettings::startup_time(), false)],
                     ..PanelSettings::default()
                 },
                 PanelSettings {
                     position: "top left".into(),
                     align: Align::Left,
-                    entry: vec![Entry::Text(TextSettings::template("${log}"))],
+                    entry: vec![Entry::Text(TextSettings::template("${log}"), true)],
                     ..PanelSettings::default()
                 },
             ],
@@ -112,7 +112,7 @@ impl Default for PanelSettings {
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum Entry {
-    Text(TextSettings),
+    Text(TextSettings, bool),
     Session,
     User,
     Password,
@@ -123,7 +123,7 @@ impl Entry {
     pub(crate) fn field(&self) -> Option<crate::form::Field> {
         use crate::form::Field;
         match self {
-            Self::Text(_) | Self::Notice => None,
+            Self::Text(..) | Self::Notice => None,
             Self::Session => Some(Field::Session),
             Self::User => Some(Field::User),
             Self::Password => Some(Field::Password),
@@ -147,39 +147,49 @@ impl TextSettings {
         Self::template("Startup: ${startup_time} ms")
     }
 
-    fn parse(node: &KdlNode) -> Result<Self> {
+    fn parse(node: &KdlNode) -> Result<(Self, bool)> {
         if node.children().is_some() {
             return Err(invalid(node, "text without child nodes"));
         }
-        if let [entry] = node.entries() {
-            if entry.name().is_none() {
-                return Ok(Self::Literal(string(node, entry.value())?));
+        let (literal, entries) = match node.entries().split_first() {
+            Some((entry, rest)) if entry.name().is_none() => {
+                (Some(string(node, entry.value())?), rest)
             }
-        }
-
+            _ => (None, node.entries()),
+        };
         let mut cmd = None;
         let mut template = None;
         let mut update = None;
-        for (key, value) in properties(node)? {
+        let mut wrap = false;
+        for (key, value) in properties(node, entries)? {
             match key {
                 "cmd" => cmd = Some(string(node, value)?),
                 "template" => template = Some(string(node, value)?),
                 "update" => update = Some(unsigned(node, value)?),
+                "wrap" => {
+                    wrap = value
+                        .as_bool()
+                        .ok_or_else(|| invalid(node, "wrap=#true or wrap=#false"))?
+                }
                 _ => return Err(format!("text: unknown property {key}").into()),
             }
         }
-        match (cmd, template, update) {
-            (Some(cmd), None, update) => Ok(Self::Command {
+        let text = match (literal, cmd, template, update) {
+            (Some(text), None, None, None) => Self::Literal(text),
+            (None, Some(cmd), None, update) => Self::Command {
                 cmd,
                 update: update.unwrap_or(1),
-            }),
-            (None, Some(template), None) => Ok(Self::Template(Template::parse(template)?)),
-            (None, Some(_), Some(_)) => Err("text: update requires cmd".into()),
-            _ => Err(invalid(
-                node,
-                "exactly one string argument, template, or cmd",
-            )),
-        }
+            },
+            (None, None, Some(template), None) => Self::Template(Template::parse(template)?),
+            (None, None, Some(_), Some(_)) => return Err("text: update requires cmd".into()),
+            _ => {
+                return Err(invalid(
+                    node,
+                    "exactly one string argument, template, or cmd",
+                ))
+            }
+        };
+        Ok((text, wrap))
     }
 }
 
@@ -243,9 +253,9 @@ fn argument(node: &KdlNode) -> Result<&KdlValue> {
     }
 }
 
-fn properties(node: &KdlNode) -> Result<Vec<(&str, &KdlValue)>> {
+fn properties<'a>(node: &KdlNode, entries: &'a [KdlEntry]) -> Result<Vec<(&'a str, &'a KdlValue)>> {
     let mut seen = HashSet::new();
-    node.entries()
+    entries
         .iter()
         .map(|entry| {
             let name = entry
@@ -263,7 +273,7 @@ fn properties(node: &KdlNode) -> Result<Vec<(&str, &KdlValue)>> {
 impl Entry {
     fn parse(node: &KdlNode) -> Result<Self> {
         if node.name().value() == "text" {
-            return TextSettings::parse(node).map(Self::Text);
+            return TextSettings::parse(node).map(|(text, wrap)| Self::Text(text, wrap));
         }
         if args(node)?.next().is_some() {
             return Err(invalid(node, "no arguments"));
@@ -273,7 +283,7 @@ impl Entry {
             "user" => Self::User,
             "password" => Self::Password,
             "notice" => Self::Notice,
-            "startup-time" => Self::Text(TextSettings::startup_time()),
+            "startup-time" => Self::Text(TextSettings::startup_time(), false),
             name => return Err(format!("panel: unknown entry {name}").into()),
         })
     }
@@ -282,7 +292,7 @@ impl Entry {
 impl PanelSettings {
     fn parse(node: &KdlNode) -> Result<Self> {
         let mut panel = Self::default();
-        for (key, value) in properties(node)? {
+        for (key, value) in properties(node, node.entries())? {
             match key {
                 "position" => panel.position = string(node, value)?,
                 "align" => {
@@ -383,19 +393,24 @@ impl Settings {
             )?;
             for entry in panel.entry {
                 match entry {
-                    Entry::Text(TextSettings::Literal(text)) => {
-                        writeln!(output, "    text {}", KdlValue::String(text))?
+                    Entry::Text(text, wrap) => {
+                        let wrap = if wrap { " wrap=#true" } else { "" };
+                        match text {
+                            TextSettings::Literal(text) => {
+                                writeln!(output, "    text {}{wrap}", KdlValue::String(text))?
+                            }
+                            TextSettings::Template(template) => writeln!(
+                                output,
+                                "    text template={}{wrap}",
+                                KdlValue::String(template.source)
+                            )?,
+                            TextSettings::Command { cmd, update } => writeln!(
+                                output,
+                                "    text cmd={} update={update}{wrap}",
+                                KdlValue::String(cmd)
+                            )?,
+                        }
                     }
-                    Entry::Text(TextSettings::Template(template)) => writeln!(
-                        output,
-                        "    text template={}",
-                        KdlValue::String(template.source)
-                    )?,
-                    Entry::Text(TextSettings::Command { cmd, update }) => writeln!(
-                        output,
-                        "    text cmd={} update={update}",
-                        KdlValue::String(cmd)
-                    )?,
                     Entry::Session => writeln!(output, "    session")?,
                     Entry::User => writeln!(output, "    user")?,
                     Entry::Password => writeln!(output, "    password")?,
@@ -561,16 +576,26 @@ animation {
         };
         assert_eq!(
             parse(r#"text "$HOME""#)?,
-            TextSettings::Literal("$HOME".into())
+            (TextSettings::Literal("$HOME".into()), false)
         );
         assert_eq!(
             parse(r#"text cmd="hostname" update=0"#)?,
-            TextSettings::Command {
-                cmd: "hostname".into(),
-                update: 0
-            },
+            (
+                TextSettings::Command {
+                    cmd: "hostname".into(),
+                    update: 0
+                },
+                false
+            ),
         );
+        assert_eq!(
+            parse(r#"text "fixed" wrap=#true"#)?,
+            (TextSettings::Literal("fixed".into()), true)
+        );
+        assert!(parse(r#"text template="${log}" wrap=#true"#)?.1);
+        assert!(parse(r#"text cmd="hostname" wrap=#true"#)?.1);
         for invalid in [
+            r#"text "fixed" wrap="true""#,
             r#"text "fixed" update=1"#,
             r#"text template="${date:%F}" update=1"#,
             r#"text template="${startup_time}" cmd="hostname""#,

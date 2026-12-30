@@ -182,13 +182,15 @@ panel position="bottom left" width=180 {
 }
 
 panel position="top left" align=left {
-    text template="${log}"
+    text template="${log}" wrap=#true
 }
 ```
 
 A `notice` entry reserves one line when empty. Message changes crossfade, including fading in from empty and fading out on Esc. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame as an integer number of milliseconds. The older `startup-time` entry is an alias for the `text` entry above.
 
 `${log}` shows recoverable diagnostics such as shader compilation and link failures or background image errors. An empty `text template="${log}"` takes no space, and its panel is hidden if it has no other visible entries.
+
+Use `wrap=#true` on a `text` entry to wrap its lines inside the resolved panel width. Wrapping prefers whitespace and falls back to character boundaries. The default is `wrap=#false`. With `width=#null` or no width, the panel sizes to its unwrapped contents up to the space available on screen.
 
 Animation durations are set in milliseconds. Use `0` to disable an individual animation.
 
