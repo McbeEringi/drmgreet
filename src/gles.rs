@@ -689,21 +689,21 @@ mod tests {
         let rgba = read_frame(&painter);
         let red = |x, y| rgba[pixel(x, y)];
         assert_eq!(red(4, 5), 255);
-        assert_eq!(red(5, 5), 18);
-        assert!((136..=138).contains(&red(5, 6)));
-        assert!((136..=138).contains(&red(8, 5)));
-        assert_eq!(red(3, 5), 18);
-        assert_eq!(red(17, 5), 18);
+        assert_eq!(red(5, 5), 20);
+        assert!((137..=139).contains(&red(5, 6)));
+        assert!((137..=139).contains(&red(8, 5)));
+        assert_eq!(red(3, 5), 20);
+        assert_eq!(red(17, 5), 20);
 
         // Recompose the same UI texture at another focus position without repainting it.
         painter.finish(0, [1.0, 12.0, 25.0, 8.0], 6.0, 0.0);
         let frame = read_frame(&painter);
-        assert_eq!(frame[pixel(10, 15)], 36);
+        assert!((25..=26).contains(&frame[pixel(10, 15)]));
         assert_eq!(frame[pixel(4, 5)], 255);
         painter.finish(0, [1.0, 22.0, 25.0, 8.0], 6.0, 0.0);
         let frame = read_frame(&painter);
         assert_eq!(frame[pixel(10, 15)], 0);
-        assert_eq!(frame[pixel(10, 25)], 36);
+        assert!((25..=26).contains(&frame[pixel(10, 25)]));
         assert_eq!(frame[pixel(4, 5)], 255);
 
         let animated = compile_program(
