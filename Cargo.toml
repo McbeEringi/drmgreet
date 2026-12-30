@@ -20,7 +20,8 @@ yeslogic-fontconfig-sys = "6"
 gbm = { version = "0.15", default-features = false, features = ["drm-support"], optional = true }
 glow = { version = "0.17", optional = true }
 khronos-egl = { version = "6", features = ["static"], optional = true }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
 
 [features]
 default = ["gles"]
-gles = ["dep:gbm", "dep:glow", "dep:khronos-egl"]
+gles = ["dep:gbm", "dep:glow", "dep:khronos-egl", "dep:image"]

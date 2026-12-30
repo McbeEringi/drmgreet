@@ -1,6 +1,7 @@
 use crate::{Result, DEFAULT_SHADER};
 use gbm::{AsRaw, BufferObject, BufferObjectFlags, Device, Format, Surface};
 use glow::HasContext;
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbaImage};
 use khronos_egl as egl;
 use std::{
     collections::HashMap,
@@ -14,6 +15,7 @@ use std::{
 const PLATFORM_GBM: egl::Enum = 0x31d7;
 const SHADER_PATH: &str = "/etc/drmgreet/main.frag";
 const ATLAS_SIZE: i32 = 1024;
+const MAX_BACKGROUND_TEXTURE_BYTES: u64 = 64 * 1024 * 1024;
 
 struct Egl {
     display: egl::Display,
@@ -149,7 +151,7 @@ impl Renderer {
         }
         let gl = egl.activate(config)?;
         let _ = egl::API.swap_interval(display, 0);
-        let painter = Painter::new(gl, sizes, Some(Path::new(SHADER_PATH)))?;
+        let painter = Painter::new(gl, sizes, Some(Path::new(SHADER_PATH)), Path::new("/etc"))?;
         Ok(Self {
             painter,
             egl,
@@ -278,6 +280,91 @@ fn active_uniform_location(
     }
 }
 
+fn decode_background(path: &Path, max_size: u32) -> Result<RgbaImage> {
+    if !fs::metadata(path)?.is_file() {
+        return Err("expected a regular image file".into());
+    }
+    let mut reader = ImageReader::open(path)?.with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(max_size);
+    limits.max_image_height = Some(max_size);
+    limits.max_alloc = Some(2 * MAX_BACKGROUND_TEXTURE_BYTES);
+    reader.limits(limits);
+    let decoder = reader.into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    let texture_bytes = u64::from(width) * u64::from(height) * 4;
+    if width == 0 || height == 0 || texture_bytes > MAX_BACKGROUND_TEXTURE_BYTES {
+        return Err("background image exceeds the texture size budget or is empty".into());
+    }
+    let mut image = DynamicImage::from_decoder(decoder)?.into_rgba8();
+    image::imageops::flip_vertical_in_place(&mut image);
+    Ok(image)
+}
+
+fn load_background(directory: &Path, max_size: u32) -> Option<RgbaImage> {
+    let path = fs::read_dir(directory)
+        .ok()?
+        .flatten()
+        .find(|entry| entry.file_name().as_encoded_bytes().starts_with(b"image."))?
+        .path();
+    match decode_background(&path, max_size) {
+        Ok(image) => Some(image),
+        Err(error) => {
+            eprintln!("drmgreet: background image {}: {error}", path.display());
+            None
+        }
+    }
+}
+
+fn install_background(
+    gl: &glow::Context,
+    program: glow::Program,
+    load: impl FnOnce(u32) -> Option<RgbaImage>,
+) -> Result<Option<glow::Texture>> {
+    let Some(sampler) = active_uniform_location(gl, program, "image", glow::SAMPLER_2D) else {
+        return Ok(None);
+    };
+    let resolution = active_uniform_location(gl, program, "image_resolution", glow::FLOAT_VEC2);
+    // SAFETY: The compositing program and texture belong to the current context.
+    unsafe {
+        let max_size = gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE).clamp(1, 8192) as u32;
+        let image = load(max_size);
+        let (width, height, pixels) = image.as_ref().map_or((1, 1, &[0; 4][..]), |image| {
+            (
+                image.width() as i32,
+                image.height() as i32,
+                image.as_raw().as_slice(),
+            )
+        });
+        let texture = gl.create_texture()?;
+        gl.active_texture(glow::TEXTURE1);
+        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+        for name in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, name, glow::LINEAR as i32);
+        }
+        for name in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, name, glow::CLAMP_TO_EDGE as i32);
+        }
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA8 as i32,
+            width,
+            height,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(pixels)),
+        );
+        gl.active_texture(glow::TEXTURE0);
+        gl.use_program(Some(program));
+        gl.uniform_1_i32(Some(&sampler), 1);
+        let (width, height) = image.as_ref().map_or((0, 0), RgbaImage::dimensions);
+        gl.uniform_2_f32(resolution.as_ref(), width as f32, height as f32);
+        Ok(Some(texture))
+    }
+}
+
 fn composite_program(gl: &glow::Context, shader: Option<&Path>) -> Result<glow::Program> {
     if let Some(path) = shader {
         let custom = (|| -> Result<Option<glow::Program>> {
@@ -355,6 +442,7 @@ pub(crate) struct Painter {
     focus_radius: Option<glow::UniformLocation>,
     time: Option<glow::UniformLocation>,
     atlas: glow::Texture,
+    background: Option<glow::Texture>,
     targets: Vec<UiTarget>,
     vao: glow::VertexArray,
     vertex_buffer: glow::Buffer,
@@ -366,7 +454,12 @@ pub(crate) struct Painter {
 }
 
 impl Painter {
-    fn new(gl: glow::Context, sizes: &[(u16, u16)], shader: Option<&Path>) -> Result<Self> {
+    fn new(
+        gl: glow::Context,
+        sizes: &[(u16, u16)],
+        shader: Option<&Path>,
+        background_dir: &Path,
+    ) -> Result<Self> {
         // All GL calls use the EGL context bound on this thread.
         unsafe {
             let program = compile_program(&gl, TEXT_VERTEX, TEXT_FRAGMENT)?;
@@ -400,6 +493,8 @@ impl Painter {
                 .iter()
                 .map(|&size| UiTarget::open(&gl, size))
                 .collect::<Result<Vec<_>>>()?;
+            let background =
+                install_background(&gl, composite, |size| load_background(background_dir, size))?;
             Ok(Self {
                 gl,
                 program,
@@ -409,6 +504,7 @@ impl Painter {
                 focus_radius,
                 time,
                 atlas,
+                background,
                 targets,
                 vao,
                 vertex_buffer,
@@ -611,6 +707,9 @@ impl Drop for Painter {
                 self.gl.delete_texture(target.texture);
             }
             self.gl.delete_texture(self.atlas);
+            if let Some(background) = self.background {
+                self.gl.delete_texture(background);
+            }
             self.gl.delete_program(self.program);
             self.gl.delete_program(self.composite);
         }
@@ -620,6 +719,27 @@ impl Drop for Painter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loads_png_background_and_falls_back_on_decode_error() -> Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("drmgreet-background-{}", std::process::id()));
+        fs::create_dir(&directory)?;
+        let path = directory.join("image.png");
+        let result = (|| -> Result<()> {
+            let image = RgbaImage::from_fn(1, 2, |_, y| image::Rgba([0, y as u8, 0, 255]));
+            image.save(&path)?;
+            let decoded = load_background(&directory, 8).expect("decoded background");
+            assert_eq!(decoded.dimensions(), (1, 2));
+            assert_eq!(decoded.get_pixel(0, 0).0, [0, 1, 0, 255]);
+            fs::write(&path, b"invalid PNG")?;
+            assert!(load_background(&directory, 8).is_none());
+            Ok(())
+        })();
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_dir(directory);
+        result
+    }
 
     #[test]
     #[ignore = "requires a Mesa surfaceless EGL driver"]
@@ -641,7 +761,12 @@ mod tests {
             &[egl::WIDTH, 32, egl::HEIGHT, 32, egl::NONE],
         )?;
         egl.windows.push(surface);
-        let mut painter = Painter::new(egl.activate(config)?, &[(32, 32)], None)?;
+        let mut painter = Painter::new(
+            egl.activate(config)?,
+            &[(32, 32)],
+            None,
+            Path::new("/dev/null"),
+        )?;
         assert!(
             painter.time.is_none(),
             "the built-in shader leaves time unused"
@@ -705,6 +830,29 @@ mod tests {
         assert_eq!(frame[pixel(10, 15)], 0);
         assert!((25..=26).contains(&frame[pixel(10, 25)]));
         assert_eq!(frame[pixel(4, 5)], 255);
+
+        let background = install_background(&painter.gl, painter.composite, |_| {
+            Some(RgbaImage::from_fn(4, 2, |x, y| {
+                image::Rgba(if x == 0 || x == 3 {
+                    [255, 0, 0, 255]
+                } else if y == 0 {
+                    [0, 0, 255, 255]
+                } else {
+                    [0, 255, 0, 255]
+                })
+            }))
+        })?;
+        if let Some(old) = std::mem::replace(&mut painter.background, background) {
+            unsafe { painter.gl.delete_texture(old) };
+        }
+        painter.finish(0, [0.0; 4], 0.0, 0.0);
+        let frame = read_frame(&painter);
+        assert_eq!(&frame[pixel(16, 0)..][..3], &[0, 255, 0]);
+        assert_eq!(&frame[pixel(16, 31)..][..3], &[0, 0, 255]);
+        assert!(
+            frame[pixel(0, 0)] < 128,
+            "cover crops the red outer columns"
+        );
 
         let animated = compile_program(
             &painter.gl,

@@ -5,6 +5,8 @@ precision highp float;
 // G bits 7–4: panel ID (0 outside; 1–15 configured in order).
 // G bits 3–0: entry ID (0 panel background; 1–15 entries in panel order).
 uniform highp sampler2D ui_texture;
+uniform highp sampler2D image;
+uniform vec2 image_resolution;
 uniform vec2 resolution;
 // Monotonic seconds since process startup.
 uniform float time;
@@ -22,6 +24,14 @@ float rounded_rect(vec2 pixel, vec4 rect, float radius) {
     return 1. - smoothstep(-.5, .5, distance);
 }
 
+vec3 cover(vec2 pixel) {
+    if (image_resolution.x <= 0.) return vec3(0);
+    vec2 scale = resolution / image_resolution;
+    vec2 extent = image_resolution * max(scale.x, scale.y);
+    vec4 texel = texture(image, (pixel - resolution * .5) / extent + .5);
+    return texel.rgb * texel.a;
+}
+
 void main() {
     vec2 pixel = gl_FragCoord.xy;
     vec2 ui = texelFetch(ui_texture, ivec2(pixel), 0).rg;
@@ -31,6 +41,7 @@ void main() {
     vec3 diffuse = vec3(0);
 
     // background
+    diffuse = cover(pixel);
     // diffuse = vec3(pixel/resolution, sin(time)*.5+.5);
 
     // panel

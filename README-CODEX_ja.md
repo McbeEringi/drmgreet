@@ -203,6 +203,8 @@ drmgreet は `/etc/drmgreet/main.frag` を自動で読み込みます。GLSL ES 
 
 `uniform float time` には、プロセス起動からの経過秒数を渡します。リンク後に `time` が有効な uniform として残っていれば、drmgreet はフレームごとに合成し直します。宣言だけで使われない場合は、入力や UI アニメーションに応じて描画します。
 
+GLES の既定シェーダーは、`/etc/image.*` の最初の一件を背景として読み込み、中央基準の `cover` で拡大・切り抜きします。対応形式は PNG、JPEG、WebP です。該当ファイルがないかデコードできない場合は、透過の 1×1 テクスチャと `image_resolution = vec2(0.0)` を渡します。画像を使用するカスタムシェーダーでは `uniform sampler2D image` と `uniform vec2 image_resolution` を宣言できます。テクスチャの原点は左下です。
+
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
 
 CJK と Nerd Fonts を使うには、対応するフォントをシステムに入れてください。Arch Linux では `noto-fonts-cjk` と `ttf-nerd-fonts-symbols` が候補です。Nerd Fonts の補助私用領域（BMP 外）も描画できます。
