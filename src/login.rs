@@ -6,7 +6,7 @@ use crate::{
     state::State,
     Result,
 };
-use crossterm::event::{KeyCode, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Value};
 use std::{ffi::CStr, sync::Mutex};
 
@@ -47,12 +47,41 @@ fn cycle(current: Option<usize>, count: usize, forward: bool) -> Option<usize> {
     })
 }
 
+// Called only on Enter in the password field. The first secret prompt can
+// consume the password already typed for this submission.
+fn submit(form: &mut Form, send: &mut impl FnMut(Value) -> Result<Value>) -> Result<Value> {
+    let answer = match form.prompt.take() {
+        Some(Prompt::Text { .. }) => Some(std::mem::take(&mut form.answer)),
+        Some(Prompt::Notice) => None,
+        None => {
+            let reply = send(json!({"type":"create_session","username":form.user}))?;
+            if reply["type"] != "auth_message" || reply["auth_message_type"] != "secret" {
+                return Ok(reply);
+            }
+            Some(std::mem::take(&mut form.answer))
+        }
+    };
+    send(json!({"type":"post_auth_message_response","response":answer}))
+}
+
 pub(crate) fn login(
     screen: &mut Screen,
+    settings: &Settings,
+    send: impl FnMut(Value) -> Result<Value>,
+    sessions: &[Session],
+    preview: bool,
+) -> Result<()> {
+    login_with_keys(settings, send, sessions, preview, |form, redraw| {
+        screen.key(form, sessions, redraw)
+    })
+}
+
+fn login_with_keys(
     settings: &Settings,
     mut send: impl FnMut(Value) -> Result<Value>,
     sessions: &[Session],
     preview: bool,
+    mut read_key: impl FnMut(&Form, bool) -> Result<KeyEvent>,
 ) -> Result<()> {
     let mut state = if preview {
         State::default()
@@ -91,18 +120,9 @@ pub(crate) fn login(
         notice: String::new(),
         retry: false,
     };
-    let mut reply = None;
+    let mut reply: Option<Value> = None;
     let mut redraw_ui = true;
     loop {
-        if form.focus == Field::Password
-            && form.prompt.is_none()
-            && !form.retry
-            && reply.is_none()
-            && form.session.is_some()
-            && !form.user.is_empty()
-        {
-            reply = Some(send(json!({"type":"create_session","username":form.user}))?);
-        }
         if let Some(mut reply) = reply.take() {
             redraw_ui = true;
             if reply["type"] == "success" {
@@ -146,7 +166,7 @@ pub(crate) fn login(
             }
         }
 
-        let key = match screen.key(&form, sessions, redraw_ui) {
+        let key = match read_key(&form, redraw_ui) {
             Ok(key) => key,
             Err(error) => {
                 let _ = form.cancel(&mut send);
@@ -221,13 +241,7 @@ pub(crate) fn login(
                 form.notice.clear();
             }
             (Field::Password, KeyCode::Enter) => {
-                if let Some(prompt) = form.prompt.take() {
-                    let answer = matches!(prompt, Prompt::Text { .. })
-                        .then(|| std::mem::take(&mut form.answer));
-                    reply = Some(send(
-                        json!({"type":"post_auth_message_response","response":answer}),
-                    )?);
-                }
+                reply = Some(submit(&mut form, &mut send)?);
             }
             (Field::Password, KeyCode::Backspace) => {
                 form.answer.pop();
@@ -243,5 +257,111 @@ pub(crate) fn login(
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ipc::Connection;
+    use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn moving_focus_and_typing_do_not_start_authentication() -> Result<()> {
+        let mut keys = [
+            KeyCode::Right,
+            KeyCode::Down,
+            KeyCode::Up,
+            KeyCode::Enter,
+            KeyCode::Tab,
+            KeyCode::Up,
+            KeyCode::Char('d'),
+            KeyCode::Char('e'),
+            KeyCode::Char('m'),
+            KeyCode::Char('o'),
+            KeyCode::Enter,
+        ]
+        .into_iter();
+        let requests = RefCell::new(Vec::new());
+        let mut preview = Connection::Preview;
+        login_with_keys(
+            &Settings::default(),
+            |message| {
+                requests
+                    .borrow_mut()
+                    .push(message["type"].as_str().unwrap().to_owned());
+                preview.send(message)
+            },
+            &crate::sessions::load(true, None),
+            true,
+            |_, _| {
+                assert!(requests.borrow().is_empty());
+                Ok(KeyEvent::new(
+                    keys.next().expect("demo login should finish"),
+                    KeyModifiers::NONE,
+                ))
+            },
+        )?;
+        assert_eq!(
+            requests.into_inner(),
+            [
+                "create_session",
+                "post_auth_message_response",
+                "start_session"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn additional_pam_prompts_wait_for_another_enter() -> Result<()> {
+        let mut keys = [
+            KeyCode::Right,
+            KeyCode::Down,
+            KeyCode::Char('x'),
+            KeyCode::Enter,
+            KeyCode::Char('y'),
+            KeyCode::Enter,
+        ]
+        .into_iter();
+        let requests = Cell::new(0);
+        login_with_keys(
+            &Settings::default(),
+            |message| {
+                let count = requests.get();
+                requests.set(count + 1);
+                Ok(match count {
+                    0 => {
+                        assert_eq!(message["type"], "create_session");
+                        json!({"type":"auth_message","auth_message_type":"secret","auth_message":"Password:"})
+                    }
+                    1 => {
+                        assert_eq!(message["response"], "x");
+                        json!({"type":"auth_message","auth_message_type":"secret","auth_message":"Second factor:"})
+                    }
+                    2 => {
+                        assert_eq!(message["response"], "y");
+                        json!({"type":"success"})
+                    }
+                    3 => {
+                        assert_eq!(message["type"], "start_session");
+                        json!({"type":"success"})
+                    }
+                    _ => panic!("unexpected request"),
+                })
+            },
+            &crate::sessions::load(true, None),
+            true,
+            |form, _| {
+                let code = keys.next().expect("login should finish");
+                if requests.get() > 0 {
+                    assert_eq!(requests.get(), 2);
+                    assert!(matches!(form.prompt, Some(Prompt::Text { .. })));
+                }
+                Ok(KeyEvent::new(code, KeyModifiers::NONE))
+            },
+        )?;
+        assert_eq!(requests.get(), 4);
+        Ok(())
     }
 }

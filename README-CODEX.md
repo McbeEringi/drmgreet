@@ -199,6 +199,6 @@ Three fields are stacked in the center of the display in this order: session, us
 
 - Use Up, Down, Tab, or Shift-Tab to move between fields. Ctrl-S jumps to the session field.
 - In the session and user fields, use Left and Right to cycle through the options. Press Enter to advance to the next field. You can also type the username directly.
-- You can start typing a masked password before selecting a user. Once the user and session are set, press Enter in the password field to submit it. If login fails, press Enter to try again. Press Esc to return to the user field or Ctrl-C to exit.
+- You can start typing a masked password before selecting a user. With the user and session selected, press Enter in the password field to start authentication. Moving focus and typing alone never start a login attempt. If login fails, press Enter to try again. Press Esc to return to the user field or Ctrl-C to exit.
 
 drmgreet uses the Linux VT keymap for input and releases or reacquires DRM master when switching VTs. Verify physical display output and the handoff to Hyprland on a machine with an accessible DRM device.
