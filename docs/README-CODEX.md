@@ -173,6 +173,7 @@ display-padding 16
 
 panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
     text template="Welcome back!\n${date:%F %R}"
+    separator
     session
     user
     password
@@ -192,7 +193,9 @@ A `notice` entry reserves one line when empty. Message changes crossfade, includ
 
 `${log}` shows recoverable diagnostics such as shader compilation and link failures or background image errors. An empty `text template="${log}"` takes no space, and its panel is hidden if it has no other visible entries.
 
-Use `wrap=#true` on a `text` entry to wrap its lines inside the resolved panel width. Wrapping prefers whitespace and falls back to character boundaries. The default is `wrap=#false`. With `width=#null` or no width, the panel sizes to its unwrapped contents up to the space available on screen.
+Use `wrap=#true` on a `text` entry to wrap its lines inside the resolved panel width. Wrapping prefers whitespace and falls back to character boundaries. The default is `wrap=#false`. With `width=#null` or no width, the panel sizes to its unwrapped contents up to the space available on screen. Final newlines count as blank lines.
+
+A `separator` draws a horizontal rule between the left and right padding. Its default thickness is 1 px. Use `separator thickness=2` to change it. The panel's `gap` controls spacing around the rule. Set `width` explicitly for a panel containing only separators.
 
 Animation durations are set in milliseconds. Use `0` to disable an individual animation.
 
@@ -217,7 +220,7 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader draws the final frame from an `RG8` UI texture using four fullscreen vertices. It must sample `uniform sampler2D ui_texture` and can use `uniform vec2 resolution` for the current output size. Use `texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` to read a pixel without interpolating element IDs.
 
 - `R` is glyph coverage multiplied by brightness, from 0 to 1.
-- Decode `G` with `int tag = int(round(ui.g * 255.0));`. The upper four bits (`tag >> 4`) identify the panel. The lower four bits (`tag & 15`) identify the entry. Configured panels are numbered `1`–`15` and entries are numbered `1`–`15` within each panel, in configuration order. Panel `0` is outside the panels and entry `0` is panel padding or a gap. In the default layout, the notice is panel `1`, entry `5`, and startup time is panel `2`, entry `1`. At overlapping pixels, regions drawn later take precedence.
+- Decode `G` with `int tag = int(round(ui.g * 255.0));`. The upper four bits (`tag >> 4`) identify the panel. The lower four bits (`tag & 15`) identify the entry. Configured panels are numbered `1`–`15` and entries are numbered `1`–`15` within each panel, in configuration order. Panel `0` is outside the panels and entry `0` is panel padding or a gap. In the default layout, the separator is panel `1`, entry `2`, the notice is panel `1`, entry `6`, and startup time is panel `2`, entry `1`. At overlapping pixels, regions drawn later take precedence.
 
 `uniform vec4 focus_rect` contains the animated focus rectangle as `x, y, width, height` in pixels from the bottom-left corner. `uniform float focus_radius` carries its corner radius. Rounded panel bounds are encoded in G.
 

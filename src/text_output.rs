@@ -74,11 +74,9 @@ impl Running {
         let status = self.child.try_wait()?;
         self.reaped = status.is_some();
         match status {
-            Some(status) if status.success() => Ok(Some(
-                String::from_utf8_lossy(&self.output)
-                    .trim_end_matches(['\r', '\n'])
-                    .into(),
-            )),
+            Some(status) if status.success() => {
+                Ok(Some(String::from_utf8_lossy(&self.output).into_owned()))
+            }
             Some(_) => Err(io::Error::other("text command failed")),
             None => Ok(None),
         }
@@ -202,7 +200,7 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(greeting.text, "Welcome back!\nStartup: 25 ms");
+        assert_eq!(greeting.text, "Welcome back!\nStartup: 25 ms\n");
         assert!(!greeting.update(&settings, &TextFrame::at(0, Some("25"))));
         assert!(greeting.running.is_none());
     }

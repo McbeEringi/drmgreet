@@ -131,6 +131,7 @@ pub(crate) enum Content<'a> {
     Text(&'a str, bool),
     Notice(&'a [(&'a str, u8)]),
     Field(Field),
+    Separator(u16),
 }
 
 pub(crate) struct PanelEntry<'a> {
@@ -173,6 +174,7 @@ impl<'a> Layout<'a> {
                 let content = match entry {
                     Entry::Text(_, wrap) => Content::Text(text(id), *wrap),
                     Entry::Notice => Content::Notice(notice),
+                    Entry::Separator(thickness) => Content::Separator(*thickness),
                     field => Content::Field(field.field().expect("field entry")),
                 };
                 (id, content)
@@ -247,55 +249,50 @@ impl<'a> Panel<'a> {
         let max_width = available[0] - 2 * margin;
         let padding = i32::from(style.padding)
             .min((available[1] - 2 * margin - fixed).max(0) / (reserved.max(1) * 2));
-        let width = style
-            .width
-            .map_or_else(
-                || {
-                    entries
-                        .iter()
-                        .filter_map(|(_, entry)| {
-                            let inset = if matches!(entry, Content::Field(_)) {
-                                padding.max(crate::text::CELL_WIDTH as i32)
-                            } else {
-                                padding
-                            }
-                            .min(max_width / 2);
-                            let limit = max_width - 2 * inset;
-                            let mut widest = |text: &str| {
-                                text.lines()
-                                    .map(|line| {
-                                        let (fitted, width) = measure(line, limit);
-                                        if fitted < line.len() {
-                                            limit
-                                        } else {
-                                            width
-                                        }
-                                    })
-                                    .max()
-                                    .unwrap_or(0)
-                            };
-                            let natural = match entry {
-                                Content::Text(text, _) if text.is_empty() => return None,
-                                Content::Text(text, _) => widest(text),
-                                Content::Notice(layers) => layers
-                                    .iter()
-                                    .map(|(text, _)| widest(text))
-                                    .max()
-                                    .unwrap_or(0),
-                                Content::Field(field) => {
-                                    let (label, value) = fields[field.row()];
-                                    widest(label).max(widest(value))
+        let width = match style.width {
+            Some(width) => i32::from(width.get()),
+            None => entries
+                .iter()
+                .filter_map(|(_, entry)| {
+                    let inset = if matches!(entry, Content::Field(_)) {
+                        padding.max(crate::text::CELL_WIDTH as i32)
+                    } else {
+                        padding
+                    }
+                    .min(max_width / 2);
+                    let limit = max_width - 2 * inset;
+                    let mut widest = |text: &str| {
+                        text.lines()
+                            .map(|line| {
+                                let (fitted, width) = measure(line, limit);
+                                if fitted < line.len() {
+                                    limit
+                                } else {
+                                    width
                                 }
-                            };
-                            Some(natural + 2 * inset)
-                        })
-                        .max()
-                        .unwrap_or(0)
-                        .max(1)
-                },
-                |width| i32::from(width.get()),
-            )
-            .min(max_width);
+                            })
+                            .max()
+                            .unwrap_or(0)
+                    };
+                    let natural = match entry {
+                        Content::Text("", _) | Content::Separator(_) => return None,
+                        Content::Text(text, _) => widest(text),
+                        Content::Notice(layers) => layers
+                            .iter()
+                            .map(|(text, _)| widest(text))
+                            .max()
+                            .unwrap_or(0),
+                        Content::Field(field) => {
+                            let (label, value) = fields[field.row()];
+                            widest(label).max(widest(value))
+                        }
+                    };
+                    Some(natural + 2 * inset)
+                })
+                .max()?
+                .max(1),
+        }
+        .min(max_width);
         let text_width = width - 2 * padding.min(width / 2);
         let gap = i32::from(style.gap);
         let mut remaining = available[1] - 2 * margin - reserved * (cell + 2 * padding);
@@ -335,12 +332,24 @@ impl<'a> Panel<'a> {
                     remaining -= extra_height + entry_gap;
                     cell + 2 * padding + extra_height
                 }
+                Content::Separator(thickness) => {
+                    let height = i32::from(thickness);
+                    let required = height + entry_gap;
+                    if text_width == 0 || required + gap * reserved_left > remaining {
+                        continue;
+                    }
+                    remaining -= required;
+                    height
+                }
                 Content::Text(text, wrap) => {
+                    if text.is_empty() {
+                        continue;
+                    }
                     let future_gap = gap.saturating_mul(reserved_left);
                     let budget = (remaining - entry_gap - future_gap - 2 * padding).max(0);
                     let limit = (budget / cell) as usize;
                     if wrap {
-                        for line in text.lines() {
+                        for line in text.split('\n') {
                             let mut rest = Some(line);
                             while text_lines.len() < limit {
                                 let Some(line) = wrap_line(&mut rest, text_width, measure) else {
@@ -353,7 +362,7 @@ impl<'a> Panel<'a> {
                             }
                         }
                     } else {
-                        text_lines.extend(text.lines().take(limit));
+                        text_lines.extend(text.split('\n').take(limit));
                     }
                     if text_lines.is_empty() {
                         continue;
@@ -384,6 +393,11 @@ impl<'a> Panel<'a> {
         for entry in &mut placed {
             entry.shape.rect[0] = (x + margin) as f32;
             entry.shape.rect[2] = width as f32;
+            if matches!(entry.content, Content::Separator(_)) {
+                entry.shape.rect[0] += padding.min(width / 2) as f32;
+                entry.shape.rect[2] = text_width as f32;
+                entry.shape.radius = 0.0;
+            }
             entry.shape.rect[1] += (y + margin) as f32;
         }
         Some(Self {
@@ -480,7 +494,7 @@ mod tests {
         let with_notice = build(&[("Preview mode", 255)], "Startup: 25 ms");
         let empty_entry = blank.panels[0].entries.last().unwrap();
         let notice_entry = with_notice.panels[0].entries.last().unwrap();
-        assert_eq!(empty_entry.tag, 0x15);
+        assert_eq!(empty_entry.tag, 0x16);
         assert_eq!(empty_entry.shape.rect, notice_entry.shape.rect);
         assert_eq!(blank.panels.len(), 1);
         let startup = &with_notice.panels[1];
@@ -561,6 +575,51 @@ panel width=#null { text "short" wrap=#true; }
         let short = &layout.panels[3].entries[0];
         assert_eq!(short.shape.rect[2], 58.0);
         assert_eq!(short.text_lines, ["short"]);
+        Ok(())
+    }
+
+    #[test]
+    fn separators_use_padding_and_gap_and_text_keeps_final_blank_lines() -> crate::Result<()> {
+        let settings = Settings::parse(
+            r#"
+panel width=120 padding=4 gap=8 {
+    text "first"
+    separator thickness=2
+    text "second" wrap=#true
+    session
+    user
+    password
+}
+panel { separator; }
+panel width=120 { separator; }
+"#,
+        )?;
+        let layout = Layout::new(
+            (800, 600),
+            &settings,
+            |id| match id {
+                0x11 => "first\n\n",
+                0x13 => "second\n",
+                _ => "",
+            },
+            &[],
+            [("", ""); 3],
+            |line, _| (line.len(), line.len() as i32),
+        );
+        assert_eq!(layout.panels.len(), 2);
+        let entries = &layout.panels[0].entries;
+        assert_eq!(entries[0].text_lines, ["first", "", ""]);
+        assert_eq!(entries[2].text_lines, ["second", ""]);
+        let [left, top, width, height] = entries[0].shape.rect;
+        assert_eq!(height, 80.0);
+        assert_eq!(entries[1].tag, 0x12);
+        assert_eq!(
+            entries[1].shape.rect,
+            [left + 4.0, top + height + 8.0, width - 8.0, 2.0]
+        );
+        assert_eq!(entries[2].shape.rect[1], top + height + 8.0 + 2.0 + 8.0);
+        assert_eq!(layout.panels[1].entries[0].tag, 0x31);
+        assert_eq!(layout.panels[1].entries[0].shape.rect[3], 1.0);
         Ok(())
     }
 

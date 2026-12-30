@@ -173,6 +173,7 @@ display-padding 16
 
 panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
     text template="Welcome back!\n${date:%F %R}"
+    separator
     session
     user
     password
@@ -192,7 +193,9 @@ panel position="top left" align=left {
 
 `${log}` はシェーダーのコンパイル・リンク失敗や背景画像の読み込み失敗など、動作を継続できる診断を表示します。`text template="${log}"` はログが空のときに領域を取らず、その entry だけのパネルも表示されません。
 
-`text` に `wrap=#true` を付けると、確定したパネル幅の内側で折り返します。空白を優先し、空白のない日本語や長い語は収まる文字位置で分割します。既定は `wrap=#false` です。`width=#null` または幅の省略時は、折り返す前の行幅からパネル幅を決め、画面に収まる幅を上限とします。
+`text` に `wrap=#true` を付けると、確定したパネル幅の内側で折り返します。空白を優先し、空白のない日本語や長い語は収まる文字位置で分割します。既定は `wrap=#false` です。`width=#null` または幅の省略時は、折り返す前の行幅からパネル幅を決め、画面に収まる幅を上限とします。 末尾の改行も空行として高さに反映します。
+
+`separator` は左右の `padding` を除いた幅に水平線を引きます。既定の太さは1 px で、`separator thickness=2` のように変更できます。上下の間隔にはパネルの `gap` を使います。区切り線だけのパネルでは `width` を指定してください。
 
 アニメーションの時間はミリ秒で指定します。`0` にすると、その効果は即時に切り替わります。
 
@@ -217,7 +220,7 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet は `/etc/drmgreet/main.frag` を自動で読み込みます。GLSL ES 3.00 のシェーダーは、全画面の4頂点で `RG8` の UI テクスチャを画面に合成します。`uniform sampler2D ui_texture` のサンプリングが必要です。`uniform vec2 resolution` で画面サイズを取得できます。`texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` で要素 ID を補間せずに読み出せます。
 
 - `R` は字形の被覆率に明るさを掛けた値（0〜1）です。
-- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。上位4ビット (`tag >> 4`) が panel 番号、下位4ビット (`tag & 15`) が entry 番号です。設定順に panel は `1`–`15`、各 panel の entry は `1`–`15` を割り当てます。panel `0` は画面背景、entry `0` はパネル内の余白です。既定の notice は panel `1` の entry `5`、起動時間は panel `2` の entry `1` です。パネルや entry が重なると、後から描く領域のタグが優先されます。
+- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。上位4ビット (`tag >> 4`) が panel 番号、下位4ビット (`tag & 15`) が entry 番号です。設定順に panel は `1`–`15`、各 panel の entry は `1`–`15` を割り当てます。panel `0` は画面背景、entry `0` はパネル内の余白です。既定の区切り線は panel `1` の entry `2`、notice は panel `1` の entry `6`、起動時間は panel `2` の entry `1` です。パネルや entry が重なると、後から描く領域のタグが優先されます。
 
 `uniform vec4 focus_rect` は左下を原点とするピクセル座標で、移動中のフォーカス表示の `x, y, 幅, 高さ` を渡します。`uniform float focus_radius` はその角丸半径です。パネルの角丸は G の領域に反映されます。
 

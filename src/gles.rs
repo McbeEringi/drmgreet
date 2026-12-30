@@ -543,7 +543,7 @@ impl Painter {
         }
     }
 
-    pub(crate) fn element_bounds(&mut self, xs: Range<i32>, ys: Range<i32>, tag: u8) {
+    pub(crate) fn element_bounds(&mut self, xs: Range<i32>, ys: Range<i32>, tag: u8, ink: u8) {
         let (width, height) = (i32::from(self.size.0), i32::from(self.size.1));
         let left = xs.start.max(0);
         let right = xs.end.min(width);
@@ -558,7 +558,8 @@ impl Painter {
             self.gl.enable(glow::SCISSOR_TEST);
             self.gl
                 .scissor(left, height - bottom, right - left, bottom - top);
-            self.gl.clear_color(0., f32::from(tag) / 255., 0., 1.);
+            self.gl
+                .clear_color(f32::from(ink) / 255., f32::from(tag) / 255., 0., 1.);
             self.gl.clear(glow::COLOR_BUFFER_BIT);
             self.gl.disable(glow::SCISSOR_TEST);
             self.gl.color_mask(true, false, false, false);
@@ -793,16 +794,17 @@ mod tests {
             "the built-in shader leaves time unused"
         );
         painter.begin(0);
-        painter.element_bounds(2..20, 3..11, 16);
-        painter.element_bounds(4..10, 5..8, 17);
-        painter.element_bounds(7..8, 7..8, 16);
-        painter.element_bounds(12..14, 5..7, 33);
+        painter.element_bounds(2..20, 3..11, 16, 0);
+        painter.element_bounds(4..10, 5..8, 17, 0);
+        painter.element_bounds(7..8, 7..8, 16, 0);
+        painter.element_bounds(12..14, 5..7, 33, 0);
         painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 255, None);
         painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128], 128, None);
         painter.glyph('x', (12, 5), 2, &[255, 0, 0, 128], 0, None);
         painter.glyph('x', (17, 5), 2, &[255, 0, 0, 128], 255, None);
         // Two half-opacity notice layers overlap without replacing each other's coverage.
-        painter.element_bounds(20..22, 5..7, 17);
+        painter.element_bounds(20..22, 5..7, 17, 0);
+        painter.element_bounds(1..4, 19..20, 34, 64);
         painter.glyph('x', (20, 5), 2, &[255, 0, 0, 128], 128, None);
         painter.glyph('x', (20, 5), 2, &[255, 0, 0, 128], 128, None);
         painter.flush();
@@ -837,6 +839,7 @@ mod tests {
 
         assert!((191..=192).contains(&mask[pixel(20, 5)]));
         assert_eq!(mask[pixel(20, 5) + 1], 17);
+        assert_eq!(&mask[pixel(2, 19)..][..2], &[64, 34]);
 
         painter.finish(0, [0.0; 4], 6.0, 0.0);
         let rgba = read_frame(&painter);

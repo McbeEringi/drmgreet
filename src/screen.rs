@@ -291,7 +291,9 @@ fn paint(
     for panel in &layout.panels {
         out.region(panel.shape, panel.tag);
         for entry in &panel.entries {
-            out.region(entry.shape, entry.tag);
+            if !matches!(entry.content, Content::Separator(_)) {
+                out.region(entry.shape, entry.tag);
+            }
             let rect = entry.shape.rect;
             let [left, top, width, height] = rect.map(|value| value as i32);
             let baseline = top + panel.padding + 18;
@@ -321,6 +323,7 @@ fn paint(
                         }
                     }
                 }
+                Content::Separator(_) => out.separator(entry.shape, entry.tag),
                 Content::Field(field) => {
                     let (label, value) = &rows[field.row()];
                     let content = if field == Field::Password && form.verifying {

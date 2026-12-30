@@ -218,13 +218,23 @@ impl Canvas<'_> {
         match &mut self.target {
             Target::Gles(painter) => {
                 painter.flush();
-                self.fill_shape(shape, tag, [28, 22, 18, 0]);
+                self.fill_shape(shape, tag, 0, [28, 22, 18, 0]);
             }
             #[cfg(test)]
             Target::Pixels { .. } => {}
         }
         #[cfg(not(feature = "gles"))]
         let _ = (shape, tag);
+    }
+
+    pub(crate) fn separator(&mut self, shape: crate::layout::Shape, tag: u8) {
+        #[cfg(feature = "gles")]
+        match &mut self.target {
+            Target::Gles(painter) => painter.flush(),
+            #[cfg(test)]
+            Target::Pixels { .. } => {}
+        }
+        self.fill_shape(shape, tag, 64, [85, 80, 77, 0]);
     }
 
     pub(crate) fn paint_pixel_background(
@@ -235,15 +245,15 @@ impl Canvas<'_> {
         #[cfg(any(not(feature = "gles"), test))]
         if matches!(self.target, Target::Pixels { .. }) {
             for panel in &layout.panels {
-                self.fill_shape(panel.shape, panel.tag, [28, 22, 18, 0]);
+                self.fill_shape(panel.shape, panel.tag, 0, [28, 22, 18, 0]);
             }
-            self.fill_shape(focus, 0, [61, 46, 36, 0]);
+            self.fill_shape(focus, 0, 0, [61, 46, 36, 0]);
         }
         #[cfg(all(feature = "gles", not(test)))]
         let _ = (layout, focus);
     }
 
-    fn fill_shape(&mut self, shape: crate::layout::Shape, _tag: u8, _color: [u8; 4]) {
+    fn fill_shape(&mut self, shape: crate::layout::Shape, _tag: u8, _ink: u8, _color: [u8; 4]) {
         crate::layout::rounded_rows(
             shape.rect,
             shape.radius,
@@ -251,7 +261,7 @@ impl Canvas<'_> {
             self.height,
             |xs, ys| match &mut self.target {
                 #[cfg(feature = "gles")]
-                Target::Gles(painter) => painter.element_bounds(xs, ys, _tag),
+                Target::Gles(painter) => painter.element_bounds(xs, ys, _tag, _ink),
                 #[cfg(any(not(feature = "gles"), test))]
                 Target::Pixels { pixels, pitch } => {
                     for y in ys {

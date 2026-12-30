@@ -32,6 +32,7 @@ impl Default for Settings {
                     width: NonZeroU16::new(320),
                     entry: vec![
                         Entry::Text(TextSettings::default(), false),
+                        Entry::Separator(1),
                         Entry::Session,
                         Entry::User,
                         Entry::Password,
@@ -117,13 +118,14 @@ pub(crate) enum Entry {
     User,
     Password,
     Notice,
+    Separator(u16),
 }
 
 impl Entry {
     pub(crate) fn field(&self) -> Option<crate::form::Field> {
         use crate::form::Field;
         match self {
-            Self::Text(..) | Self::Notice => None,
+            Self::Text(..) | Self::Notice | Self::Separator(_) => None,
             Self::Session => Some(Field::Session),
             Self::User => Some(Field::User),
             Self::Password => Some(Field::Password),
@@ -275,6 +277,22 @@ impl Entry {
         if node.name().value() == "text" {
             return TextSettings::parse(node).map(|(text, wrap)| Self::Text(text, wrap));
         }
+        if node.name().value() == "separator" {
+            if node.children().is_some() {
+                return Err(invalid(node, "separator without child nodes"));
+            }
+            let mut thickness = 1;
+            for (key, value) in properties(node, node.entries())? {
+                if key != "thickness" {
+                    return Err(format!("separator: unknown property {key}").into());
+                }
+                thickness = unsigned(node, value)?;
+                if thickness == 0 {
+                    return Err(invalid(node, "a nonzero thickness"));
+                }
+            }
+            return Ok(Self::Separator(thickness));
+        }
         if args(node)?.next().is_some() {
             return Err(invalid(node, "no arguments"));
         }
@@ -415,6 +433,10 @@ impl Settings {
                     Entry::User => writeln!(output, "    user")?,
                     Entry::Password => writeln!(output, "    password")?,
                     Entry::Notice => writeln!(output, "    notice")?,
+                    Entry::Separator(1) => writeln!(output, "    separator")?,
+                    Entry::Separator(thickness) => {
+                        writeln!(output, "    separator thickness={thickness}")?
+                    }
                 }
             }
             writeln!(output, "}}")?;
