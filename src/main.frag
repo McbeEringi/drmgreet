@@ -31,6 +31,13 @@ vec4 cover(vec2 pixel) {
     return texture(image, (pixel - resolution * .5) / extent + .5);
 }
 
+vec2 hash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
+    p3 += dot(p3, p3.yzx+33.33);
+    return fract((p3.xx+p3.yz)*p3.zy);
+
+}
+
 void main() {
     vec2 pixel = gl_FragCoord.xy;
     vec2 ui = texelFetch(ui_texture, ivec2(pixel), 0).rg;
@@ -41,7 +48,7 @@ void main() {
 
     // background
     // diffuse = vec3(pixel/resolution, sin(time)*.5+.5);
-    vec4 img = cover(pixel);
+    vec4 img = cover(pixel + (tag!=0 ? (hash22(pixel)-.5)*16. : vec2(0)));
     diffuse = mix(diffuse, img.rgb, img.a);
 
     // panel
