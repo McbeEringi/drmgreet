@@ -2,11 +2,12 @@ use crate::{text_template::Template, Result};
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 use std::{
     collections::HashSet,
-    fmt::Write,
     fs, io,
     num::NonZeroU16,
     path::{Path, PathBuf},
 };
+
+pub(crate) const DEFAULT_CONFIG: &str = include_str!("default.kdl");
 
 const CONFIG_PATH: &str = "/etc/drmgreet/config.kdl";
 
@@ -22,39 +23,15 @@ pub(crate) struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self {
+        let defaults = Self {
             display_padding: 16,
             default_session: "hyprland".into(),
             font: "monospace".into(),
             session_dirs: None,
-            panel: vec![
-                PanelSettings {
-                    width: NonZeroU16::new(320),
-                    entry: vec![
-                        Entry::Text(TextSettings::default(), false),
-                        Entry::Separator(1),
-                        Entry::Session,
-                        Entry::User,
-                        Entry::Password,
-                        Entry::Notice,
-                    ],
-                    ..PanelSettings::default()
-                },
-                PanelSettings {
-                    position: "bottom left".into(),
-                    width: NonZeroU16::new(180),
-                    entry: vec![Entry::Text(TextSettings::startup_time(), false)],
-                    ..PanelSettings::default()
-                },
-                PanelSettings {
-                    position: "top left".into(),
-                    align: Align::Left,
-                    entry: vec![Entry::Text(TextSettings::template("${log}"), true)],
-                    ..PanelSettings::default()
-                },
-            ],
+            panel: Vec::new(),
             animation: AnimationSettings::default(),
-        }
+        };
+        Self::parse_over(DEFAULT_CONFIG, defaults).expect("valid built-in configuration")
     }
 }
 
@@ -72,14 +49,6 @@ impl Align {
             Self::Left => 0,
             Self::Center => free / 2,
             Self::Right => free,
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Left => "left",
-            Self::Center => "center",
-            Self::Right => "right",
         }
     }
 }
@@ -142,7 +111,7 @@ pub(crate) enum TextSettings {
 
 impl TextSettings {
     fn template(source: &str) -> Self {
-        Self::Template(Template::parse(source.into()).expect("valid built-in text template"))
+        Self::Template(Template::parse(source).expect("valid built-in text template"))
     }
 
     fn startup_time() -> Self {
@@ -182,7 +151,7 @@ impl TextSettings {
                 cmd,
                 update: update.unwrap_or(1),
             },
-            (None, None, Some(template), None) => Self::Template(Template::parse(template)?),
+            (None, None, Some(template), None) => Self::Template(Template::parse(&template)?),
             (None, None, Some(_), Some(_)) => return Err("text: update requires cmd".into()),
             _ => {
                 return Err(invalid(
@@ -192,12 +161,6 @@ impl TextSettings {
             }
         };
         Ok((text, wrap))
-    }
-}
-
-impl Default for TextSettings {
-    fn default() -> Self {
-        Self::template("Welcome back!\n${date:%F %R}")
     }
 }
 
@@ -350,11 +313,10 @@ impl PanelSettings {
 }
 
 impl AnimationSettings {
-    fn parse(node: &KdlNode) -> Result<Self> {
+    fn parse(node: &KdlNode, mut animation: Self) -> Result<Self> {
         if !node.entries().is_empty() {
             return Err(invalid(node, "a block of animation settings"));
         }
-        let mut animation = Self::default();
         let mut seen = HashSet::new();
         let children = node
             .children()
@@ -379,84 +341,11 @@ impl AnimationSettings {
 }
 
 impl Settings {
-    pub(crate) fn default_config_kdl() -> Result<String> {
-        let settings = Self::default();
-        let mut output = String::new();
-        writeln!(output, "display-padding {}", settings.display_padding)?;
-        writeln!(
-            output,
-            "default-session {}",
-            KdlValue::String(settings.default_session)
-        )?;
-        writeln!(output, "font {}", KdlValue::String(settings.font))?;
-        writeln!(
-            output,
-            "session-dirs \"/usr/local/share/wayland-sessions\" \"/usr/share/wayland-sessions\""
-        )?;
-        for panel in settings.panel {
-            writeln!(
-                output,
-                "\npanel position={} align={} width={} padding={} gap={} radius={} margin={} {{",
-                KdlValue::String(panel.position),
-                panel.align.name(),
-                panel
-                    .width
-                    .map_or(KdlValue::Null, |width| KdlValue::Integer(
-                        width.get().into()
-                    )),
-                panel.padding,
-                panel.gap,
-                panel.radius,
-                panel.margin
-            )?;
-            for entry in panel.entry {
-                match entry {
-                    Entry::Text(text, wrap) => {
-                        let wrap = if wrap { " wrap=#true" } else { "" };
-                        match text {
-                            TextSettings::Literal(text) => {
-                                writeln!(output, "    text {}{wrap}", KdlValue::String(text))?
-                            }
-                            TextSettings::Template(template) => writeln!(
-                                output,
-                                "    text template={}{wrap}",
-                                KdlValue::String(template.source)
-                            )?,
-                            TextSettings::Command { cmd, update } => writeln!(
-                                output,
-                                "    text cmd={} update={update}{wrap}",
-                                KdlValue::String(cmd)
-                            )?,
-                        }
-                    }
-                    Entry::Session => writeln!(output, "    session")?,
-                    Entry::User => writeln!(output, "    user")?,
-                    Entry::Password => writeln!(output, "    password")?,
-                    Entry::Notice => writeln!(output, "    notice")?,
-                    Entry::Separator(1) => writeln!(output, "    separator")?,
-                    Entry::Separator(thickness) => {
-                        writeln!(output, "    separator thickness={thickness}")?
-                    }
-                }
-            }
-            writeln!(output, "}}")?;
-        }
-        let animation = settings.animation;
-        writeln!(output, "\nanimation {{")?;
-        for (key, value) in [
-            ("focus-ms", animation.focus_ms),
-            ("alignment-ms", animation.alignment_ms),
-            ("selection-ms", animation.selection_ms),
-            ("placeholder-fade-ms", animation.placeholder_fade_ms),
-            ("notice-fade-ms", animation.notice_fade_ms),
-        ] {
-            writeln!(output, "    {key} {value}")?;
-        }
-        writeln!(output, "}}")?;
-        Ok(output)
+    pub(crate) fn parse(contents: &str) -> Result<Self> {
+        Self::parse_over(contents, Self::default())
     }
 
-    pub(crate) fn parse(contents: &str) -> Result<Self> {
+    fn parse_over(contents: &str, mut settings: Self) -> Result<Self> {
         let document = contents.parse::<KdlDocument>().map_err(|error| {
             if let Some(diagnostic) = error.diagnostics.first() {
                 let line = contents
@@ -475,7 +364,6 @@ impl Settings {
                 error.to_string()
             }
         })?;
-        let mut settings = Self::default();
         let mut panels = Vec::new();
         let mut seen = HashSet::new();
         for node in document.nodes() {
@@ -495,7 +383,9 @@ impl Settings {
                     );
                 }
                 "panel" => panels.push(PanelSettings::parse(node)?),
-                "animation" => settings.animation = AnimationSettings::parse(node)?,
+                "animation" => {
+                    settings.animation = AnimationSettings::parse(node, settings.animation)?
+                }
                 _ => return Err(format!("unknown setting {key}").into()),
             }
         }
@@ -580,12 +470,14 @@ mod tests {
     }
 
     #[test]
-    fn template_includes_optional_fields_and_keeps_other_defaults() -> Result<()> {
-        let generated = Settings::default_config_kdl()?;
-        assert!(generated.contains("text template=\"Startup: ${startup_time} ms\""));
-        let mut template = Settings::parse(&generated)?;
-        assert!(template.session_dirs.take().is_some());
-        assert_eq!(template, Settings::default());
+    fn embedded_template_keeps_optional_settings_disabled() -> Result<()> {
+        assert!(DEFAULT_CONFIG.contains("// session-dirs "));
+        assert!(DEFAULT_CONFIG.contains("//     text template=\"Startup: ${startup_time} ms\""));
+        let settings = Settings::parse(DEFAULT_CONFIG)?;
+        assert_eq!(settings, Settings::default());
+        assert!(settings.session_dirs.is_none());
+        assert_eq!(settings.panel.len(), 2);
+        assert_eq!(settings.panel[1].position, "top left");
         Ok(())
     }
 
@@ -665,7 +557,7 @@ animation {
         assert_eq!(settings.panel[1].align.offset(11), 0);
         assert_eq!(settings.panel[0].align.offset(11), 5);
         assert_eq!(settings.panel[2].align.offset(11), 11);
-        assert_eq!(Settings::default().panel[2].align, Align::Left);
+        assert_eq!(Settings::default().panel[1].align, Align::Left);
         Ok(())
     }
 

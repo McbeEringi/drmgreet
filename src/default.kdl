@@ -1,0 +1,35 @@
+// Copy this template to /etc/drmgreet/config.kdl.
+// Edit the settings you want to override. Uncomment optional settings to enable them.
+
+display-padding 16
+default-session hyprland
+font monospace
+
+// If unset, session-dirs is discovered automatically. The value below is an example.
+// session-dirs "/usr/local/share/wayland-sessions" "/usr/share/wayland-sessions"
+
+panel position=center align=center width=320 padding=4 gap=4 radius=6 margin=8 {
+    text template="Welcome back!\n${date:%F %R}"
+    separator
+    session
+    user
+    password
+    notice
+}
+
+panel position="top left" align=left width=#null padding=4 gap=4 radius=6 margin=8 {
+    text template="${log}" wrap=#true
+}
+
+// Uncomment the whole panel to display the startup time in the bottom-left corner.
+// panel position="bottom left" align=center width=180 padding=4 gap=4 radius=6 margin=8 {
+//     text template="Startup: ${startup_time} ms"
+// }
+
+animation {
+    focus-ms 140
+    alignment-ms 120
+    selection-ms 120
+    placeholder-fade-ms 120
+    notice-fade-ms 120
+}

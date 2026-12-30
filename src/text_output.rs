@@ -147,10 +147,9 @@ mod tests {
     fn templates_refresh_per_second_but_redraw_only_when_text_changes() -> crate::Result<()> {
         use crate::text_template::Template;
 
-        let date = TextSettings::Template(Template::parse("Today: ${date:%F}".into())?);
-        let seconds = TextSettings::Template(Template::parse("${date:%s}".into())?);
-        let startup =
-            TextSettings::Template(Template::parse("Startup: ${startup_time} ms".into())?);
+        let date = TextSettings::Template(Template::parse("Today: ${date:%F}")?);
+        let seconds = TextSettings::Template(Template::parse("${date:%s}")?);
+        let startup = TextSettings::Template(Template::parse("Startup: ${startup_time} ms")?);
         let first = TextFrame::at(1_700_000_000, None);
         let next = TextFrame::at(1_700_000_001, Some("25"));
         let mut daily = TextOutput::default();
@@ -172,7 +171,7 @@ mod tests {
     fn log_template_changes_without_a_clock_tick() -> crate::Result<()> {
         use crate::text_template::Template;
 
-        let settings = TextSettings::Template(Template::parse("${log}".into())?);
+        let settings = TextSettings::Template(Template::parse("${log}")?);
         let mut log = TextOutput::default();
         let mut frame = TextFrame::at(0, None);
         assert!(!log.update(&settings, &frame));

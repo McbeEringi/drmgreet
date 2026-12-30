@@ -4,7 +4,7 @@ drmgreet renders directly to DRM/KMS on a Linux virtual console using OpenGL ES 
 
 The greeter displays the same form on each usable output of the selected DRM card, centered at each output’s resolution. It updates the outputs on DRM hotplug events and checks them again when its VT becomes active.
 
-The default bottom-left panel displays the startup time with `text template="Startup: ${startup_time} ms"`. Remove that entry to hide it.
+To display the startup time, uncomment the bottom-left panel in the configuration template.
 
 ## Build
 
@@ -129,7 +129,7 @@ sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
 
 Use `PREFIX` to change the binary installation prefix and `DATADIR` to change the template's data directory. Use `DESTDIR` to stage files in a temporary directory for packaging.
 
-`make config.kdl` takes the built-in settings printed by `--print-default-config` and saves a fully commented template as `config.kdl` at the repository root. The template includes an example for `session-dirs`.
+`make config.kdl` writes the built-in KDL printed by `--print-default-config` directly to `config.kdl` at the repository root. The template includes a commented example for `session-dirs`.
 
 drmgreet reads `/etc/drmgreet/config.kdl`. If the file or any setting is omitted, drmgreet uses the defaults. If the file cannot be read or contains invalid settings, drmgreet reports the issue in `${log}` and starts with the built-in configuration. To start from the installed template, run the following once.
 
@@ -180,13 +180,13 @@ panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
     notice
 }
 
-panel position="bottom left" width=180 {
-    text template="Startup: ${startup_time} ms"
-}
-
 panel position="top left" align=left {
     text template="${log}" wrap=#true
 }
+
+// panel position="bottom left" width=180 {
+//     text template="Startup: ${startup_time} ms"
+// }
 ```
 
 A `notice` entry reserves one line when empty. Message changes crossfade, including fading in from empty and fading out on Esc. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame as an integer number of milliseconds. The older `startup-time` entry is an alias for the `text` entry above.
@@ -220,7 +220,7 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader draws the final frame from an `RG8` UI texture using four fullscreen vertices. It must sample `uniform sampler2D ui_texture` and can use `uniform vec2 resolution` for the current output size. Use `texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` to read a pixel without interpolating element IDs.
 
 - `R` is glyph coverage multiplied by brightness, from 0 to 1.
-- Decode `G` with `int tag = int(round(ui.g * 255.0));`. The upper four bits (`tag >> 4`) identify the panel. The lower four bits (`tag & 15`) identify the entry. Configured panels are numbered `1`–`15` and entries are numbered `1`–`15` within each panel, in configuration order. Panel `0` is outside the panels and entry `0` is panel padding or a gap. In the default layout, the separator is panel `1`, entry `2`, the notice is panel `1`, entry `6`, and startup time is panel `2`, entry `1`. At overlapping pixels, regions drawn later take precedence.
+- Decode `G` with `int tag = int(round(ui.g * 255.0));`. The upper four bits (`tag >> 4`) identify the panel. The lower four bits (`tag & 15`) identify the entry. Configured panels are numbered `1`–`15` and entries are numbered `1`–`15` within each panel, in configuration order. Panel `0` is outside the panels and entry `0` is panel padding or a gap. In the default layout, the separator is panel `1`, entry `2`, the notice is panel `1`, entry `6`, and the log is panel `2`, entry `1`. At overlapping pixels, regions drawn later take precedence.
 
 `uniform vec4 focus_rect` contains the animated focus rectangle as `x, y, width, height` in pixels from the bottom-left corner. `uniform float focus_radius` carries its corner radius. Rounded panel bounds are encoded in G.
 

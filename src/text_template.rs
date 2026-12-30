@@ -11,7 +11,6 @@ enum Part {
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Template {
-    pub(crate) source: String,
     parts: Vec<Part>,
     has_date: bool,
     has_log: bool,
@@ -19,9 +18,9 @@ pub(crate) struct Template {
 }
 
 impl Template {
-    pub(crate) fn parse(source: String) -> Result<Self> {
+    pub(crate) fn parse(source: &str) -> Result<Self> {
         let mut parts = Vec::new();
-        let mut rest = source.as_str();
+        let mut rest = source;
         let mut has_date = false;
         let mut has_log = false;
         let mut needs_startup_time = false;
@@ -51,7 +50,6 @@ impl Template {
             parts.push(Part::Text(rest.into()));
         }
         Ok(Self {
-            source,
             parts,
             has_date,
             has_log,

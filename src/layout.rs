@@ -474,15 +474,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_notice_keeps_its_region_and_startup_is_bottom_left() {
+    fn default_notice_keeps_its_region_and_log_panel_collapses_when_empty() {
         let config = Settings::default();
-        let build = |notice, startup| {
+        let build = |notice, log| {
             Layout::new(
                 (800, 600),
                 &config,
                 |id| match id {
                     0x11 => "Welcome",
-                    0x21 => startup,
+                    0x21 => log,
                     _ => "",
                 },
                 notice,
@@ -491,16 +491,15 @@ mod tests {
             )
         };
         let blank = build(&[], "");
-        let with_notice = build(&[("Preview mode", 255)], "Startup: 25 ms");
+        let with_notice = build(&[("Preview mode", 255)], "Shader failed");
         let empty_entry = blank.panels[0].entries.last().unwrap();
         let notice_entry = with_notice.panels[0].entries.last().unwrap();
         assert_eq!(empty_entry.tag, 0x16);
         assert_eq!(empty_entry.shape.rect, notice_entry.shape.rect);
         assert_eq!(blank.panels.len(), 1);
-        let startup = &with_notice.panels[1];
-        assert_eq!(startup.entries[0].tag, 0x21);
-        assert_eq!(startup.shape.rect[0], 16.0);
-        assert_eq!(startup.shape.rect[1] + startup.shape.rect[3], 584.0);
+        let log = &with_notice.panels[1];
+        assert_eq!(log.entries[0].tag, 0x21);
+        assert_eq!(log.shape.rect[..2], [16.0, 16.0]);
     }
 
     #[test]

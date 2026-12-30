@@ -58,8 +58,10 @@ fn main() {
             .and_then(|value| value.parse::<u32>().ok())
             .ok_or_else(|| "--auth-delay-ms expects an unsigned integer".into())
             .and_then(|ms| run_preview(Duration::from_millis(ms.into()), started)),
-        [arg] if arg == "--print-default-config" => Settings::default_config_kdl()
-            .and_then(|config| Ok(io::stdout().lock().write_all(config.as_bytes())?)),
+        [arg] if arg == "--print-default-config" => io::stdout()
+            .lock()
+            .write_all(config::DEFAULT_CONFIG.as_bytes())
+            .map_err(Into::into),
         [arg, path] if arg == "--print-config-font" => {
             let settings = Settings::load_from(std::path::Path::new(path));
             io::stdout()

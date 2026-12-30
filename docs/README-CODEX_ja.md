@@ -4,7 +4,7 @@ drmgreet は Linux の仮想コンソール上で EGL + GBM 上の OpenGL ES 3.0
 
 選択した DRM カードの利用可能な各出力に、同じログインフォームを各画面の解像度に合わせて中央表示します。表示中は DRM のホットプラグ通知で出力を更新し、VT に戻ったときにも接続状態を確認します。
 
-既定の左下パネルは `text template="Startup: ${startup_time} ms"` で起動時間を表示します。非表示にするにはこの entry を外します。
+起動時間を表示するには、設定テンプレート内の左下パネルのコメントを外します。
 
 ## ビルド
 
@@ -129,7 +129,7 @@ sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
 
 バイナリのインストール先は `PREFIX` で、テンプレートのデータディレクトリは `DATADIR` で変更できます。パッケージング用に一時ディレクトリへ配置する場合は `DESTDIR` を指定します。
 
-`make config.kdl` は、バイナリの `--print-default-config` が標準出力に出す既定設定を、リポジトリ直下の `config.kdl` に全項目をコメントアウトしたテンプレートとして保存します。`session-dirs` には指定例を出力します。
+`make config.kdl` は、`--print-default-config` が標準出力に出す組み込み KDL をリポジトリ直下の `config.kdl` にそのまま保存します。`session-dirs` の指定例はコメントで含まれます。
 
 drmgreet は `/etc/drmgreet/config.kdl` を読み込みます。ファイルや項目を省略すると既定値を使います。ファイルを読み込めない場合や設定に不備がある場合は、`${log}` に警告を出し、組み込み設定で起動します。インストールしたテンプレートを基に設定するには、初回のみ以下を実行します。
 
@@ -180,13 +180,13 @@ panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
     notice
 }
 
-panel position="bottom left" width=180 {
-    text template="Startup: ${startup_time} ms"
-}
-
 panel position="top left" align=left {
     text template="${log}" wrap=#true
 }
+
+// panel position="bottom left" width=180 {
+//     text template="Startup: ${startup_time} ms"
+// }
 ```
 
 `notice` は空でも1行分の領域を確保します。メッセージの切り替えはクロスフェードし、Esc で消すとフェードアウトします。各 `text` コマンドは最初の DRM 描画後に実行されます。環境変数 `STARTUP_TIME` はプロセス開始からその描画が完了するまでの時間を、単位を含まないミリ秒の整数で渡します。旧 `startup-time` は上の `text` と同じ動作です。
@@ -220,7 +220,7 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet は `/etc/drmgreet/main.frag` を自動で読み込みます。GLSL ES 3.00 のシェーダーは、全画面の4頂点で `RG8` の UI テクスチャを画面に合成します。`uniform sampler2D ui_texture` のサンプリングが必要です。`uniform vec2 resolution` で画面サイズを取得できます。`texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` で要素 ID を補間せずに読み出せます。
 
 - `R` は字形の被覆率に明るさを掛けた値（0〜1）です。
-- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。上位4ビット (`tag >> 4`) が panel 番号、下位4ビット (`tag & 15`) が entry 番号です。設定順に panel は `1`–`15`、各 panel の entry は `1`–`15` を割り当てます。panel `0` は画面背景、entry `0` はパネル内の余白です。既定の区切り線は panel `1` の entry `2`、notice は panel `1` の entry `6`、起動時間は panel `2` の entry `1` です。パネルや entry が重なると、後から描く領域のタグが優先されます。
+- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。上位4ビット (`tag >> 4`) が panel 番号、下位4ビット (`tag & 15`) が entry 番号です。設定順に panel は `1`–`15`、各 panel の entry は `1`–`15` を割り当てます。panel `0` は画面背景、entry `0` はパネル内の余白です。既定の区切り線は panel `1` の entry `2`、notice は panel `1` の entry `6`、ログは panel `2` の entry `1` です。パネルや entry が重なると、後から描く領域のタグが優先されます。
 
 `uniform vec4 focus_rect` は左下を原点とするピクセル座標で、移動中のフォーカス表示の `x, y, 幅, 高さ` を渡します。`uniform float focus_radius` はその角丸半径です。パネルの角丸は G の領域に反映されます。
 

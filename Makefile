@@ -17,7 +17,7 @@ all: build
 
 build: $(BINARY)
 
-$(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs src/*.frag)
+$(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs src/*.frag src/*.kdl)
 	$(CARGO) build --locked --release --target-dir target
 
 test-qemu: config.kdl main.frag
@@ -28,12 +28,7 @@ test-qemu: config.kdl main.frag
 	./test-qemu.py $(if $(GREETER_QEMU_CONFIG),,--config config.kdl --shader main.frag) "$$@" $(QEMU_ARGS)
 
 config.kdl: $(BINARY) Makefile
-	@config=$$("$(BINARY)" --print-default-config) && { \
-	  printf '%s\n' '// Copy this template to /etc/drmgreet/config.kdl.' \
-	    '// Uncomment and edit only the settings you want to override.' \
-	    '// If unset, session-dirs is discovered automatically. The value below is an example.' ''; \
-	  printf '%s\n' "$$config" | sed 's|^|// |'; \
-	} > "$@"
+	"$(BINARY)" --print-default-config > "$@"
 
 main.frag: $(BINARY) Makefile
 	"$(BINARY)" --print-default-shader > "$@"
