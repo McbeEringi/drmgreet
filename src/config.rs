@@ -14,6 +14,8 @@ pub(crate) struct Settings {
     pub(crate) default_session: String,
     pub(crate) font: String,
     pub(crate) field_width: NonZeroU16,
+    pub(crate) focus_animation_ms: u32,
+    pub(crate) alignment_animation_ms: u32,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
 }
 
@@ -26,6 +28,8 @@ impl Default for Settings {
             default_session: "hyprland".into(),
             font: "monospace".into(),
             field_width: NonZeroU16::new(320).unwrap(),
+            focus_animation_ms: 140,
+            alignment_animation_ms: 120,
             session_dirs: None,
         }
     }

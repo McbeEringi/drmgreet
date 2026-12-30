@@ -364,6 +364,10 @@ impl Display {
         Ok(self.active)
     }
 
+    pub(crate) fn has_outputs(&self) -> bool {
+        !self.outputs.is_empty()
+    }
+
     pub(crate) fn needs_modeset(&self) -> bool {
         self.needs_modeset
     }

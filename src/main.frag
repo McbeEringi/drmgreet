@@ -20,7 +20,9 @@ float focus_shape(vec2 pixel) {
 }
 
 void main() {
-    float ink = texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).r;
+    vec2 ui = texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg;
+    // Moving glyphs can extend beyond their field, where its G tag is absent.
+    float ink = ui.g > 0.0 ? ui.r : 0.0;
     vec3 focus = vec3(0.14, 0.18, 0.24) * focus_shape(gl_FragCoord.xy);
     color = vec4(mix(focus, vec3(1.0), ink), 1.0);
 }

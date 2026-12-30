@@ -245,8 +245,21 @@ impl Canvas<'_> {
         self.paint_text(x, baseline, text, element, brightness, None);
     }
 
+    pub(crate) fn field_text_origin(&mut self, text: &str, rect: [f32; 4]) -> i32 {
+        let [left, _, width, _] = rect.map(|value| value as i32);
+        let (_, ink) = self.measure(text, i32::MAX);
+        let text_width = ink.end - ink.start;
+        let padding = (CELL_WIDTH as i32).min(width / 2);
+        if text_width > width - 2 * padding {
+            left + width - padding - ink.end
+        } else {
+            (i32::from(self.width) - text_width) / 2 - ink.start
+        }
+    }
+
     pub(crate) fn field_text(
         &mut self,
+        x: i32,
         baseline: i32,
         text: &str,
         element: UiElement,
@@ -254,10 +267,8 @@ impl Canvas<'_> {
         rect: [f32; 4],
     ) {
         let [left, top, width, height] = rect.map(|value| value as i32);
-        let (visible, ink) = self.measure(text, (width - 2 * CELL_WIDTH as i32).max(0));
-        let x = (i32::from(self.width) - (ink.end - ink.start)) / 2 - ink.start;
         let bounds = (left..left + width, top..top + height);
-        self.paint_text(x, baseline, visible, element, brightness, Some(bounds));
+        self.paint_text(x, baseline, text, element, brightness, Some(bounds));
     }
 
     fn paint_text(
@@ -303,6 +314,7 @@ impl Canvas<'_> {
                                 glyph.width,
                                 &glyph.pixels,
                                 brightness,
+                                _field_bounds.as_ref().map(|(_, ys)| ys),
                             );
                         }
                     }
@@ -321,6 +333,9 @@ impl Canvas<'_> {
                                 && px < i32::from(self.width)
                                 && py >= 0
                                 && py < i32::from(self.height)
+                                && _field_bounds
+                                    .as_ref()
+                                    .is_none_or(|(xs, ys)| xs.contains(&px) && ys.contains(&py))
                             {
                                 let pixel = py as usize * *pitch + px as usize * 4;
                                 let alpha = u16::from(alpha);

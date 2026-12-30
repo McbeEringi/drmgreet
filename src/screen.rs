@@ -13,6 +13,7 @@ use crossterm::{
 };
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
+    collections::HashMap,
     io,
     process::Command,
     sync::{
@@ -36,7 +37,8 @@ pub(crate) struct Screen<'a> {
     clock_updated: Option<Instant>,
     started: Instant,
     startup: Option<String>,
-    focus: Option<FocusAnimation>,
+    focus: Option<PositionAnimation>,
+    alignment: HashMap<u16, [Option<PositionAnimation>; 3]>,
 }
 
 impl Drop for Screen<'_> {
@@ -45,51 +47,62 @@ impl Drop for Screen<'_> {
     }
 }
 
-const FOCUS_DURATION: Duration = Duration::from_millis(140);
 const ANIMATION_FRAME: Duration = Duration::from_millis(16);
 const INPUT_TIMEOUT: Duration = Duration::from_millis(50);
 
-struct FocusAnimation {
+struct PositionAnimation {
     from: f32,
-    target: Field,
+    target: f32,
     started: Option<Instant>,
+    duration: Duration,
 }
 
-impl FocusAnimation {
-    fn new(target: Field) -> Self {
+impl PositionAnimation {
+    fn new(target: f32, duration: Duration) -> Self {
         Self {
-            from: target.row() as f32,
+            from: target,
             target,
             started: None,
+            duration,
         }
     }
 
     fn position(&self, now: Instant) -> f32 {
-        let target = self.target.row() as f32;
-        self.started.map_or(target, |started| {
+        self.started.map_or(self.target, |started| {
             let progress =
-                (now.duration_since(started).as_secs_f32() / FOCUS_DURATION.as_secs_f32()).min(1.0);
+                (now.duration_since(started).as_secs_f32() / self.duration.as_secs_f32()).min(1.0);
             let eased = progress * progress * (3.0 - 2.0 * progress);
-            self.from + (target - self.from) * eased
+            self.from + (self.target - self.from) * eased
         })
     }
 
-    fn update(&mut self, target: Field, now: Instant) -> (f32, bool) {
-        if self.target != target {
+    fn update(&mut self, target: f32, now: Instant) -> (f32, bool) {
+        let retargeted = self.target != target;
+        if retargeted {
             self.from = self.position(now);
             self.target = target;
-            self.started = Some(now);
+            self.started = (!self.duration.is_zero() && self.from != target).then_some(now);
         }
         let position = self.position(now);
-        let changed = self.started.is_some();
+        let changed = retargeted || self.started.is_some();
         if self
             .started
-            .is_some_and(|started| now.duration_since(started) >= FOCUS_DURATION)
+            .is_some_and(|started| now.duration_since(started) >= self.duration)
         {
             self.started = None;
         }
         (position, changed)
     }
+
+    fn running(&self) -> bool {
+        self.started.is_some()
+    }
+}
+
+struct AlignmentFrame<'a> {
+    fields: &'a mut [Option<PositionAnimation>; 3],
+    now: Instant,
+    duration: Duration,
 }
 
 fn line(out: &mut Canvas, text: &str, row: i32, height: u16, element: UiElement, brightness: u8) {
@@ -116,6 +129,7 @@ fn paint(
     clock: &str,
     form: &Form,
     sessions: &[Session],
+    alignment: &mut AlignmentFrame,
 ) {
     let height = out.rows();
     let middle = i32::from(height) / 2;
@@ -178,17 +192,24 @@ fn paint(
             Field::User => UiElement::User,
             Field::Password => UiElement::Password,
         };
+        let text = safe(text);
+        let rect = field_rect(
+            out.width,
+            out.height,
+            field.row() as f32,
+            settings.field_width.get(),
+        );
+        let target = out.field_text_origin(&text, rect);
+        let animation = alignment.fields[field.row()]
+            .get_or_insert_with(|| PositionAnimation::new(target as f32, alignment.duration));
+        let (origin, _) = animation.update(target as f32, alignment.now);
         out.field_text(
+            origin.round() as i32,
             out.baseline(row),
-            &safe(text),
+            &text,
             element,
             brightness,
-            field_rect(
-                out.width,
-                out.height,
-                field.row() as f32,
-                settings.field_width.get(),
-            ),
+            rect,
         );
     }
 
@@ -263,6 +284,7 @@ impl<'a> Screen<'a> {
             started,
             startup: None,
             focus: None,
+            alignment: HashMap::new(),
         })
     }
 
@@ -272,13 +294,29 @@ impl<'a> Screen<'a> {
         sessions: &[Session],
         focus: f32,
         redraw_ui: bool,
+        now: Instant,
     ) -> Result<()> {
         let settings = self.settings;
         let preview = self.preview;
         let clock = &self.clock;
-        let present = |display: &mut Display, startup: Option<&str>, redraw_ui| {
+        let duration = Duration::from_millis(settings.alignment_animation_ms.into());
+        let mut present = |display: &mut Display, startup: Option<&str>, redraw_ui| {
             display.draw(focus, settings.field_width.get(), redraw_ui, |out| {
-                paint(out, settings, preview, clock, form, sessions);
+                let fields = self.alignment.entry(out.width).or_default();
+                let mut alignment = AlignmentFrame {
+                    fields,
+                    now,
+                    duration,
+                };
+                paint(
+                    out,
+                    settings,
+                    preview,
+                    clock,
+                    form,
+                    sessions,
+                    &mut alignment,
+                );
                 if let Some(text) = startup {
                     startup_footer(out, text);
                 }
@@ -294,6 +332,14 @@ impl<'a> Screen<'a> {
             present(&mut self.display, self.startup.as_deref(), true)?;
         }
         Ok(())
+    }
+
+    fn aligning(&self) -> bool {
+        self.alignment
+            .values()
+            .flatten()
+            .flatten()
+            .any(PositionAnimation::running)
     }
 
     pub(crate) fn key(
@@ -340,17 +386,23 @@ impl<'a> Screen<'a> {
                 continue;
             }
             let frame_start = Instant::now();
+            let target = form.focus.row() as f32;
+            let duration = Duration::from_millis(self.settings.focus_animation_ms.into());
             let animation = self
                 .focus
-                .get_or_insert_with(|| FocusAnimation::new(form.focus));
-            let (focus, moving) = animation.update(form.focus, frame_start);
-            let animating = animation.started.is_some();
-            let redraw_ui = redraw || self.display.needs_modeset();
+                .get_or_insert_with(|| PositionAnimation::new(target, duration));
+            let (focus, moving) = animation.update(target, frame_start);
+            let focus_running = animation.running();
+            let modeset = self.display.needs_modeset();
+            if modeset || !self.display.has_outputs() {
+                self.alignment.clear();
+            }
+            let redraw_ui = redraw || modeset || self.aligning();
             if redraw_ui || moving {
-                self.draw(form, sessions, focus, redraw_ui)?;
+                self.draw(form, sessions, focus, redraw_ui, frame_start)?;
                 redraw = false;
             }
-            let timeout = if animating {
+            let timeout = if focus_running || self.aligning() {
                 ANIMATION_FRAME
                     .saturating_sub(frame_start.elapsed())
                     .max(Duration::from_millis(1))
@@ -381,23 +433,18 @@ mod tests {
     #[test]
     fn retargets_focus_from_its_current_position() {
         let now = Instant::now();
-        let halfway = now + FOCUS_DURATION / 2;
-        let mut focus = FocusAnimation::new(Field::User);
-        assert_eq!(focus.update(Field::User, now), (1.0, false));
-        assert_eq!(focus.update(Field::Password, now), (1.0, true));
-        assert_eq!(focus.update(Field::Session, halfway), (1.5, true));
-        assert_eq!(
-            focus.update(Field::Session, halfway + FOCUS_DURATION / 2),
-            (0.75, true)
-        );
-        assert_eq!(
-            focus.update(Field::Session, halfway + FOCUS_DURATION),
-            (0.0, true)
-        );
-        assert_eq!(
-            focus.update(Field::Session, halfway + FOCUS_DURATION),
-            (0.0, false)
-        );
+        let duration = Duration::from_millis(140);
+        let halfway = now + duration / 2;
+        let mut focus = PositionAnimation::new(1.0, duration);
+        assert_eq!(focus.update(1.0, now), (1.0, false));
+        assert_eq!(focus.update(2.0, now), (1.0, true));
+        assert_eq!(focus.update(0.0, halfway), (1.5, true));
+        assert_eq!(focus.update(0.0, halfway + duration / 2), (0.75, true));
+        assert_eq!(focus.update(0.0, halfway + duration), (0.0, true));
+        assert_eq!(focus.update(0.0, halfway + duration), (0.0, false));
+        let mut immediate = PositionAnimation::new(100.0, Duration::ZERO);
+        assert_eq!(immediate.update(50.0, now), (50.0, true));
+        assert!(!immediate.running());
     }
 
     #[test]
@@ -420,13 +467,9 @@ mod tests {
                 height,
                 fonts: &mut fonts,
             };
-            canvas.field_text(
-                canvas.baseline(0),
-                text,
-                UiElement::User,
-                255,
-                field_rect(width, height, 0.0, field_width),
-            );
+            let rect = field_rect(width, height, 0.0, field_width);
+            let origin = canvas.field_text_origin(text, rect);
+            canvas.field_text(origin, canvas.baseline(0), text, UiElement::User, 255, rect);
             let mut columns = (0..width).filter(|&x| {
                 pixels
                     .chunks_exact(pitch)
@@ -434,14 +477,17 @@ mod tests {
             });
             let left = columns.next().expect("text is visible");
             let right = columns.next_back().unwrap_or(left) + 1;
-            assert!((i32::from(left) + i32::from(right) - i32::from(width)).abs() <= 1);
+            if text.len() < 10 {
+                assert!((i32::from(left) + i32::from(right) - i32::from(width)).abs() <= 1);
+            }
             left..right
         };
         render("Odd");
         render("Even");
         let span = render(&"W".repeat(50));
         let [left, _, width, _] = field_rect(width, height, 0.0, field_width);
-        assert!(span.start as f32 > left && (span.end as f32) < left + width);
+        assert!(span.start as f32 >= left);
+        assert!((span.end as f32) < left + width);
         Ok(())
     }
 
@@ -483,6 +529,11 @@ mod tests {
                 "2026-12-29 00:00",
                 form,
                 &sessions,
+                &mut AlignmentFrame {
+                    fields: &mut Default::default(),
+                    now: Instant::now(),
+                    duration: Duration::ZERO,
+                },
             );
             pixels.clone()
         };

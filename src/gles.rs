@@ -439,12 +439,20 @@ impl Painter {
         width: usize,
         pixels: &[u8],
         brightness: u8,
+        clip_y: Option<&Range<i32>>,
     ) {
         if width == 0 || pixels.is_empty() {
             return;
         }
         let (w, h) = (width as i32, (pixels.len() / width) as i32);
-        if w > ATLAS_SIZE || h > ATLAS_SIZE {
+        let (x, y) = position;
+        let (top, bottom) = clip_y.map_or((y, y + h), |ys| (y.max(ys.start), (y + h).min(ys.end)));
+        if w > ATLAS_SIZE
+            || h > ATLAS_SIZE
+            || top >= bottom
+            || x + w <= 0
+            || x >= i32::from(self.size.0)
+        {
             return;
         }
         let (tx, ty) = if let Some(&slot) = self.slots.get(&ch) {
@@ -480,19 +488,21 @@ impl Painter {
             self.shelf_height = self.shelf_height.max(h);
             (x, y)
         };
-        let (x, y) = position;
         let (l, r) = (
             2. * x as f32 / f32::from(self.size.0) - 1.,
             2. * (x + w) as f32 / f32::from(self.size.0) - 1.,
         );
         let (t, b) = (
-            1. - 2. * y as f32 / f32::from(self.size.1),
-            1. - 2. * (y + h) as f32 / f32::from(self.size.1),
+            1. - 2. * top as f32 / f32::from(self.size.1),
+            1. - 2. * bottom as f32 / f32::from(self.size.1),
         );
-        let (u, v) = (tx as f32 / ATLAS_SIZE as f32, ty as f32 / ATLAS_SIZE as f32);
+        let (u, v) = (
+            tx as f32 / ATLAS_SIZE as f32,
+            (ty + top - y) as f32 / ATLAS_SIZE as f32,
+        );
         let (u2, v2) = (
             (tx + w) as f32 / ATLAS_SIZE as f32,
-            (ty + h) as f32 / ATLAS_SIZE as f32,
+            (ty + bottom - y) as f32 / ATLAS_SIZE as f32,
         );
         let brightness = f32::from(brightness) / 255.;
         for vertex in [
@@ -592,12 +602,13 @@ mod tests {
         egl.windows.push(surface);
         let mut painter = Painter::new(egl.activate(config)?, &[(32, 32)], None)?;
         painter.begin(0);
-        painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 255);
+        painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 255, None);
         painter.element_bounds(4..7, 5..8, 4);
-        painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128], 128);
+        painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128], 128, None);
         painter.element_bounds(8..10, 5..7, 4);
-        painter.glyph('x', (12, 5), 2, &[255, 0, 0, 128], 0);
+        painter.glyph('x', (12, 5), 2, &[255, 0, 0, 128], 0, None);
         painter.element_bounds(12..14, 5..7, 5);
+        painter.glyph('x', (17, 5), 2, &[255, 0, 0, 128], 255, None);
         painter.flush();
 
         let read_frame = |painter: &Painter| {
@@ -626,6 +637,7 @@ mod tests {
         assert_eq!(&mask[pixel(8, 5)..][..2], &[128, 4]);
         assert_eq!(&mask[pixel(9, 6)..][..2], &[64, 4]);
         assert_eq!(&mask[pixel(12, 5)..][..2], &[0, 5]);
+        assert_eq!(&mask[pixel(17, 5)..][..2], &[255, 0]);
 
         painter.finish(0, [0.0; 4]);
         let rgba = read_frame(&painter);
@@ -635,6 +647,7 @@ mod tests {
         assert!((127..=129).contains(&red(5, 6)));
         assert!((127..=129).contains(&red(8, 5)));
         assert_eq!(red(3, 5), 0);
+        assert_eq!(red(17, 5), 0);
 
         // Recompose the same UI texture at another focus position without repainting it.
         painter.finish(0, [1.0, 12.0, 25.0, 8.0]);

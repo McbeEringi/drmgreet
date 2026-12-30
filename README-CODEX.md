@@ -143,6 +143,8 @@ user = "greeter"
 | TOML key | Default and behavior |
 | --- | --- |
 | `field_width` | Maximum input field width in pixels. Defaults to `320`. Fields shrink on narrow outputs. |
+| `focus_animation_ms` | Focus panel animation duration. Defaults to `140` ms. Use `0` for immediate movement. |
+| `alignment_animation_ms` | Text alignment animation duration. Defaults to `120` ms. Use `0` for immediate alignment. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
 | `greeting` | `Welcome back!` |
 | `show_startup_time` | `false`. Set to `true` to show the time until the first DRM drawing request completes. |
@@ -160,6 +162,8 @@ drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader 
 
 - `R` is glyph coverage multiplied by brightness, from 0 to 1.
 - `G` encodes a byte. Decode it with `int(round(ui.g * 255.0))`. The byte is the element ID listed in `main.frag`. The tag fills the complete input field rectangle or, for other elements, the text bounding box including gaps between glyphs. Where boxes overlap, the last box supplies the tag.
+
+Moving text can leave nonzero ink outside its field. To clip it at pixel boundaries in a custom shader, use `float ink = ui.g > 0.0 ? ui.r : 0.0;` after reading the RG8 texel.
 
 The optional `uniform vec4 focus_rect` carries the animated focus panel as `x, y, width, height` in pixels from the bottom-left corner, matching `gl_FragCoord.xy`. The built-in shader draws a rounded focus panel and composites the grayscale text over it. Custom shaders can use `focus_rect` to draw their own focus indicator. It is used if the file is absent or the custom shader fails to load, compile, link, or provide the UI sampler. Existing background-only shaders need to sample the UI texture to serve as compositing shaders. The CPU renderer keeps its built-in appearance.
 
@@ -182,7 +186,7 @@ Use `make aur-files` to generate the files without publishing. The default outpu
 
 ## Controls
 
-Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered within fields up to 320 pixels wide by default. Set `field_width` to change the maximum. A rounded highlight moves to the focused field over 140 ms. The field accepts input as soon as focus changes.
+Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered within fields up to 320 pixels wide by default. Set `field_width` to change the maximum. A rounded highlight moves to the focused field over 140 ms by default. The field accepts input as soon as focus changes. As text grows or shrinks, its position moves smoothly. Long values scroll so their end remains visible.
 
 - Use Up, Down, Tab, or Shift-Tab to move between fields. Ctrl-S jumps to the session field.
 - In the session and user fields, use Left and Right to cycle through the options. Press Enter to advance to the next field. You can also type the username directly.
