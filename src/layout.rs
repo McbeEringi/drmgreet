@@ -382,30 +382,17 @@ mod tests {
     fn lays_out_multiple_panels_and_keeps_multiline_text_in_one_entry() -> crate::Result<()> {
         let config = Settings::parse(
             r#"
-display_padding = 16
+display-padding 16
 
-[[panel]]
-position = "left top"
-width = 200
-margin = 8
+panel position="left top" width=200 margin=8 {
+    text cmd="ignored by layout"
+    session
+}
 
-[[panel.entry]]
-type = "text"
-cmd = "ignored by layout"
-
-[[panel.entry]]
-type = "session"
-
-[[panel]]
-position = "right bottom"
-width = 300
-margin = 8
-
-[[panel.entry]]
-type = "user"
-
-[[panel.entry]]
-type = "password"
+panel position="right bottom" width=300 margin=8 {
+    user
+    password
+}
 "#,
         )?;
         let text = |id| if id == 0x11 { "first\nsecond" } else { "" };

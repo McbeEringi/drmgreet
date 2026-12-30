@@ -29,8 +29,8 @@ Fast simple and customizable greeter for greetd
 	```toml
 		command="drmgreet"
 	```
-1. (Optional) Edit `/etc/drmgreet/config.toml`
-	> Template at `/usr/share/drmgreet/config.toml`
+1. (Optional) Edit `/etc/drmgreet/config.kdl`
+	> Template at `/usr/share/drmgreet/config.kdl`
 1. Enable greetd
 	```sh
 	systemctl enable greetd

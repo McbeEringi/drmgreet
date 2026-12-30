@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 
 GUEST_INIT = r'''#!/bin/sh
@@ -93,16 +92,14 @@ def timezone_file():
     return path
 
 
-def prepare_config(work, config, shader):
+def prepare_config(work, binary, config, shader):
     pattern = "monospace"
     if config is not None:
-        guest_config = work / "config.toml"
+        guest_config = work / "config.kdl"
         shutil.copyfile(config, guest_config)
-        with guest_config.open("rb") as file:
-            settings = tomllib.load(file)
-        pattern = settings.get("font", pattern)
-        if not isinstance(pattern, str):
-            raise ValueError("font must be a TOML string")
+        pattern = subprocess.check_output(
+            [binary, "--print-config-font", guest_config]
+        ).decode("utf-8")
         if shader is None:
             source = config.with_name("main.frag")
             if source.is_file() and os.access(source, os.R_OK):
@@ -212,7 +209,7 @@ def add_mesa(guest):
 
 
 def populate_guest(work, guest, binary, version, busybox, localtime, config, shader):
-    pattern, shader = prepare_config(work, config, shader)
+    pattern, shader = prepare_config(work, binary, config, shader)
     prepare_fonts(work, pattern)
     for relative in ("proc", "sys", "dev", "var/cache/fontconfig", os.getcwd().lstrip("/")):
         (guest / relative).mkdir(parents=True, exist_ok=True)
@@ -229,8 +226,8 @@ def populate_guest(work, guest, binary, version, busybox, localtime, config, sha
     copy_into(guest, localtime, "/etc/localtime")
     for name in ("font-env", "font-pattern"):
         copy_into(guest, work / name, f"/etc/drmgreet-{name}")
-    if (work / "config.toml").exists():
-        copy_into(guest, work / "config.toml", "/etc/drmgreet/config.toml")
+    if (work / "config.kdl").exists():
+        copy_into(guest, work / "config.kdl", "/etc/drmgreet/config.kdl")
     if shader is not None:
         copy_into(guest, shader, "/etc/drmgreet/main.frag")
     for file in (work / "font-files").read_text().splitlines():
@@ -283,11 +280,11 @@ def main():
   GREETER_QEMU_KVER        Installed module version (default: uname -r).
   GREETER_QEMU_RESOLUTION  default (windowed) or WIDTHxHEIGHT.
   GREETER_QEMU_TIMEZONE    IANA time zone (default: host /etc/localtime).
-  GREETER_QEMU_CONFIG      TOML file to install as /etc/drmgreet/config.toml in the guest.
+  GREETER_QEMU_CONFIG      KDL file to install as /etc/drmgreet/config.kdl in the guest.
   GREETER_QEMU_AUTH_DELAY_MS  Simulated password verification delay (default: 1000).""",
     )
     parser.add_argument("--build-only", action="store_true", help="generate the initramfs without launching QEMU")
-    parser.add_argument("--config", type=Path, help="TOML file to install as /etc/drmgreet/config.toml")
+    parser.add_argument("--config", type=Path, help="KDL file to install as /etc/drmgreet/config.kdl")
     parser.add_argument("--shader", type=Path, help="fragment shader to install as /etc/drmgreet/main.frag for GLES")
     args = parser.parse_args()
     config = args.config

@@ -4,7 +4,7 @@ drmgreet renders directly to DRM/KMS on a Linux virtual console using OpenGL ES 
 
 The greeter displays the same form on each usable output of the selected DRM card, centered at each output’s resolution. It updates the outputs on DRM hotplug events and checks them again when its VT becomes active.
 
-The default `startup_time` entry displays `Startup: … ms` in the bottom-left corner. Remove that entry to hide it. The value measures the time from process start until the first DRM drawing request completes.
+The default `startup-time` entry displays `Startup: … ms` in the bottom-left corner. Remove that entry to hide it. The value measures the time from process start until the first DRM drawing request completes.
 
 ## Build
 
@@ -60,10 +60,10 @@ make test-qemu GREETER_QEMU_AUTH_DELAY_MS=1500
 
 To try a configuration in QEMU, pass a TOML file to the guest. If `main.frag` is beside the TOML file, the GLES guest receives it too.
 
-By default, `make test-qemu` passes the generated `config.toml` and `main.frag` to the guest. Use `--config` and `--shader` to select other files independently. The shader is used in GLES mode.
+By default, `make test-qemu` passes the generated `config.kdl` and `main.frag` to the guest. Use `--config` and `--shader` to select other files independently. The shader is used in GLES mode.
 
 ```sh
-make test-qemu QEMU_ARGS='--config preview.toml --shader shaders/preview.frag'
+make test-qemu QEMU_ARGS='--config preview.kdl --shader shaders/preview.frag'
 ```
 
 The demo session IDs are `hyprland` and `sway`.
@@ -123,13 +123,13 @@ sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
 
 Use `PREFIX` to change the binary installation prefix and `DATADIR` to change the template's data directory. Use `DESTDIR` to stage files in a temporary directory for packaging.
 
-`make config.toml` takes the built-in settings printed by `--print-default-config` and saves a fully commented template as `config.toml` at the repository root. The template includes an example for `session_dirs`.
+`make config.kdl` takes the built-in settings printed by `--print-default-config` and saves a fully commented template as `config.kdl` at the repository root. The template includes an example for `session-dirs`.
 
-drmgreet reads `/etc/drmgreet/config.toml`. If the file or any setting is omitted, drmgreet uses the defaults. To start from the installed template, run the following once.
+drmgreet reads `/etc/drmgreet/config.kdl`. If the file or any setting is omitted, drmgreet uses the defaults. To start from the installed template, run the following once.
 
 ```sh
-sudo install -D -m 0644 /usr/share/drmgreet/config.toml /etc/drmgreet/config.toml
-sudoedit /etc/drmgreet/config.toml
+sudo install -D -m 0644 /usr/share/drmgreet/config.kdl /etc/drmgreet/config.kdl
+sudoedit /etc/drmgreet/config.kdl
 ```
 
 Older configurations can omit `shader_path`, `shader_pass`, `drm_device`, and `state`. These keys are ignored if present. Move any custom shader to `/etc/drmgreet/main.frag`.
@@ -145,69 +145,48 @@ command = "/usr/bin/drmgreet"
 user = "greeter"
 ```
 
-| TOML key | Default and behavior |
+| KDL node | Default and behavior |
 | --- | --- |
-| `display_padding` | Minimum inset between a panel and the edge of the display. Defaults to `16` px. |
+| `display-padding` | Minimum inset between a panel and the edge of the display. Defaults to `16` px. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
-| `default_session` | `hyprland`. Use the `.desktop` filename without its extension. |
-| `session_dirs` | An array of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
+| `default-session` | `hyprland`. Use the `.desktop` filename without its extension. |
+| `session-dirs` | A list of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
 
-Use `[[panel]]` for each panel and `[[panel.entry]]` for its entries in display order. Configure `session`, `user`, and `password` exactly once each across all panels. You can add multiple `text` entries. Each command runs under `/bin/sh` as the greeter user and displays its multiline stdout as one entry. `update` is the refresh interval in seconds. It defaults to 1, and `0` runs the command once at startup.
+Use a `panel` block for each panel and list its entries inside in display order. Configure `session`, `user`, and `password` exactly once each across all panels. You can add multiple `text` entries. Each command runs under `/bin/sh` as the greeter user and displays its multiline stdout as one entry. `update` is the refresh interval in seconds. It defaults to 1, and `0` runs the command once at startup.
 
 `position` accepts CSS-style values such as `center`, `left top`, `75% 25%`, or `right 12px bottom 8px`. Use `width` for the maximum entry width, `padding` for the space inside entries, `gap` for the space between entries, `radius` for entry corner radius, and `margin` for the space from the entries to the panel edge. Sizes are in pixels. Panels shrink on narrow outputs.
 
-```toml
-display_padding = 16
+```kdl
+display-padding 16
 
-[[panel]]
-position = "center"
-width = 320
-padding = 4
-gap = 4
-radius = 6
-margin = 8
+panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
+    text cmd=#"printf '%s\n' 'Welcome back!' "$(date '+%F %R')""# update=1
+    session
+    user
+    password
+    notice
+}
 
-[[panel.entry]]
-type = "text"
-cmd = '''
-printf '%s\n' 'Welcome back!' "$(date '+%F %R')"
-'''
-update = 1
-
-[[panel.entry]]
-type = "session"
-
-[[panel.entry]]
-type = "user"
-
-[[panel.entry]]
-type = "password"
-
-[[panel.entry]]
-type = "notice"
-
-[[panel]]
-position = "bottom left"
-width = 180
-
-[[panel.entry]]
-type = "startup_time"
+panel position="bottom left" width=180 {
+    startup-time
+}
 ```
 
-A `notice` entry reserves one line when empty and fades in new messages. Esc clears it immediately. A `startup_time` entry displays the time to the first DRM frame. Include these entries wherever you want them in a custom layout.
+A `notice` entry reserves one line when empty and fades in new messages. Esc clears it immediately. A `startup-time` entry displays the time to the first DRM frame. Include these entries wherever you want them in a custom layout.
 
 Animation durations are set in milliseconds. Use `0` to disable an individual animation.
 
-```toml
-[animation]
-focus_ms = 140
-alignment_ms = 120
-selection_ms = 120
-placeholder_fade_ms = 120
-notice_fade_ms = 120
+```kdl
+animation {
+    focus-ms 140
+    alignment-ms 120
+    selection-ms 120
+    placeholder-fade-ms 120
+    notice-fade-ms 120
+}
 ```
 
-`focus_ms` controls the focus panel, `alignment_ms` controls typed text alignment, and `selection_ms` controls the slide for selected options. `placeholder_fade_ms` controls placeholder fade-in and the password brightness transition during verification. Existing top-level `focus_animation_ms` and `alignment_animation_ms` are accepted when their replacements are omitted. `notice_fade_ms` controls the fade-in duration for new notices.
+`focus-ms` controls the focus panel, `alignment-ms` controls typed text alignment, and `selection-ms` controls the slide for selected options. `placeholder-fade-ms` controls placeholder fade-in and the password brightness transition during verification. `notice-fade-ms` controls the fade-in duration for new notices.
 
 `make main.frag` exports the built-in UI shader using `--print-default-shader`. The install target places it at `/usr/share/drmgreet/main.frag`. Copy it to customize the UI.
 

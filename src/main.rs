@@ -56,15 +56,17 @@ fn main() {
             .and_then(|value| value.parse::<u32>().ok())
             .ok_or_else(|| "--auth-delay-ms expects an unsigned integer".into())
             .and_then(|ms| run_preview(Duration::from_millis(ms.into()), started)),
-        [arg] if arg == "--print-default-config" => Settings::default_config_toml()
+        [arg] if arg == "--print-default-config" => Settings::default_config_kdl()
             .and_then(|config| Ok(io::stdout().lock().write_all(config.as_bytes())?)),
+        [arg, path] if arg == "--print-config-font" => Settings::read(std::path::Path::new(path))
+            .and_then(|settings| Ok(io::stdout().lock().write_all(settings.font.as_bytes())?)),
         [arg] if arg == "--print-default-shader" => io::stdout()
             .lock()
             .write_all(DEFAULT_SHADER.as_bytes())
             .map_err(Into::into),
         _ => {
             eprintln!(
-                "Usage: drmgreet [--preview [--auth-delay-ms MS] | --print-default-config | --print-default-shader]"
+                "Usage: drmgreet [--preview [--auth-delay-ms MS] | --print-default-config | --print-config-font PATH | --print-default-shader]"
             );
             std::process::exit(2);
         }

@@ -20,23 +20,23 @@ build: $(BINARY)
 $(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs src/*.frag)
 	$(CARGO) build --locked --release --target-dir target
 
-test-qemu: config.toml main.frag
-	./test-qemu.py $(if $(GREETER_QEMU_CONFIG),,--config config.toml --shader main.frag) $(QEMU_ARGS)
+test-qemu: config.kdl main.frag
+	./test-qemu.py $(if $(GREETER_QEMU_CONFIG),,--config config.kdl --shader main.frag) $(QEMU_ARGS)
 
-config.toml: $(BINARY) Makefile
+config.kdl: $(BINARY) Makefile
 	@config=$$("$(BINARY)" --print-default-config) && { \
-	  printf '%s\n' '# Copy this template to /etc/drmgreet/config.toml.' \
-	    '# Uncomment and edit only the settings you want to override.' \
-	    '# If unset, session_dirs is discovered automatically. The value below is an example.' ''; \
-	  printf '%s\n' "$$config" | sed 's/^/# /'; \
+	  printf '%s\n' '// Copy this template to /etc/drmgreet/config.kdl.' \
+	    '// Uncomment and edit only the settings you want to override.' \
+	    '// If unset, session-dirs is discovered automatically. The value below is an example.' ''; \
+	  printf '%s\n' "$$config" | sed 's|^|// |'; \
 	} > "$@"
 
 main.frag: $(BINARY) Makefile
 	"$(BINARY)" --print-default-shader > "$@"
 
-install: build config.toml main.frag
+install: build config.kdl main.frag
 	install -D -m 0755 "$(BINARY)" "$(DESTDIR)$(BINDIR)/drmgreet"
-	install -D -m 0644 config.toml "$(DESTDIR)$(DATADIR)/drmgreet/config.toml"
+	install -D -m 0644 config.kdl "$(DESTDIR)$(DATADIR)/drmgreet/config.kdl"
 	install -D -m 0644 main.frag "$(DESTDIR)$(DATADIR)/drmgreet/main.frag"
 	install -D -m 0644 drmgreet.tmpfiles "$(DESTDIR)$(TMPFILESDIR)/drmgreet.conf"
 

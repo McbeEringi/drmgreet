@@ -1,12 +1,16 @@
 use crate::Result;
-use serde::{Deserialize, Serialize};
-use std::{fs, io, num::NonZeroU16, path::PathBuf};
+use kdl::{KdlDocument, KdlNode, KdlValue};
+use std::{
+    collections::HashSet,
+    fmt::Write,
+    fs, io,
+    num::NonZeroU16,
+    path::{Path, PathBuf},
+};
 
-const CONFIG_PATH: &str = "/etc/drmgreet/config.toml";
+const CONFIG_PATH: &str = "/etc/drmgreet/config.kdl";
 
-#[derive(Deserialize, Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
-#[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     pub(crate) display_padding: u16,
     pub(crate) default_session: String,
@@ -46,9 +50,7 @@ impl Default for Settings {
     }
 }
 
-#[derive(Deserialize, Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
-#[serde(default, deny_unknown_fields)]
 pub(crate) struct PanelSettings {
     pub(crate) position: String,
     pub(crate) width: NonZeroU16,
@@ -73,9 +75,7 @@ impl Default for PanelSettings {
     }
 }
 
-#[derive(Deserialize, Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Entry {
     Text(TextSettings),
     Session,
@@ -97,35 +97,22 @@ impl Entry {
     }
 }
 
-#[derive(Deserialize, Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
-#[serde(default, deny_unknown_fields)]
 pub(crate) struct TextSettings {
     pub(crate) cmd: String,
     pub(crate) update: u32,
 }
 
-fn greeting_command(text: &str, date_format: &str) -> String {
-    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-    format!(
-        "printf '%s\\n' {} \"$(date {})\"",
-        quote(text),
-        quote(&format!("+{date_format}")),
-    )
-}
-
 impl Default for TextSettings {
     fn default() -> Self {
         Self {
-            cmd: greeting_command("Welcome back!", "%F %R"),
+            cmd: r#"printf '%s\n' 'Welcome back!' "$(date '+%F %R')""#.into(),
             update: 1,
         }
     }
 }
 
-#[derive(Deserialize, Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
-#[serde(default, deny_unknown_fields)]
 pub(crate) struct AnimationSettings {
     pub(crate) focus_ms: u32,
     pub(crate) alignment_ms: u32,
@@ -146,96 +133,247 @@ impl Default for AnimationSettings {
     }
 }
 
+fn invalid(node: &KdlNode, expected: &str) -> Box<dyn std::error::Error> {
+    format!("{}: expected {expected}", node.name().value()).into()
+}
+
+fn string(node: &KdlNode, value: &KdlValue) -> Result<String> {
+    value
+        .as_string()
+        .map(str::to_owned)
+        .ok_or_else(|| invalid(node, "a string"))
+}
+
+fn unsigned<T: TryFrom<i128>>(node: &KdlNode, value: &KdlValue) -> Result<T> {
+    value
+        .as_integer()
+        .and_then(|value| T::try_from(value).ok())
+        .ok_or_else(|| invalid(node, "an unsigned integer in range"))
+}
+
+fn args(node: &KdlNode) -> Result<impl Iterator<Item = &KdlValue>> {
+    if node.children().is_some() || node.entries().iter().any(|entry| entry.name().is_some()) {
+        return Err(invalid(node, "positional arguments only"));
+    }
+    Ok(node.entries().iter().map(|entry| entry.value()))
+}
+
+fn argument(node: &KdlNode) -> Result<&KdlValue> {
+    let mut args = args(node)?;
+    match (args.next(), args.next()) {
+        (Some(value), None) => Ok(value),
+        _ => Err(invalid(node, "one argument")),
+    }
+}
+
+fn properties(node: &KdlNode) -> Result<Vec<(&str, &KdlValue)>> {
+    let mut seen = HashSet::new();
+    node.entries()
+        .iter()
+        .map(|entry| {
+            let name = entry
+                .name()
+                .ok_or_else(|| invalid(node, "named properties"))?
+                .value();
+            if !seen.insert(name) {
+                return Err(format!("{}: duplicate property {name}", node.name().value()).into());
+            }
+            Ok((name, entry.value()))
+        })
+        .collect()
+}
+
+impl Entry {
+    fn parse(node: &KdlNode) -> Result<Self> {
+        if node.name().value() == "text" {
+            if node.children().is_some() {
+                return Err(invalid(node, "text properties without child nodes"));
+            }
+            let mut settings = TextSettings::default();
+            for (key, value) in properties(node)? {
+                match key {
+                    "cmd" => settings.cmd = string(node, value)?,
+                    "update" => settings.update = unsigned(node, value)?,
+                    _ => return Err(format!("text: unknown property {key}").into()),
+                }
+            }
+            return Ok(Self::Text(settings));
+        }
+        if args(node)?.next().is_some() {
+            return Err(invalid(node, "no arguments"));
+        }
+        Ok(match node.name().value() {
+            "session" => Self::Session,
+            "user" => Self::User,
+            "password" => Self::Password,
+            "notice" => Self::Notice,
+            "startup-time" => Self::StartupTime,
+            name => return Err(format!("panel: unknown entry {name}").into()),
+        })
+    }
+}
+
+impl PanelSettings {
+    fn parse(node: &KdlNode) -> Result<Self> {
+        let mut panel = Self::default();
+        for (key, value) in properties(node)? {
+            match key {
+                "position" => panel.position = string(node, value)?,
+                "width" => {
+                    panel.width = NonZeroU16::new(unsigned(node, value)?)
+                        .ok_or_else(|| invalid(node, "a nonzero width"))?
+                }
+                "padding" => panel.padding = unsigned(node, value)?,
+                "gap" => panel.gap = unsigned(node, value)?,
+                "radius" => panel.radius = unsigned(node, value)?,
+                "margin" => panel.margin = unsigned(node, value)?,
+                _ => return Err(format!("panel: unknown property {key}").into()),
+            }
+        }
+        if let Some(children) = node.children() {
+            panel.entry = children
+                .nodes()
+                .iter()
+                .map(Entry::parse)
+                .collect::<Result<_>>()?;
+        }
+        Ok(panel)
+    }
+}
+
+impl AnimationSettings {
+    fn parse(node: &KdlNode) -> Result<Self> {
+        if !node.entries().is_empty() {
+            return Err(invalid(node, "a block of animation settings"));
+        }
+        let mut animation = Self::default();
+        let mut seen = HashSet::new();
+        let children = node
+            .children()
+            .ok_or_else(|| invalid(node, "an animation block"))?;
+        for child in children.nodes() {
+            let key = child.name().value();
+            if !seen.insert(key) {
+                return Err(format!("animation: duplicate setting {key}").into());
+            }
+            let value = unsigned(child, argument(child)?)?;
+            match key {
+                "focus-ms" => animation.focus_ms = value,
+                "alignment-ms" => animation.alignment_ms = value,
+                "selection-ms" => animation.selection_ms = value,
+                "placeholder-fade-ms" => animation.placeholder_fade_ms = value,
+                "notice-fade-ms" => animation.notice_fade_ms = value,
+                _ => return Err(format!("animation: unknown setting {key}").into()),
+            }
+        }
+        Ok(animation)
+    }
+}
+
 impl Settings {
-    pub(crate) fn default_config_toml() -> Result<String> {
-        // TOML has no null value, so show usable examples for optional settings.
-        let template = Self {
-            session_dirs: Some(vec![
-                "/usr/local/share/wayland-sessions".into(),
-                "/usr/share/wayland-sessions".into(),
-            ]),
-            ..Self::default()
-        };
-        Ok(toml::to_string_pretty(&template)?)
+    pub(crate) fn default_config_kdl() -> Result<String> {
+        let settings = Self::default();
+        let mut output = String::new();
+        writeln!(output, "display-padding {}", settings.display_padding)?;
+        writeln!(
+            output,
+            "default-session {}",
+            KdlValue::String(settings.default_session)
+        )?;
+        writeln!(output, "font {}", KdlValue::String(settings.font))?;
+        writeln!(
+            output,
+            "session-dirs \"/usr/local/share/wayland-sessions\" \"/usr/share/wayland-sessions\""
+        )?;
+        for panel in settings.panel {
+            writeln!(
+                output,
+                "\npanel position={} width={} padding={} gap={} radius={} margin={} {{",
+                KdlValue::String(panel.position),
+                panel.width,
+                panel.padding,
+                panel.gap,
+                panel.radius,
+                panel.margin
+            )?;
+            for entry in panel.entry {
+                match entry {
+                    Entry::Text(text) => writeln!(
+                        output,
+                        "    text cmd={} update={}",
+                        KdlValue::String(text.cmd),
+                        text.update
+                    )?,
+                    Entry::Session => writeln!(output, "    session")?,
+                    Entry::User => writeln!(output, "    user")?,
+                    Entry::Password => writeln!(output, "    password")?,
+                    Entry::Notice => writeln!(output, "    notice")?,
+                    Entry::StartupTime => writeln!(output, "    startup-time")?,
+                }
+            }
+            writeln!(output, "}}")?;
+        }
+        let animation = settings.animation;
+        writeln!(output, "\nanimation {{")?;
+        for (key, value) in [
+            ("focus-ms", animation.focus_ms),
+            ("alignment-ms", animation.alignment_ms),
+            ("selection-ms", animation.selection_ms),
+            ("placeholder-fade-ms", animation.placeholder_fade_ms),
+            ("notice-fade-ms", animation.notice_fade_ms),
+        ] {
+            writeln!(output, "    {key} {value}")?;
+        }
+        writeln!(output, "}}")?;
+        Ok(output)
     }
 
     pub(crate) fn parse(contents: &str) -> Result<Self> {
-        let mut table = toml::from_str::<toml::Table>(contents)?;
-        // Older configurations may still contain these unused settings.
-        for key in [
-            "drm_device",
-            "shader_path",
-            "shader_pass",
-            "state",
-            "show_startup_time",
-        ] {
-            table.remove(key);
-        }
-        for (old, new) in [
-            ("focus_animation_ms", "focus_ms"),
-            ("alignment_animation_ms", "alignment_ms"),
-        ] {
-            if let Some(value) = table.remove(old) {
-                let animation = table
-                    .entry("animation")
-                    .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-                if let Some(animation) = animation.as_table_mut() {
-                    animation.entry(new).or_insert(value);
-                }
+        let document = contents.parse::<KdlDocument>().map_err(|error| {
+            if let Some(diagnostic) = error.diagnostics.first() {
+                let line = contents
+                    .bytes()
+                    .take(diagnostic.span.offset())
+                    .filter(|byte| *byte == b'\n')
+                    .count()
+                    + 1;
+                let message = diagnostic
+                    .message
+                    .as_deref()
+                    .or(diagnostic.label.as_deref())
+                    .unwrap_or("invalid KDL syntax");
+                format!("line {line}: {message}")
+            } else {
+                error.to_string()
             }
-        }
-        let legacy_date = table.remove("time_format");
-        let legacy_greeting = table.remove("greeting");
-        let legacy_keys = [
-            ("field_width", "width"),
-            ("field_padding", "padding"),
-            ("field_gap", "gap"),
-            ("field_radius", "radius"),
-            ("panel_padding", "margin"),
-        ];
-        let legacy_style: Vec<_> = legacy_keys
-            .into_iter()
-            .filter_map(|(old, new)| table.remove(old).map(|value| (new, value)))
-            .collect();
-        if !table.contains_key("panel")
-            && (legacy_greeting.is_some() || legacy_date.is_some() || !legacy_style.is_empty())
-        {
-            let mut defaults = Self::default().panel.into_iter();
-            let mut panel = toml::Value::try_from(defaults.next().expect("default main panel"))?;
-            let panel_table = panel.as_table_mut().expect("serialized panel table");
-            let mut text = match legacy_greeting {
-                Some(toml::Value::Table(settings)) => settings,
-                greeting => {
-                    let cmd = greeting_command(
-                        greeting
-                            .as_ref()
-                            .and_then(toml::Value::as_str)
-                            .unwrap_or("Welcome back!"),
-                        legacy_date
-                            .as_ref()
-                            .and_then(toml::Value::as_str)
-                            .unwrap_or("%F %R"),
+        })?;
+        let mut settings = Self::default();
+        let mut panels = Vec::new();
+        let mut seen = HashSet::new();
+        for node in document.nodes() {
+            let key = node.name().value();
+            if key != "panel" && !seen.insert(key) {
+                return Err(format!("duplicate setting {key}").into());
+            }
+            match key {
+                "display-padding" => settings.display_padding = unsigned(node, argument(node)?)?,
+                "default-session" => settings.default_session = string(node, argument(node)?)?,
+                "font" => settings.font = string(node, argument(node)?)?,
+                "session-dirs" => {
+                    settings.session_dirs = Some(
+                        args(node)?
+                            .map(|value| string(node, value).map(PathBuf::from))
+                            .collect::<Result<_>>()?,
                     );
-                    [("cmd".into(), toml::Value::String(cmd))]
-                        .into_iter()
-                        .collect()
                 }
-            };
-            text.insert("type".into(), toml::Value::String("text".into()));
-            panel_table
-                .get_mut("entry")
-                .and_then(toml::Value::as_array_mut)
-                .expect("serialized entries")[0] = toml::Value::Table(text);
-            for (key, value) in legacy_style {
-                panel_table.insert(key.into(), value);
+                "panel" => panels.push(PanelSettings::parse(node)?),
+                "animation" => settings.animation = AnimationSettings::parse(node)?,
+                _ => return Err(format!("unknown setting {key}").into()),
             }
-            let panels = std::iter::once(Ok(panel))
-                .chain(defaults.map(toml::Value::try_from))
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            table.insert("panel".into(), toml::Value::Array(panels));
         }
-
-        let settings: Self = table.try_into()?;
+        if !panels.is_empty() {
+            settings.panel = panels;
+        }
         if settings.panel.len() > 15 {
             return Err("at most 15 configured panels are supported".into());
         }
@@ -264,6 +402,12 @@ impl Settings {
         Ok(settings)
     }
 
+    pub(crate) fn read(path: &Path) -> Result<Self> {
+        let contents =
+            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        Self::parse(&contents).map_err(|error| format!("{}: {error}", path.display()).into())
+    }
+
     pub(crate) fn load() -> Result<Self> {
         match fs::read_to_string(CONFIG_PATH) {
             Ok(contents) => {
@@ -281,7 +425,7 @@ mod tests {
 
     #[test]
     fn template_includes_optional_fields_and_keeps_other_defaults() -> Result<()> {
-        let generated = Settings::default_config_toml()?;
+        let generated = Settings::default_config_kdl()?;
         let mut template = Settings::parse(&generated)?;
         assert!(template.session_dirs.take().is_some());
         assert_eq!(template, Settings::default());
@@ -289,49 +433,47 @@ mod tests {
     }
 
     #[test]
-    fn old_config_keys_have_no_effect() -> Result<()> {
+    fn partial_config_keeps_omitted_defaults() -> Result<()> {
         let settings = Settings::parse(
-            "shader_path = 'old.frag'\nshader_pass = 'old'\ndrm_device = '/dev/dri/card99'\nstate = '/old/state.json'",
+            r#"
+font "Noto Sans Mono"
+session-dirs "/usr/share/wayland-sessions"
+animation {
+    focus-ms 0
+    placeholder-fade-ms 75
+}
+"#,
         )?;
-        assert_eq!(settings, Settings::default());
-        assert!(Settings::parse("unknown_key = true").is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn animation_table_overrides_legacy_values() -> Result<()> {
-        let settings = Settings::parse(
-            "focus_animation_ms = 180\nalignment_animation_ms = 240\n[animation]\nfocus_ms = 0\nplaceholder_fade_ms = 75",
-        )?;
-        assert_eq!(
-            settings.animation,
-            AnimationSettings {
-                focus_ms: 0,
-                alignment_ms: 240,
-                placeholder_fade_ms: 75,
-                ..AnimationSettings::default()
-            },
-        );
-        assert!(Settings::parse("[animation]\nplaceholder_fade_ms = -1").is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn a_partial_config_keeps_omitted_defaults() -> Result<()> {
-        let settings = Settings::parse(
-            "greeting = 'こんにちは'\nshow_startup_time = true\nsession_dirs = ['/usr/share/wayland-sessions']",
-        )?;
+        assert_eq!(settings.font, "Noto Sans Mono");
         assert_eq!(
             settings.session_dirs,
             Some(vec!["/usr/share/wayland-sessions".into()])
         );
+        assert_eq!(settings.panel, Settings::default().panel);
         assert_eq!(
-            settings.panel[0].entry[0],
-            Entry::Text(TextSettings {
-                cmd: greeting_command("こんにちは", "%F %R"),
-                update: 1,
-            })
+            settings.animation,
+            AnimationSettings {
+                focus_ms: 0,
+                placeholder_fade_ms: 75,
+                ..AnimationSettings::default()
+            }
         );
         Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_settings() {
+        for invalid in [
+            "font = 'old TOML'",
+            "unknown 1",
+            "display-padding -1",
+            "font 3",
+            "font \"one\"\nfont \"two\"",
+            "panel width=0 {}",
+            "panel { startup-time; }",
+            "animation { notice-fade-ms -1; }",
+        ] {
+            assert!(Settings::parse(invalid).is_err(), "accepted {invalid}");
+        }
     }
 }

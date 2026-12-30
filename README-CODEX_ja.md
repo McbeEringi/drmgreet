@@ -4,7 +4,7 @@ drmgreet は Linux の仮想コンソール上で EGL + GBM 上の OpenGL ES 3.0
 
 選択した DRM カードの利用可能な各出力に、同じログインフォームを各画面の解像度に合わせて中央表示します。表示中は DRM のホットプラグ通知で出力を更新し、VT に戻ったときにも接続状態を確認します。
 
-既定の `startup_time` entry は画面左下に `Startup: … ms` を表示します。非表示にするには entry を外します。表示する値は、プロセスの開始から初回の DRM 描画要求が完了するまでの時間です。
+既定の `startup-time` entry は画面左下に `Startup: … ms` を表示します。非表示にするには entry を外します。表示する値は、プロセスの開始から初回の DRM 描画要求が完了するまでの時間です。
 
 ## ビルド
 
@@ -60,10 +60,10 @@ make test-qemu GREETER_QEMU_AUTH_DELAY_MS=1500
 
 QEMU で設定を試すには、TOML ファイルをゲストに渡します。TOML と同じディレクトリに `main.frag` があれば、GLES のゲストにも同梱します。
 
-`make test-qemu` は既定で生成した `config.toml` と `main.frag` をゲストに渡します。`--config` と `--shader` でそれぞれ別のファイルを指定できます。シェーダーは GLES モードで使われます。
+`make test-qemu` は既定で生成した `config.kdl` と `main.frag` をゲストに渡します。`--config` と `--shader` でそれぞれ別のファイルを指定できます。シェーダーは GLES モードで使われます。
 
 ```sh
-make test-qemu QEMU_ARGS='--config preview.toml --shader shaders/preview.frag'
+make test-qemu QEMU_ARGS='--config preview.kdl --shader shaders/preview.frag'
 ```
 
 デモのセッション ID は `hyprland` と `sway` です。
@@ -123,13 +123,13 @@ sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
 
 バイナリのインストール先は `PREFIX` で、テンプレートのデータディレクトリは `DATADIR` で変更できます。パッケージング用に一時ディレクトリへ配置する場合は `DESTDIR` を指定します。
 
-`make config.toml` は、バイナリの `--print-default-config` が標準出力に出す既定設定を、リポジトリ直下の `config.toml` に全項目をコメントアウトしたテンプレートとして保存します。`session_dirs` には指定例を出力します。
+`make config.kdl` は、バイナリの `--print-default-config` が標準出力に出す既定設定を、リポジトリ直下の `config.kdl` に全項目をコメントアウトしたテンプレートとして保存します。`session-dirs` には指定例を出力します。
 
-drmgreet は `/etc/drmgreet/config.toml` を読み込みます。ファイルや項目を省略すると既定値を使います。インストールしたテンプレートを基に設定するには、初回のみ以下を実行します。
+drmgreet は `/etc/drmgreet/config.kdl` を読み込みます。ファイルや項目を省略すると既定値を使います。インストールしたテンプレートを基に設定するには、初回のみ以下を実行します。
 
 ```sh
-sudo install -D -m 0644 /usr/share/drmgreet/config.toml /etc/drmgreet/config.toml
-sudoedit /etc/drmgreet/config.toml
+sudo install -D -m 0644 /usr/share/drmgreet/config.kdl /etc/drmgreet/config.kdl
+sudoedit /etc/drmgreet/config.kdl
 ```
 
 旧設定の `shader_path`、`shader_pass`、`drm_device`、`state` は無視されるため、削除できます。カスタムシェーダーは `/etc/drmgreet/main.frag` に配置してください。
@@ -145,69 +145,48 @@ command = "/usr/bin/drmgreet"
 user = "greeter"
 ```
 
-| TOML キー | 既定値・動作 |
+| KDL ノード | 既定値・動作 |
 | --- | --- |
-| `display_padding` | 画面端とパネルの間に確保する余白。既定は `16` px。 |
+| `display-padding` | 画面端とパネルの間に確保する余白。既定は `16` px。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
-| `default_session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
-| `session_dirs` | Wayland の `.desktop` を探すディレクトリの文字列の配列。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
+| `default-session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
+| `session-dirs` | Wayland の `.desktop` を探すディレクトリの文字列引数の一覧。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
 
-`[[panel]]` にパネルを、`[[panel.entry]]` にその中の要素を表示順で指定します。入力欄の `session`、`user`、`password` は構成全体に一つずつ必要です。`text` は複数配置できます。コマンドは greeter の権限で `/bin/sh` が実行し、複数行の出力を一つの entry に表示します。`update` は秒単位で、既定は1秒、`0` は起動時のみです。
+パネルごとに `panel` ブロックを書き、その中に表示順で要素を並べます。入力欄の `session`、`user`、`password` は構成全体に一つずつ必要です。`text` は複数配置できます。コマンドは greeter の権限で `/bin/sh` が実行し、複数行の出力を一つの entry に表示します。`update` は秒単位で、既定は1秒、`0` は起動時のみです。
 
 `position` は `center`、`left top`、`75% 25%`、`right 12px bottom 8px` などの指定を受け付けます。`width` は entry の最大幅、`padding` は entry 内の余白、`gap` は entry 同士の間隔、`radius` は entry の角丸半径、`margin` は entry の外側からパネル端までの余白です。いずれもピクセル単位です。画面が狭い場合はパネル幅を縮めます。
 
-```toml
-display_padding = 16
+```kdl
+display-padding 16
 
-[[panel]]
-position = "center"
-width = 320
-padding = 4
-gap = 4
-radius = 6
-margin = 8
+panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
+    text cmd=#"printf '%s\n' 'Welcome back!' "$(date '+%F %R')""# update=1
+    session
+    user
+    password
+    notice
+}
 
-[[panel.entry]]
-type = "text"
-cmd = '''
-printf '%s\n' 'Welcome back!' "$(date '+%F %R')"
-'''
-update = 1
-
-[[panel.entry]]
-type = "session"
-
-[[panel.entry]]
-type = "user"
-
-[[panel.entry]]
-type = "password"
-
-[[panel.entry]]
-type = "notice"
-
-[[panel]]
-position = "bottom left"
-width = 180
-
-[[panel.entry]]
-type = "startup_time"
+panel position="bottom left" width=180 {
+    startup-time
+}
 ```
 
-`notice` は空でも1行分の領域を確保し、新しいメッセージをフェードインします。Esc で即座に非表示になります。`startup_time` は初回の DRM 描画までの時間を表示します。独自のパネル構成を使う場合も、表示したい位置にこれらの entry を記述してください。
+`notice` は空でも1行分の領域を確保し、新しいメッセージをフェードインします。Esc で即座に非表示になります。`startup-time` は初回の DRM 描画までの時間を表示します。独自のパネル構成を使う場合も、表示したい位置にこれらの entry を記述してください。
 
 アニメーションの時間はミリ秒で指定します。`0` にすると、その効果は即時に切り替わります。
 
-```toml
-[animation]
-focus_ms = 140
-alignment_ms = 120
-selection_ms = 120
-placeholder_fade_ms = 120
-notice_fade_ms = 120
+```kdl
+animation {
+    focus-ms 140
+    alignment-ms 120
+    selection-ms 120
+    placeholder-fade-ms 120
+    notice-fade-ms 120
+}
 ```
 
-`focus_ms` は座布団、`alignment_ms` は手入力の揃え位置、`selection_ms` は候補のスライド、`placeholder_fade_ms` は、入力を空にしたときのプレースホルダーと、パスワードの検証中にマスク文字の明るさを変える時間に適用します。旧設定の `focus_animation_ms` と `alignment_animation_ms` は、対応する新しい項目を省略した場合に使います。 `notice_fade_ms` は新しい通知がフェードインする時間です。
+`focus-ms` は座布団、`alignment-ms` は手入力の揃え位置、`selection-ms` は候補のスライド、`placeholder-fade-ms` は、入力を空にしたときのプレースホルダーと、パスワードの検証中にマスク文字の明るさを変える時間に適用します。 `notice-fade-ms` は新しい通知がフェードインする時間です。
 
 `make main.frag` は `--print-default-shader` で組み込みの UI シェーダーを出力します。`make install` で `/usr/share/drmgreet/main.frag` に配置されます。外観を変更するには、このファイルをコピーして編集します。
 
