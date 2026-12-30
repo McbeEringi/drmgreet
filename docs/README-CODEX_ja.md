@@ -50,6 +50,8 @@ make test-qemu
 
 QEMU ゲストは 2D virtio-vga 上で Mesa のソフトウェア GLES を使います。
 
+CPU 描画を比較するには `make test-qemu GREETER_QEMU_RENDERER=cpu` を使います。CPU モードは dumb buffer で描画し、ゲストには Mesa・シェーダー・背景画像を同梱しません。実機向けの CPU 版だけをビルドする場合は `make build-cpu` を使います。出力先は `target/cpu/release/drmgreet` です。
+
 GTK ウィンドウ内でゲストの VT1 に DRM プレビューが表示されます。矢印キーで候補や欄を変え、パスワード入力に合わせて `*` が増えることを確認できます。デモ用パスワードは `demo` です。終了後に Enter でプレビューを再実行でき、ウィンドウを閉じると VM が終了します。
 
 QEMU デモは既定で認証応答を1000 ms遅らせるので、検証中の表示や入力の編集を確認できます。`GREETER_QEMU_AUTH_DELAY_MS` で変更でき、`0` で遅延を無効にできます。

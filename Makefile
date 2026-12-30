@@ -10,6 +10,10 @@ AUR_REF ?= origin/main
 AUR_REMOTE ?= aur:greetd-drmgreet-git.git
 
 BINARY := target/release/drmgreet
+CPU_BINARY := target/cpu/release/drmgreet
+SOURCES := Cargo.toml Cargo.lock $(wildcard src/*.rs src/*.frag src/*.kdl)
+CONFIG_BINARY := $(if $(filter cpu,$(GREETER_QEMU_RENDERER)),$(CPU_BINARY),$(BINARY))
+QEMU_SHADER := $(if $(filter cpu,$(GREETER_QEMU_RENDERER)),,main.frag)
 
 .PHONY: all test-qemu install aur aur-files
 
@@ -17,18 +21,25 @@ all: build
 
 build: $(BINARY)
 
-$(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs src/*.frag src/*.kdl)
+build-cpu: $(CPU_BINARY)
+
+$(BINARY): $(SOURCES)
 	$(CARGO) build --locked --release --target-dir target
 
-test-qemu: config.kdl main.frag
-	@set --; \
-	for image in image.*; do \
-	  if [ -f "$$image" ]; then set -- --image "$$image"; break; fi; \
-	done; \
-	./test-qemu.py $(if $(GREETER_QEMU_CONFIG),,--config config.kdl --shader main.frag) "$$@" $(QEMU_ARGS)
+$(CPU_BINARY): $(SOURCES)
+	$(CARGO) build --locked --release --no-default-features --target-dir target/cpu
 
-config.kdl: $(BINARY) Makefile
-	"$(BINARY)" --print-default-config > "$@"
+test-qemu: config.kdl $(QEMU_SHADER)
+	@set --; \
+	if [ -n "$(QEMU_SHADER)" ]; then \
+	  for image in image.*; do \
+	    if [ -f "$$image" ]; then set -- --image "$$image"; break; fi; \
+	  done; \
+	fi; \
+	./test-qemu.py $(if $(GREETER_QEMU_CONFIG),,--config config.kdl $(if $(QEMU_SHADER),--shader $(QEMU_SHADER))) "$$@" $(QEMU_ARGS)
+
+config.kdl: $(CONFIG_BINARY) Makefile
+	"$(CONFIG_BINARY)" --print-default-config > "$@"
 
 main.frag: $(BINARY) Makefile
 	"$(BINARY)" --print-default-shader > "$@"

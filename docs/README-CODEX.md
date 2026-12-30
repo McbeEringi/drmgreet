@@ -50,6 +50,8 @@ make test-qemu
 
 The QEMU guest uses Mesa software GLES with a 2D virtio-vga device.
 
+Use `make test-qemu GREETER_QEMU_RENDERER=cpu` to compare the CPU renderer. It draws into dumb buffers and omits Mesa, the shader, and the background image from the guest. Use `make build-cpu` to build a standalone CPU binary at `target/cpu/release/drmgreet`.
+
 The DRM preview appears on the guest's VT1 in a GTK window. Use the arrow keys to change fields or cycle through options. Each character typed in the password field adds an asterisk. The demo password is `demo`. After exiting the preview, press Enter to run it again. Close the window to stop the VM.
 
 The QEMU demo adds a 1000 ms delay by default so you can observe verification and edit the password while the response is pending. Set `GREETER_QEMU_AUTH_DELAY_MS` to change the delay or set it to `0` to disable it.

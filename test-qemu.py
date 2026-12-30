@@ -26,7 +26,7 @@ export TERM=linux
     IFS= read -r host_cwd
 } < /etc/drmgreet-font-env
 export HOME
-export LIBGL_ALWAYS_SOFTWARE=1
+@RENDERER_ENV@
 cd "$host_cwd"
 font_pattern=$(busybox cat /etc/drmgreet-font-pattern)
 
@@ -208,7 +208,7 @@ def add_mesa(guest):
         add_binary(guest, path)
 
 
-def populate_guest(work, guest, binary, version, busybox, localtime, config, shader, background):
+def populate_guest(work, guest, binary, version, busybox, localtime, config, shader, background, renderer):
     pattern, shader = prepare_config(work, binary, config, shader)
     prepare_fonts(work, pattern)
     for relative in ("proc", "sys", "dev", "var/cache/fontconfig", os.getcwd().lstrip("/")):
@@ -222,15 +222,16 @@ def populate_guest(work, guest, binary, version, busybox, localtime, config, sha
     (guest / "usr/bin/modprobe").symlink_to("kmod")
     (guest / "bin").symlink_to("usr/bin")
     add_modules(guest, version)
-    add_mesa(guest)
+    if renderer == "gles":
+        add_mesa(guest)
     copy_into(guest, localtime, "/etc/localtime")
     for name in ("font-env", "font-pattern"):
         copy_into(guest, work / name, f"/etc/drmgreet-{name}")
     if (work / "config.kdl").exists():
         copy_into(guest, work / "config.kdl", "/etc/drmgreet/config.kdl")
-    if shader is not None:
+    if renderer == "gles" and shader is not None:
         copy_into(guest, shader, "/etc/drmgreet/main.frag")
-    if background is not None:
+    if renderer == "gles" and background is not None:
         copy_into(guest, background, f"/etc/drmgreet/image{background.suffix or '.bin'}")
     for file in (work / "font-files").read_text().splitlines():
         path = Path(file)
@@ -240,14 +241,17 @@ def populate_guest(work, guest, binary, version, busybox, localtime, config, sha
     delay = os.environ.get("GREETER_QEMU_AUTH_DELAY_MS") or "1000"
     if not re.fullmatch(r"[0-9]{1,10}", delay) or int(delay) > 2**32 - 1:
         raise ValueError("GREETER_QEMU_AUTH_DELAY_MS must be an unsigned 32-bit integer")
-    (guest / "drmgreet-init").write_text(GUEST_INIT.replace("@PREVIEW_AUTH_DELAY_MS@", str(int(delay))))
+    renderer_env = "export LIBGL_ALWAYS_SOFTWARE=1" if renderer == "gles" else ""
+    init = GUEST_INIT.replace("@RENDERER_ENV@", renderer_env)
+    (guest / "drmgreet-init").write_text(init.replace("@PREVIEW_AUTH_DELAY_MS@", str(int(delay))))
     (guest / "drmgreet-init").chmod(0o755)
 
 
-def build_image(root, output, kernel_version, busybox, localtime, config, shader, background):
-    cargo_target = output / "cargo"
+def build_image(root, output, kernel_version, busybox, localtime, config, shader, background, renderer):
+    cargo_target = root / "target/cpu" if renderer == "cpu" else output / "cargo"
+    features = ["--no-default-features"] if renderer == "cpu" else ["--features", "gles"]
     subprocess.run(
-        ["cargo", "build", "--locked", "--release", "--features", "gles", "--manifest-path",
+        ["cargo", "build", "--locked", "--release", *features, "--manifest-path",
          root / "Cargo.toml", "--target-dir", cargo_target],
         check=True,
     )
@@ -258,7 +262,7 @@ def build_image(root, output, kernel_version, busybox, localtime, config, shader
         work = Path(directory)
         guest = work / "root"
         populate_guest(work, guest, cargo_target / "release/drmgreet",
-                       kernel_version, busybox, localtime, config, shader, background)
+                       kernel_version, busybox, localtime, config, shader, background, renderer)
         names = b"".join(os.fsencode(path.relative_to(guest)) + b"\0"
                          for path in sorted(guest.rglob("*")))
         archive = work / "initramfs.cpio"
@@ -281,6 +285,7 @@ def main():
   GREETER_QEMU_KERNEL      Kernel image (default: matching installed kernel).
   GREETER_QEMU_KVER        Installed module version (default: uname -r).
   GREETER_QEMU_RESOLUTION  default (windowed) or WIDTHxHEIGHT.
+  GREETER_QEMU_RENDERER    gles (default) or cpu.
   GREETER_QEMU_TIMEZONE    IANA time zone (default: host /etc/localtime).
   GREETER_QEMU_CONFIG      KDL file to install as /etc/drmgreet/config.kdl in the guest.
   GREETER_QEMU_AUTH_DELAY_MS  Simulated password verification delay (default: 1000).""",
@@ -290,6 +295,9 @@ def main():
     parser.add_argument("--shader", type=Path, help="fragment shader to install as /etc/drmgreet/main.frag for GLES")
     parser.add_argument("--image", type=Path, help="background image to install as /etc/drmgreet/image.*")
     args = parser.parse_args()
+    renderer = os.environ.get("GREETER_QEMU_RENDERER") or "gles"
+    if renderer not in ("gles", "cpu"):
+        parser.error("GREETER_QEMU_RENDERER must be gles or cpu")
     config = args.config
     if config is None and (value := os.environ.get("GREETER_QEMU_CONFIG")):
         config = Path(value)
@@ -301,7 +309,9 @@ def main():
     if host.machine != "x86_64":
         raise ValueError("this script requires an x86_64 host")
     tools = ["cargo", "cpio", "depmod", "modprobe", "ldd", "setsid", "mount", "kmod",
-             "fc-conflist", "fc-match", "fc-list", "date", "zstd", "ldconfig"]
+             "fc-conflist", "fc-match", "fc-list", "date", "zstd"]
+    if renderer == "gles":
+        tools.append("ldconfig")
     if not args.build_only:
         tools.append("qemu-system-x86_64")
     for tool in tools:
@@ -330,11 +340,12 @@ def main():
 
     root = Path(__file__).resolve().parent
     image = build_image(root, root / "target/qemu", kernel_version,
-                        busybox, timezone_file(), config, args.shader, args.image)
+                        busybox, timezone_file(), config, args.shader, args.image, renderer)
     print(f"QEMU initramfs: {image}", flush=True)
     if not args.build_only:
+        memory = "512" if renderer == "cpu" else "1024"
         result = subprocess.run([
-            "qemu-system-x86_64", "-machine", "q35,accel=kvm:tcg", "-m", "1024", "-rtc", "base=utc",
+            "qemu-system-x86_64", "-machine", "q35,accel=kvm:tcg", "-m", memory, "-rtc", "base=utc",
             "-kernel", kernel, "-initrd", image,
             "-append", f"rdinit=/drmgreet-init console=tty0 console=ttyS0 quiet{video_arg}",
             "-vga", "none", "-device", device, "-display", "gtk", "-nic", "none",
