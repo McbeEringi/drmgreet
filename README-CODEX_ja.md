@@ -58,12 +58,18 @@ QEMU デモは既定で認証応答を1000 ms遅らせるので、検証中の�
 make test-qemu GREETER_QEMU_AUTH_DELAY_MS=1500
 ```
 
-QEMU で設定を試すには、TOML ファイルをゲストに渡します。TOML と同じディレクトリに `main.frag` があれば、GLES のゲストにも同梱します。
+QEMU で設定を試すには、KDL ファイルをゲストに渡します。KDL と同じディレクトリに `main.frag` があれば、GLES のゲストにも同梱します。
 
 `make test-qemu` は既定で生成した `config.kdl` と `main.frag` をゲストに渡します。`--config` と `--shader` でそれぞれ別のファイルを指定できます。シェーダーは GLES モードで使われます。
 
 ```sh
 make test-qemu QEMU_ARGS='--config preview.kdl --shader shaders/preview.frag'
+```
+
+`make test-qemu` はプロジェクト直下に `image.*` があれば、最初の一件をゲストの `/etc/image.*` に同梱します。別の画像を使うには `--image` を指定します。
+
+```sh
+make test-qemu QEMU_ARGS='--image backgrounds/preview.png'
 ```
 
 デモのセッション ID は `hyprland` と `sway` です。

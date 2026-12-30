@@ -58,12 +58,18 @@ The QEMU demo adds a 1000 ms delay by default so you can observe verification an
 make test-qemu GREETER_QEMU_AUTH_DELAY_MS=1500
 ```
 
-To try a configuration in QEMU, pass a TOML file to the guest. If `main.frag` is beside the TOML file, the GLES guest receives it too.
+To try a configuration in QEMU, pass a KDL file to the guest. If `main.frag` is beside the KDL file, the GLES guest receives it too.
 
 By default, `make test-qemu` passes the generated `config.kdl` and `main.frag` to the guest. Use `--config` and `--shader` to select other files independently. The shader is used in GLES mode.
 
 ```sh
 make test-qemu QEMU_ARGS='--config preview.kdl --shader shaders/preview.frag'
+```
+
+`make test-qemu` packages the first `image.*` file in the project root as `/etc/image.*` in the guest. Use `--image` to select a different file.
+
+```sh
+make test-qemu QEMU_ARGS='--image backgrounds/preview.png'
 ```
 
 The demo session IDs are `hyprland` and `sway`.
@@ -86,7 +92,7 @@ By default, `make test-qemu` leaves the guest resolution unspecified. To set it 
 make test-qemu GREETER_QEMU_RESOLUTION=1920x1200
 ```
 
-The guest uses the host's active Fontconfig settings. The initramfs includes system and user settings, candidate fonts for the TOML `font` pattern (default `monospace`), and Nerd Fonts installed on the host. To try a different font or configuration, change `font` in the TOML file or set `FONTCONFIG_FILE` on the host. The terminal that launched QEMU shows which font the guest selected.
+The guest uses the host's active Fontconfig settings. The initramfs includes system and user settings, candidate fonts for the TOML `font` pattern (default `monospace`), and Nerd Fonts installed on the host. To try a different font or configuration, change `font` in the KDL file or set `FONTCONFIG_FILE` on the host. The terminal that launched QEMU shows which font the guest selected.
 
 The VM boots from the initramfs generated in `target/qemu/`. It runs without a disk image or network connection and runs independently of the host’s greetd settings. QEMU falls back to software emulation when KVM is unavailable.
 

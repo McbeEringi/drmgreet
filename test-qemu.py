@@ -208,7 +208,7 @@ def add_mesa(guest):
         add_binary(guest, path)
 
 
-def populate_guest(work, guest, binary, version, busybox, localtime, config, shader):
+def populate_guest(work, guest, binary, version, busybox, localtime, config, shader, background):
     pattern, shader = prepare_config(work, binary, config, shader)
     prepare_fonts(work, pattern)
     for relative in ("proc", "sys", "dev", "var/cache/fontconfig", os.getcwd().lstrip("/")):
@@ -230,6 +230,8 @@ def populate_guest(work, guest, binary, version, busybox, localtime, config, sha
         copy_into(guest, work / "config.kdl", "/etc/drmgreet/config.kdl")
     if shader is not None:
         copy_into(guest, shader, "/etc/drmgreet/main.frag")
+    if background is not None:
+        copy_into(guest, background, f"/etc/image{background.suffix or '.bin'}")
     for file in (work / "font-files").read_text().splitlines():
         path = Path(file)
         if not path.is_absolute():
@@ -242,7 +244,7 @@ def populate_guest(work, guest, binary, version, busybox, localtime, config, sha
     (guest / "drmgreet-init").chmod(0o755)
 
 
-def build_image(root, output, kernel_version, busybox, localtime, config, shader):
+def build_image(root, output, kernel_version, busybox, localtime, config, shader, background):
     cargo_target = output / "cargo"
     subprocess.run(
         ["cargo", "build", "--locked", "--release", "--features", "gles", "--manifest-path",
@@ -256,7 +258,7 @@ def build_image(root, output, kernel_version, busybox, localtime, config, shader
         work = Path(directory)
         guest = work / "root"
         populate_guest(work, guest, cargo_target / "release/drmgreet",
-                       kernel_version, busybox, localtime, config, shader)
+                       kernel_version, busybox, localtime, config, shader, background)
         names = b"".join(os.fsencode(path.relative_to(guest)) + b"\0"
                          for path in sorted(guest.rglob("*")))
         archive = work / "initramfs.cpio"
@@ -286,11 +288,12 @@ def main():
     parser.add_argument("--build-only", action="store_true", help="generate the initramfs without launching QEMU")
     parser.add_argument("--config", type=Path, help="KDL file to install as /etc/drmgreet/config.kdl")
     parser.add_argument("--shader", type=Path, help="fragment shader to install as /etc/drmgreet/main.frag for GLES")
+    parser.add_argument("--image", type=Path, help="background image to install as /etc/image.*")
     args = parser.parse_args()
     config = args.config
     if config is None and (value := os.environ.get("GREETER_QEMU_CONFIG")):
         config = Path(value)
-    for option, path in (("config", config), ("shader", args.shader)):
+    for option, path in (("config", config), ("shader", args.shader), ("image", args.image)):
         if path is not None and (not path.is_file() or not os.access(path, os.R_OK)):
             parser.error(f"{option} file not readable: {path}")
 
@@ -327,7 +330,7 @@ def main():
 
     root = Path(__file__).resolve().parent
     image = build_image(root, root / "target/qemu", kernel_version,
-                        busybox, timezone_file(), config, args.shader)
+                        busybox, timezone_file(), config, args.shader, args.image)
     print(f"QEMU initramfs: {image}", flush=True)
     if not args.build_only:
         result = subprocess.run([

@@ -21,7 +21,11 @@ $(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs src/*.frag)
 	$(CARGO) build --locked --release --target-dir target
 
 test-qemu: config.kdl main.frag
-	./test-qemu.py $(if $(GREETER_QEMU_CONFIG),,--config config.kdl --shader main.frag) $(QEMU_ARGS)
+	@set --; \
+	for image in image.*; do \
+	  if [ -f "$$image" ]; then set -- --image "$$image"; break; fi; \
+	done; \
+	./test-qemu.py $(if $(GREETER_QEMU_CONFIG),,--config config.kdl --shader main.frag) "$$@" $(QEMU_ARGS)
 
 config.kdl: $(BINARY) Makefile
 	@config=$$("$(BINARY)" --print-default-config) && { \
