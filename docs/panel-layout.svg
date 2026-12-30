@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="590" viewBox="0 0 960 590" role="img" aria-labelledby="title description">
+  <title id="title">drmgreet の panel 寸法</title>
+  <desc id="description">width は entry の幅、padding は entry 内のコンテンツとの余白、gap は entry 同士の間隔、radius は entry の角丸半径、margin はパネルの端から entry までの余白。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M0 0L8 4L0 8Z" fill="#235e72"/>
+    </marker>
+    <style>
+      text { font-family: "Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic", sans-serif; fill: #182833; }
+      .title { font-size: 29px; font-weight: 700; }
+      .label { font-family: ui-monospace, monospace; font-size: 18px; font-weight: 700; fill: #174e61; }
+      .note { font-size: 14px; fill: #354e5b; }
+      .entry { font-size: 17px; font-weight: 600; }
+      .dimension, .guide, .leader { fill: none; stroke: #235e72; stroke-width: 1.5; }
+      .dimension { marker-start: url(#arrow); marker-end: url(#arrow); }
+      .guide { stroke: #63828c; stroke-dasharray: 3 4; }
+    </style>
+  </defs>
+
+  <rect width="960" height="590" rx="20" fill="#f5f7f8"/>
+  <text class="title" x="36" y="54">drmgreet の panel 寸法</text>
+
+  <!-- The entry rectangles share one width. The panel extends by one margin on each side. -->
+  <rect x="240" y="160" width="420" height="330" rx="52" fill="#d9e6ec" stroke="#83a3af" stroke-width="1.5"/>
+  <rect x="270" y="190" width="360" height="114" rx="22" fill="#fff" stroke="#477687" stroke-width="1.5"/>
+  <rect x="270" y="346" width="360" height="114" rx="22" fill="#fff" stroke="#477687" stroke-width="1.5"/>
+  <rect x="298" y="218" width="304" height="58" rx="4" fill="#eaf2f5" stroke="#90afb9" stroke-dasharray="4 4"/>
+  <rect x="298" y="374" width="304" height="58" rx="4" fill="#eaf2f5" stroke="#90afb9" stroke-dasharray="4 4"/>
+  <text class="entry" x="450" y="253" text-anchor="middle">entry の内容</text>
+  <text class="entry" x="450" y="409" text-anchor="middle">次の entry の内容</text>
+
+  <!-- Width spans entry edge to entry edge. -->
+  <path class="guide" d="M270 188V119m360 69V119"/>
+  <path class="dimension" d="M271 128H629"/>
+  <text class="label" x="450" y="99" text-anchor="middle">width</text>
+  <text class="note" x="450" y="117" text-anchor="middle">各 entry の幅</text>
+
+  <!-- The radius line ends at the rounded edge, starting at the arc center. -->
+  <path class="guide" d="M292 190v22h-22"/>
+  <path class="leader" d="M292 212l-15.5-15.5L223 212H154"/>
+  <circle cx="292" cy="212" r="2.6" fill="#235e72"/>
+  <text class="label" x="36" y="210">radius</text>
+  <text class="note" x="36" y="232">entry の角丸半径</text>
+
+  <!-- Padding is shown on two sides of the same content rectangle. -->
+  <path class="dimension" d="M578 191v26"/>
+  <path class="dimension" d="M603 246h26"/>
+  <path class="leader" d="M578 204h105m-67 42h67v-42"/>
+  <text class="label" x="701" y="201">padding</text>
+  <text class="note" x="701" y="224">entry の内側の余白</text>
+
+  <path class="dimension" d="M600 305v40"/>
+  <path class="leader" d="M600 325h83"/>
+  <text class="label" x="701" y="322">gap</text>
+  <text class="note" x="701" y="345">隣り合う entry の間隔</text>
+
+  <!-- Margin is measured between the straight sides of the entry and the panel. -->
+  <path class="dimension" d="M631 401h28"/>
+  <path class="leader" d="M645 401l38 24"/>
+  <text class="label" x="701" y="423">margin</text>
+  <text class="note" x="701" y="446">entry の外側からパネル端まで</text>
+
+  <path d="M36 517H924" stroke="#c5d5dd"/>
+  <text class="note" x="36" y="544">パネル外幅は width + 2 × margin。パネル外側の角丸は radius + margin が基準です。</text>
+  <text class="note" x="36" y="566">寸法はピクセル単位。width=#null の場合は内容の幅に合わせ、画面に収まる範囲に調整します。</text>
+</svg>
