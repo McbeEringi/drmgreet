@@ -2,7 +2,7 @@
 precision highp float;
 
 // RG8 UI mask. R is glyph coverage multiplied by brightness.
-// G bits 7–4: panel ID (0 outside; 1–13 configured; 14 notice; 15 startup).
+// G bits 7–4: panel ID (0 outside; 1–15 configured in order).
 // G bits 3–0: entry ID (0 panel background; 1–15 entries in panel order).
 uniform highp sampler2D ui_texture;
 uniform vec2 resolution;

@@ -9,7 +9,6 @@ const CONFIG_PATH: &str = "/etc/drmgreet/config.toml";
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     pub(crate) display_padding: u16,
-    pub(crate) show_startup_time: bool,
     pub(crate) default_session: String,
     pub(crate) font: String,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
@@ -21,26 +20,31 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             display_padding: 16,
-            show_startup_time: false,
             default_session: "hyprland".into(),
             font: "monospace".into(),
             session_dirs: None,
-            panel: vec![PanelSettings {
-                entry: vec![
-                    Entry::Text(TextSettings::default()),
-                    Entry::Session,
-                    Entry::User,
-                    Entry::Password,
-                ],
-                ..PanelSettings::default()
-            }],
+            panel: vec![
+                PanelSettings {
+                    entry: vec![
+                        Entry::Text(TextSettings::default()),
+                        Entry::Session,
+                        Entry::User,
+                        Entry::Password,
+                        Entry::Notice,
+                    ],
+                    ..PanelSettings::default()
+                },
+                PanelSettings {
+                    position: "bottom left".into(),
+                    width: NonZeroU16::new(180).unwrap(),
+                    entry: vec![Entry::StartupTime],
+                    ..PanelSettings::default()
+                },
+            ],
             animation: AnimationSettings::default(),
         }
     }
 }
-
-pub(crate) const NOTICE_PANEL: u8 = 14;
-pub(crate) const STARTUP_PANEL: u8 = 15;
 
 #[derive(Deserialize, Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -71,19 +75,21 @@ impl Default for PanelSettings {
 
 #[derive(Deserialize, Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
-#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Entry {
     Text(TextSettings),
     Session,
     User,
     Password,
+    Notice,
+    StartupTime,
 }
 
 impl Entry {
     pub(crate) fn field(&self) -> Option<crate::form::Field> {
         use crate::form::Field;
         match self {
-            Self::Text(_) => None,
+            Self::Text(_) | Self::Notice | Self::StartupTime => None,
             Self::Session => Some(Field::Session),
             Self::User => Some(Field::User),
             Self::Password => Some(Field::Password),
@@ -125,6 +131,7 @@ pub(crate) struct AnimationSettings {
     pub(crate) alignment_ms: u32,
     pub(crate) selection_ms: u32,
     pub(crate) placeholder_fade_ms: u32,
+    pub(crate) notice_fade_ms: u32,
 }
 
 impl Default for AnimationSettings {
@@ -134,6 +141,7 @@ impl Default for AnimationSettings {
             alignment_ms: 120,
             selection_ms: 120,
             placeholder_fade_ms: 120,
+            notice_fade_ms: 120,
         }
     }
 }
@@ -154,7 +162,13 @@ impl Settings {
     pub(crate) fn parse(contents: &str) -> Result<Self> {
         let mut table = toml::from_str::<toml::Table>(contents)?;
         // Older configurations may still contain these unused settings.
-        for key in ["drm_device", "shader_path", "shader_pass", "state"] {
+        for key in [
+            "drm_device",
+            "shader_path",
+            "shader_pass",
+            "state",
+            "show_startup_time",
+        ] {
             table.remove(key);
         }
         for (old, new) in [
@@ -186,7 +200,8 @@ impl Settings {
         if !table.contains_key("panel")
             && (legacy_greeting.is_some() || legacy_date.is_some() || !legacy_style.is_empty())
         {
-            let mut panel = toml::Value::try_from(Self::default().panel.remove(0))?;
+            let mut defaults = Self::default().panel.into_iter();
+            let mut panel = toml::Value::try_from(defaults.next().expect("default main panel"))?;
             let panel_table = panel.as_table_mut().expect("serialized panel table");
             let mut text = match legacy_greeting {
                 Some(toml::Value::Table(settings)) => settings,
@@ -214,12 +229,15 @@ impl Settings {
             for (key, value) in legacy_style {
                 panel_table.insert(key.into(), value);
             }
-            table.insert("panel".into(), toml::Value::Array(vec![panel]));
+            let panels = std::iter::once(Ok(panel))
+                .chain(defaults.map(toml::Value::try_from))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            table.insert("panel".into(), toml::Value::Array(panels));
         }
 
         let settings: Self = table.try_into()?;
-        if settings.panel.len() >= usize::from(NOTICE_PANEL) {
-            return Err("at most 13 configured panels are supported".into());
+        if settings.panel.len() > 15 {
+            return Err("at most 15 configured panels are supported".into());
         }
         let mut fields = [0; 3];
         for (index, panel) in settings.panel.iter().enumerate() {
@@ -264,7 +282,7 @@ mod tests {
     #[test]
     fn template_includes_optional_fields_and_keeps_other_defaults() -> Result<()> {
         let generated = Settings::default_config_toml()?;
-        let mut template: Settings = toml::from_str(&generated)?;
+        let mut template = Settings::parse(&generated)?;
         assert!(template.session_dirs.take().is_some());
         assert_eq!(template, Settings::default());
         Ok(())
@@ -303,7 +321,6 @@ mod tests {
         let settings = Settings::parse(
             "greeting = 'こんにちは'\nshow_startup_time = true\nsession_dirs = ['/usr/share/wayland-sessions']",
         )?;
-        assert!(settings.show_startup_time);
         assert_eq!(
             settings.session_dirs,
             Some(vec!["/usr/share/wayland-sessions".into()])

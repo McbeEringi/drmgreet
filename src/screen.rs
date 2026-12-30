@@ -35,6 +35,7 @@ pub(crate) struct Screen<'a> {
     text: HashMap<u8, TextOutput>,
     started: Instant,
     startup: Option<String>,
+    notice: NoticeFade,
     focus: Option<Animation>,
     alignment: HashMap<(u16, u16), [Option<FieldAnimation>; 3]>,
 }
@@ -94,6 +95,35 @@ impl Animation {
 
     fn running(&self) -> bool {
         self.started.is_some()
+    }
+}
+
+struct NoticeFade {
+    text: String,
+    brightness: u8,
+    animation: Animation,
+}
+
+impl NoticeFade {
+    fn new(duration: Duration) -> Self {
+        Self {
+            text: String::new(),
+            brightness: 0,
+            animation: Animation::new(0.0, duration),
+        }
+    }
+
+    fn update(&mut self, text: &str, now: Instant) -> bool {
+        let changed = self.text != text;
+        if changed {
+            self.text.clear();
+            self.text.push_str(text);
+            self.animation = Animation::new(0.0, self.animation.duration);
+        }
+        let target = if text.is_empty() { 0.0 } else { 255.0 };
+        let (brightness, redraw) = self.animation.update(target, now);
+        self.brightness = brightness.round() as u8;
+        changed || redraw
     }
 }
 
@@ -240,14 +270,21 @@ fn paint(
             let baseline = top + panel.padding + 18;
             let available = (width - 2 * panel.padding).max(0);
             match entry.content {
-                Content::Text(text) => {
+                Content::Text(text) | Content::Notice(text, _) => {
+                    let brightness = match entry.content {
+                        Content::Notice(_, brightness) => brightness,
+                        _ => 255,
+                    };
+                    if brightness == 0 {
+                        continue;
+                    }
                     let cell = CELL_HEIGHT as i32;
                     let lines = ((height - 2 * panel.padding) / cell).max(0) as usize;
                     for (row, line) in text.lines().take(lines).enumerate() {
                         let safe = safe(line);
                         let (line, ink) = out.measure(&safe, available);
                         let x = left + (width - (ink.end - ink.start)) / 2 - ink.start;
-                        out.entry_text(x, baseline + row as i32 * cell, line, 255, rect);
+                        out.entry_text(x, baseline + row as i32 * cell, line, brightness, rect);
                     }
                 }
                 Content::Field(field) => {
@@ -298,6 +335,9 @@ impl<'a> Screen<'a> {
             text: HashMap::new(),
             started,
             startup: None,
+            notice: NoticeFade::new(Duration::from_millis(
+                settings.animation.notice_fade_ms.into(),
+            )),
             focus: None,
             alignment: HashMap::new(),
         })
@@ -322,7 +362,7 @@ impl<'a> Screen<'a> {
                         size,
                         settings,
                         |id| text.get(&id).map_or("", |output| &output.text),
-                        &form.notice,
+                        (&self.notice.text, self.notice.brightness),
                         startup,
                     )
                 },
@@ -334,7 +374,13 @@ impl<'a> Screen<'a> {
             )
         };
         present(&mut self.display, self.startup.as_deref(), redraw_ui)?;
-        if settings.show_startup_time && self.startup.is_none() {
+        if self.startup.is_none()
+            && settings
+                .panel
+                .iter()
+                .flat_map(|panel| &panel.entry)
+                .any(|entry| matches!(entry, Entry::StartupTime))
+        {
             // The first DRM commit has returned. Show the time in the next frame.
             self.startup = Some(format!(
                 "Startup: {} ms",
@@ -393,6 +439,7 @@ impl<'a> Screen<'a> {
                 continue;
             }
             let frame_start = Instant::now();
+            redraw |= self.notice.update(&form.notice, frame_start);
             let target = form.focus.row() as f32;
             let duration = Duration::from_millis(self.settings.animation.focus_ms.into());
             let animation = self
@@ -409,13 +456,14 @@ impl<'a> Screen<'a> {
                 self.draw(form, sessions, focus, redraw_ui, frame_start)?;
                 redraw = false;
             }
-            let timeout = if focus_running || self.animating_fields() {
-                ANIMATION_FRAME
-                    .saturating_sub(frame_start.elapsed())
-                    .max(Duration::from_millis(1))
-            } else {
-                INPUT_TIMEOUT
-            };
+            let timeout =
+                if focus_running || self.animating_fields() || self.notice.animation.running() {
+                    ANIMATION_FRAME
+                        .saturating_sub(frame_start.elapsed())
+                        .max(Duration::from_millis(1))
+                } else {
+                    INPUT_TIMEOUT
+                };
             if event::poll(timeout)? {
                 match event::read()? {
                     Event::Key(key)
@@ -439,6 +487,24 @@ impl<'a> Screen<'a> {
 mod tests {
     use super::*;
     use crate::text::{Fonts, Target};
+
+    #[test]
+    fn fades_new_notices_and_hides_immediately_on_clear() {
+        let now = Instant::now();
+        let duration = Duration::from_millis(120);
+        let mut notice = NoticeFade::new(duration);
+        assert!(notice.update("Preview mode", now));
+        assert_eq!(notice.brightness, 0);
+        assert!(notice.update("Preview mode", now + duration / 2));
+        assert_eq!(notice.brightness, 128);
+        assert!(notice.update("Incorrect password", now + duration));
+        assert_eq!(notice.brightness, 0);
+        assert!(notice.update("Incorrect password", now + duration * 2));
+        assert_eq!(notice.brightness, 255);
+        assert!(notice.update("", now + duration * 2));
+        assert_eq!(notice.brightness, 0);
+        assert!(!notice.animation.running());
+    }
 
     #[test]
     fn retargets_focus_from_its_current_position() {
@@ -614,7 +680,7 @@ mod tests {
                 height,
                 fonts: &mut fonts,
             };
-            let rect = Layout::new((width, height), &settings, |_| "", "", None)
+            let rect = Layout::new((width, height), &settings, |_| "", ("", 0), None)
                 .focus(0.0)
                 .rect;
             let origin = canvas.field_text_origin(text, rect, i32::from(settings.panel[0].padding));
@@ -640,7 +706,7 @@ mod tests {
         render("Odd");
         render("Even");
         let span = render(&"W".repeat(50));
-        let [left, _, width, _] = Layout::new((width, height), &settings, |_| "", "", None)
+        let [left, _, width, _] = Layout::new((width, height), &settings, |_| "", ("", 0), None)
             .focus(0.0)
             .rect;
         assert!(span.start as f32 >= left);
@@ -690,7 +756,7 @@ mod tests {
                     (width, height),
                     &settings,
                     |_| "Welcome back!\n2026-12-29 00:00",
-                    &form.notice,
+                    (&form.notice, 255),
                     None,
                 ),
                 Shape {

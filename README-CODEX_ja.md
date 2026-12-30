@@ -4,7 +4,7 @@ drmgreet は Linux の仮想コンソール上で EGL + GBM 上の OpenGL ES 3.0
 
 選択した DRM カードの利用可能な各出力に、同じログインフォームを各画面の解像度に合わせて中央表示します。表示中は DRM のホットプラグ通知で出力を更新し、VT に戻ったときにも接続状態を確認します。
 
-`config.toml` で `show_startup_time = true` にすると、画面左下に `Startup: … ms` を表示します。表示する値は、プロセスの開始から初回の DRM 描画要求が完了するまでの時間です。
+既定の `startup_time` entry は画面左下に `Startup: … ms` を表示します。非表示にするには entry を外します。表示する値は、プロセスの開始から初回の DRM 描画要求が完了するまでの時間です。
 
 ## ビルド
 
@@ -149,7 +149,6 @@ user = "greeter"
 | --- | --- |
 | `display_padding` | 画面端とパネルの間に確保する余白。既定は `16` px。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
-| `show_startup_time` | `false`。初回の DRM 描画要求が完了するまでの時間を表示するには `true` にします。 |
 | `default_session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
 | `session_dirs` | Wayland の `.desktop` を探すディレクトリの文字列の配列。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
 
@@ -183,7 +182,19 @@ type = "user"
 
 [[panel.entry]]
 type = "password"
+
+[[panel.entry]]
+type = "notice"
+
+[[panel]]
+position = "bottom left"
+width = 180
+
+[[panel.entry]]
+type = "startup_time"
 ```
+
+`notice` は空でも1行分の領域を確保し、新しいメッセージをフェードインします。Esc で即座に非表示になります。`startup_time` は初回の DRM 描画までの時間を表示します。独自のパネル構成を使う場合も、表示したい位置にこれらの entry を記述してください。
 
 アニメーションの時間はミリ秒で指定します。`0` にすると、その効果は即時に切り替わります。
 
@@ -193,9 +204,10 @@ focus_ms = 140
 alignment_ms = 120
 selection_ms = 120
 placeholder_fade_ms = 120
+notice_fade_ms = 120
 ```
 
-`focus_ms` は座布団、`alignment_ms` は手入力の揃え位置、`selection_ms` は候補のスライド、`placeholder_fade_ms` は、入力を空にしたときのプレースホルダーと、パスワードの検証中にマスク文字の明るさを変える時間に適用します。旧設定の `focus_animation_ms` と `alignment_animation_ms` は、対応する新しい項目を省略した場合に使います。
+`focus_ms` は座布団、`alignment_ms` は手入力の揃え位置、`selection_ms` は候補のスライド、`placeholder_fade_ms` は、入力を空にしたときのプレースホルダーと、パスワードの検証中にマスク文字の明るさを変える時間に適用します。旧設定の `focus_animation_ms` と `alignment_animation_ms` は、対応する新しい項目を省略した場合に使います。 `notice_fade_ms` は新しい通知がフェードインする時間です。
 
 `make main.frag` は `--print-default-shader` で組み込みの UI シェーダーを出力します。`make install` で `/usr/share/drmgreet/main.frag` に配置されます。外観を変更するには、このファイルをコピーして編集します。
 
@@ -206,7 +218,7 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet は `/etc/drmgreet/main.frag` を自動で読み込みます。GLSL ES 3.00 のシェーダーは、全画面の4頂点で `RG8` の UI テクスチャを画面に合成します。`uniform sampler2D ui_texture` のサンプリングが必要です。`uniform vec2 resolution` で画面サイズを取得できます。`texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` で要素 ID を補間せずに読み出せます。
 
 - `R` は字形の被覆率に明るさを掛けた値（0〜1）です。
-- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。上位4ビット (`tag >> 4`) が panel 番号、下位4ビット (`tag & 15`) が entry 番号です。設定順に panel は `1`–`13`、各 panel の entry は `1`–`15` を割り当てます。panel `0` は画面背景、entry `0` はパネル内の余白です。notice は panel `14`、起動時間は panel `15` の entry `1` です。パネルや entry が重なると、後から描く領域のタグが優先されます。
+- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。上位4ビット (`tag >> 4`) が panel 番号、下位4ビット (`tag & 15`) が entry 番号です。設定順に panel は `1`–`15`、各 panel の entry は `1`–`15` を割り当てます。panel `0` は画面背景、entry `0` はパネル内の余白です。既定の notice は panel `1` の entry `5`、起動時間は panel `2` の entry `1` です。パネルや entry が重なると、後から描く領域のタグが優先されます。
 
 `uniform vec4 focus_rect` は左下を原点とするピクセル座標で、移動中のフォーカス表示の `x, y, 幅, 高さ` を渡します。`uniform float focus_radius` はその角丸半径です。パネルの角丸は G の領域に反映されます。
 

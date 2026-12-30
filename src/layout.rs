@@ -1,5 +1,5 @@
 use crate::{
-    config::{PanelSettings, Settings, NOTICE_PANEL, STARTUP_PANEL},
+    config::{Entry, PanelSettings, Settings},
     form::Field,
 };
 
@@ -129,6 +129,7 @@ pub(crate) struct Shape {
 
 pub(crate) enum Content<'a> {
     Text(&'a str),
+    Notice(&'a str, u8),
     Field(Field),
 }
 
@@ -154,7 +155,7 @@ impl<'a> Layout<'a> {
         size: (u16, u16),
         settings: &Settings,
         text: impl Fn(u8) -> &'a str,
-        notice: &'a str,
+        notice: (&'a str, u8),
         startup: Option<&'a str>,
     ) -> Self {
         let (width, height) = size;
@@ -164,12 +165,15 @@ impl<'a> Layout<'a> {
         let mut panels = Vec::new();
         for (index, style) in settings.panel.iter().enumerate() {
             let number = (index + 1) as u8;
-            let entries = style.entry.iter().enumerate().map(|(index, entry)| {
+            let entries = style.entry.iter().enumerate().filter_map(|(index, entry)| {
                 let id = tag(number, (index + 1) as u8);
-                let content = entry
-                    .field()
-                    .map_or_else(|| Content::Text(text(id)), Content::Field);
-                (id, content)
+                let content = match entry {
+                    Entry::Text(_) => Content::Text(text(id)),
+                    Entry::Notice => Content::Notice(notice.0, notice.1),
+                    Entry::StartupTime => Content::Text(startup?),
+                    field => Content::Field(field.field().expect("field entry")),
+                };
+                Some((id, content))
             });
             let position =
                 Position::parse(&style.position).unwrap_or(Position([Offset::CENTER; 2]));
@@ -178,39 +182,6 @@ impl<'a> Layout<'a> {
             }
         }
 
-        let overlay = PanelSettings {
-            width: std::num::NonZeroU16::new(480).unwrap(),
-            margin: 0,
-            ..PanelSettings::default()
-        };
-        let startup = startup.and_then(|text| {
-            Panel::new(
-                STARTUP_PANEL,
-                &PanelSettings {
-                    width: std::num::NonZeroU16::new(180).unwrap(),
-                    ..PanelSettings::default()
-                },
-                Position([Offset::START, Offset::END]),
-                available,
-                inset,
-                [(tag(STARTUP_PANEL, 1), Content::Text(text))],
-            )
-        });
-        let mut notice_area = available;
-        if let Some(panel) = &startup {
-            notice_area[1] = (notice_area[1] - panel.shape.rect[3] as i32 - 4).max(0);
-        }
-        if let Some(panel) = Panel::new(
-            NOTICE_PANEL,
-            &overlay,
-            Position([Offset::CENTER, Offset::END]),
-            notice_area,
-            inset,
-            [(tag(NOTICE_PANEL, 1), Content::Text(notice))],
-        ) {
-            panels.push(panel);
-        }
-        panels.extend(startup);
         Self { panels }
     }
 
@@ -251,40 +222,52 @@ impl<'a> Panel<'a> {
         entries: impl IntoIterator<Item = (u8, Content<'a>)>,
     ) -> Option<Self> {
         let entries: Vec<_> = entries.into_iter().collect();
-        let fields = entries
+        let reserved = entries
             .iter()
-            .filter(|(_, entry)| matches!(entry, Content::Field(_)))
+            .filter(|(_, entry)| matches!(entry, Content::Field(_) | Content::Notice(..)))
             .count() as i32;
         let cell = CELL_HEIGHT as i32;
-        let fixed = (fields.max(1) * cell).min(available[1]);
+        let fixed = (reserved.max(1) * cell).min(available[1]);
         let margin = i32::from(style.margin)
             .min((available[1] - fixed).max(0) / 2)
             .min((available[0] - 1).max(0) / 2);
         let width = i32::from(style.width.get()).min(available[0] - 2 * margin);
         let padding = i32::from(style.padding)
-            .min((available[1] - 2 * margin - fixed).max(0) / (fields.max(1) * 2));
+            .min((available[1] - 2 * margin - fixed).max(0) / (reserved.max(1) * 2));
         let gap = i32::from(style.gap);
-        let mut remaining = available[1] - 2 * margin - fields * (cell + 2 * padding);
+        let mut remaining = available[1] - 2 * margin - reserved * (cell + 2 * padding);
         let mut offset = 0;
         let mut placed = Vec::new();
-        let mut fields_left = fields;
+        let mut reserved_left = reserved;
         for (id, content) in entries {
-            let is_field = matches!(content, Content::Field(_));
+            let reserve = matches!(content, Content::Field(_) | Content::Notice(..));
             let entry_gap = if offset == 0 {
                 0
-            } else if is_field {
+            } else if reserve {
                 gap.min(remaining.max(0))
             } else {
                 gap
             };
             let height = match content {
                 Content::Field(_) => {
-                    fields_left -= 1;
+                    reserved_left -= 1;
                     remaining -= entry_gap;
                     cell + 2 * padding
                 }
+                Content::Notice(text, _) => {
+                    reserved_left -= 1;
+                    let extra_space = (remaining - entry_gap - gap * reserved_left).max(0);
+                    let extra_lines = text
+                        .lines()
+                        .skip(1)
+                        .take((extra_space / cell) as usize)
+                        .count() as i32;
+                    let extra_height = extra_lines * cell;
+                    remaining -= extra_height + entry_gap;
+                    cell + 2 * padding + extra_height
+                }
                 Content::Text(text) => {
-                    let future_gap = gap.saturating_mul(fields_left);
+                    let future_gap = gap.saturating_mul(reserved_left);
                     let budget = (remaining - entry_gap - future_gap - 2 * padding).max(0);
                     let lines = text.lines().take((budget / cell) as usize).count() as i32;
                     if lines == 0 {
@@ -363,6 +346,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_notice_keeps_its_region_and_startup_is_bottom_left() {
+        let config = Settings::default();
+        let build = |notice, startup| {
+            Layout::new((800, 600), &config, |_| "Welcome", (notice, 255), startup)
+        };
+        let blank = build("", None);
+        let with_notice = build("Preview mode", Some("Startup: 25 ms"));
+        let empty_entry = blank.panels[0].entries.last().unwrap();
+        let notice_entry = with_notice.panels[0].entries.last().unwrap();
+        assert_eq!(empty_entry.tag, 0x15);
+        assert_eq!(empty_entry.shape.rect, notice_entry.shape.rect);
+        assert_eq!(blank.panels.len(), 1);
+        let startup = &with_notice.panels[1];
+        assert_eq!(startup.entries[0].tag, 0x21);
+        assert_eq!(startup.shape.rect[0], 16.0);
+        assert_eq!(startup.shape.rect[1] + startup.shape.rect[3], 584.0);
+    }
+
+    #[test]
     fn positions_support_css_keywords_percentages_and_edge_offsets() {
         let offsets = |position| {
             Position::parse(position)
@@ -407,9 +409,9 @@ type = "password"
 "#,
         )?;
         let text = |id| if id == 0x11 { "first\nsecond" } else { "" };
-        let layout = Layout::new((800, 600), &config, text, "Preview mode", None);
-        let [first, second, notice] = layout.panels.as_slice() else {
-            panic!("expected two configured panels and a notice");
+        let layout = Layout::new((800, 600), &config, text, ("Preview mode", 255), None);
+        let [first, second] = layout.panels.as_slice() else {
+            panic!("expected two configured panels");
         };
         assert_eq!(first.shape.rect[..2], [16.0, 16.0]);
         assert_eq!(first.entries.len(), 2);
@@ -420,7 +422,6 @@ type = "password"
         assert_eq!(second.shape.rect, [468.0, 500.0, 316.0, 84.0]);
         assert_eq!(layout.focus(1.0).rect, second.entries[0].shape.rect);
         assert_eq!(layout.focus(2.0).rect, second.entries[1].shape.rect);
-        assert_eq!(notice.entries[0].tag, 0xe1);
         Ok(())
     }
 }

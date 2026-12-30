@@ -336,8 +336,8 @@ impl Canvas<'_> {
                                 && bounds.1.contains(&py)
                             {
                                 let pixel = py as usize * *pitch + px as usize * 4;
-                                let alpha = u16::from(alpha);
-                                let foreground = alpha * u16::from(brightness);
+                                let alpha = (u16::from(alpha) * u16::from(brightness) + 127) / 255;
+                                let foreground = alpha * 255;
                                 for channel in &mut pixels[pixel..pixel + 3] {
                                     let background = (255 - alpha) * u16::from(*channel);
                                     *channel = (foreground + background).div_ceil(255) as u8;

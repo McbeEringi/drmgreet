@@ -4,7 +4,7 @@ drmgreet renders directly to DRM/KMS on a Linux virtual console using OpenGL ES 
 
 The greeter displays the same form on each usable output of the selected DRM card, centered at each output’s resolution. It updates the outputs on DRM hotplug events and checks them again when its VT becomes active.
 
-Set `show_startup_time = true` in `config.toml` to show `Startup: … ms` in the bottom-left corner. The value measures the time from process start until the first DRM drawing request completes.
+The default `startup_time` entry displays `Startup: … ms` in the bottom-left corner. Remove that entry to hide it. The value measures the time from process start until the first DRM drawing request completes.
 
 ## Build
 
@@ -149,7 +149,6 @@ user = "greeter"
 | --- | --- |
 | `display_padding` | Minimum inset between a panel and the edge of the display. Defaults to `16` px. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
-| `show_startup_time` | `false`. Set to `true` to show the time until the first DRM drawing request completes. |
 | `default_session` | `hyprland`. Use the `.desktop` filename without its extension. |
 | `session_dirs` | An array of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
 
@@ -183,7 +182,19 @@ type = "user"
 
 [[panel.entry]]
 type = "password"
+
+[[panel.entry]]
+type = "notice"
+
+[[panel]]
+position = "bottom left"
+width = 180
+
+[[panel.entry]]
+type = "startup_time"
 ```
+
+A `notice` entry reserves one line when empty and fades in new messages. Esc clears it immediately. A `startup_time` entry displays the time to the first DRM frame. Include these entries wherever you want them in a custom layout.
 
 Animation durations are set in milliseconds. Use `0` to disable an individual animation.
 
@@ -193,9 +204,10 @@ focus_ms = 140
 alignment_ms = 120
 selection_ms = 120
 placeholder_fade_ms = 120
+notice_fade_ms = 120
 ```
 
-`focus_ms` controls the focus panel, `alignment_ms` controls typed text alignment, and `selection_ms` controls the slide for selected options. `placeholder_fade_ms` controls placeholder fade-in and the password brightness transition during verification. Existing top-level `focus_animation_ms` and `alignment_animation_ms` are accepted when their replacements are omitted.
+`focus_ms` controls the focus panel, `alignment_ms` controls typed text alignment, and `selection_ms` controls the slide for selected options. `placeholder_fade_ms` controls placeholder fade-in and the password brightness transition during verification. Existing top-level `focus_animation_ms` and `alignment_animation_ms` are accepted when their replacements are omitted. `notice_fade_ms` controls the fade-in duration for new notices.
 
 `make main.frag` exports the built-in UI shader using `--print-default-shader`. The install target places it at `/usr/share/drmgreet/main.frag`. Copy it to customize the UI.
 
@@ -206,7 +218,7 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader draws the final frame from an `RG8` UI texture using four fullscreen vertices. It must sample `uniform sampler2D ui_texture` and can use `uniform vec2 resolution` for the current output size. Use `texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` to read a pixel without interpolating element IDs.
 
 - `R` is glyph coverage multiplied by brightness, from 0 to 1.
-- Decode `G` with `int tag = int(round(ui.g * 255.0));`. The upper four bits (`tag >> 4`) identify the panel. The lower four bits (`tag & 15`) identify the entry. Configured panels are numbered `1`–`13` and entries are numbered `1`–`15` within each panel, in configuration order. Panel `0` is outside the panels and entry `0` is panel padding or a gap. The notice uses panel `14`, and startup time uses panel `15`, both with entry `1`. At overlapping pixels, regions drawn later take precedence.
+- Decode `G` with `int tag = int(round(ui.g * 255.0));`. The upper four bits (`tag >> 4`) identify the panel. The lower four bits (`tag & 15`) identify the entry. Configured panels are numbered `1`–`15` and entries are numbered `1`–`15` within each panel, in configuration order. Panel `0` is outside the panels and entry `0` is panel padding or a gap. In the default layout, the notice is panel `1`, entry `5`, and startup time is panel `2`, entry `1`. At overlapping pixels, regions drawn later take precedence.
 
 `uniform vec4 focus_rect` contains the animated focus rectangle as `x, y, width, height` in pixels from the bottom-left corner. `uniform float focus_radius` carries its corner radius. Rounded panel bounds are encoded in G.
 
