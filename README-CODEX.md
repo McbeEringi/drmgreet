@@ -142,6 +142,7 @@ user = "greeter"
 
 | TOML key | Default and behavior |
 | --- | --- |
+| `field_width` | Maximum input field width in pixels. Defaults to `320`. Fields shrink on narrow outputs. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
 | `greeting` | `Welcome back!` |
 | `show_startup_time` | `false`. Set to `true` to show the time until the first DRM drawing request completes. |
@@ -181,7 +182,7 @@ Use `make aur-files` to generate the files without publishing. The default outpu
 
 ## Controls
 
-Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered within fields 440 pixels wide, with narrower fields on small screens. A rounded highlight moves to the focused field over 140 ms. The field accepts input as soon as focus changes.
+Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered within fields up to 320 pixels wide by default. Set `field_width` to change the maximum. A rounded highlight moves to the focused field over 140 ms. The field accepts input as soon as focus changes.
 
 - Use Up, Down, Tab, or Shift-Tab to move between fields. Ctrl-S jumps to the session field.
 - In the session and user fields, use Left and Right to cycle through the options. Press Enter to advance to the next field. You can also type the username directly.

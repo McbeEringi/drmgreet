@@ -371,13 +371,14 @@ impl Display {
     pub(crate) fn draw(
         &mut self,
         focus: f32,
+        field_width: u16,
         _redraw_ui: bool,
         mut paint: impl FnMut(&mut Canvas),
     ) -> io::Result<()> {
         let mut flips = Vec::new();
         for (index, state) in self.outputs.iter_mut().enumerate() {
             let (width, height) = state.output.mode.size();
-            let focus_rect = field_rect(width, height, focus);
+            let focus_rect = field_rect(width, height, focus, field_width);
             #[cfg(not(feature = "gles"))]
             let framebuffer = {
                 let _ = index;

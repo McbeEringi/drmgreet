@@ -1,6 +1,6 @@
 use crate::Result;
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::PathBuf};
+use std::{fs, io, num::NonZeroU16, path::PathBuf};
 
 const CONFIG_PATH: &str = "/etc/drmgreet/config.toml";
 
@@ -13,6 +13,7 @@ pub(crate) struct Settings {
     pub(crate) show_startup_time: bool,
     pub(crate) default_session: String,
     pub(crate) font: String,
+    pub(crate) field_width: NonZeroU16,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
 }
 
@@ -24,6 +25,7 @@ impl Default for Settings {
             show_startup_time: false,
             default_session: "hyprland".into(),
             font: "monospace".into(),
+            field_width: NonZeroU16::new(320).unwrap(),
             session_dirs: None,
         }
     }

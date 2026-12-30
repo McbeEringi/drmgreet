@@ -183,7 +183,12 @@ fn paint(
             &safe(text),
             element,
             brightness,
-            field_rect(out.width, out.height, field.row() as f32),
+            field_rect(
+                out.width,
+                out.height,
+                field.row() as f32,
+                settings.field_width.get(),
+            ),
         );
     }
 
@@ -272,7 +277,7 @@ impl<'a> Screen<'a> {
         let preview = self.preview;
         let clock = &self.clock;
         let present = |display: &mut Display, startup: Option<&str>, redraw_ui| {
-            display.draw(focus, redraw_ui, |out| {
+            display.draw(focus, settings.field_width.get(), redraw_ui, |out| {
                 paint(out, settings, preview, clock, form, sessions);
                 if let Some(text) = startup {
                     startup_footer(out, text);
@@ -400,6 +405,7 @@ mod tests {
     fn centers_glyph_ink_and_clips_text_to_the_field() -> Result<()> {
         let width = 801u16;
         let height = 48u16;
+        let field_width = Settings::default().field_width.get();
         let pitch = usize::from(width) * 4;
         let mut pixels = vec![0; pitch * usize::from(height)];
         let mut fonts = Fonts::load("monospace")?;
@@ -419,7 +425,7 @@ mod tests {
                 text,
                 UiElement::User,
                 255,
-                field_rect(width, height, 0.0),
+                field_rect(width, height, 0.0, field_width),
             );
             let mut columns = (0..width).filter(|&x| {
                 pixels
@@ -434,7 +440,7 @@ mod tests {
         render("Odd");
         render("Even");
         let span = render(&"W".repeat(50));
-        let [left, _, width, _] = field_rect(width, height, 0.0);
+        let [left, _, width, _] = field_rect(width, height, 0.0, field_width);
         assert!(span.start as f32 > left && (span.end as f32) < left + width);
         Ok(())
     }
