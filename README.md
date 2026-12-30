@@ -4,7 +4,7 @@ implemented by GPT-6.2 Sol low
 
 Fast simple and customizable greeter for greetd
 
-![capture on qemu](capture.avif)
+![capture on qemu](docs/capture.avif)
 
 ## Features
 - DRM/KMS
