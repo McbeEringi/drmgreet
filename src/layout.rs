@@ -129,9 +129,29 @@ pub(crate) struct Shape {
 
 pub(crate) enum Content<'a> {
     Text(&'a str, bool),
-    Notice(&'a [(&'a str, u8)]),
+    Notice(Notice<'a>),
     Field(Field),
     Separator(u16),
+}
+
+pub(crate) struct Notice<'a> {
+    layers: &'a [(&'a str, u8)],
+    placeholder: &'a str,
+}
+
+impl<'a> Notice<'a> {
+    pub(crate) fn layers(&self) -> impl Iterator<Item = (&'a str, u8)> + '_ {
+        self.layers.iter().map(|&(text, opacity)| {
+            (
+                if text.is_empty() {
+                    self.placeholder
+                } else {
+                    text
+                },
+                opacity,
+            )
+        })
+    }
 }
 
 pub(crate) struct PanelEntry<'a> {
@@ -156,7 +176,7 @@ pub(crate) struct Layout<'a> {
 impl<'a> Layout<'a> {
     pub(crate) fn new(
         size: (u16, u16),
-        settings: &Settings,
+        settings: &'a Settings,
         text: impl Fn(u8) -> &'a str,
         notice: &'a [(&'a str, u8)],
         fields: [(&str, &str); 3],
@@ -173,7 +193,10 @@ impl<'a> Layout<'a> {
                 let id = tag(number, (index + 1) as u8);
                 let content = match entry {
                     Entry::Text(_, wrap) => Content::Text(text(id), *wrap),
-                    Entry::Notice => Content::Notice(notice),
+                    Entry::Notice { placeholder } => Content::Notice(Notice {
+                        layers: notice,
+                        placeholder,
+                    }),
                     Entry::Separator(thickness) => Content::Separator(*thickness),
                     field => Content::Field(field.field().expect("field entry")),
                 };
@@ -277,8 +300,8 @@ impl<'a> Panel<'a> {
                     let natural = match entry {
                         Content::Text("", _) | Content::Separator(_) => return None,
                         Content::Text(text, _) => widest(text),
-                        Content::Notice(layers) => layers
-                            .iter()
+                        Content::Notice(notice) => notice
+                            .layers()
                             .map(|(text, _)| widest(text))
                             .max()
                             .unwrap_or(0),
@@ -315,11 +338,11 @@ impl<'a> Panel<'a> {
                     remaining -= entry_gap;
                     cell + 2 * padding
                 }
-                Content::Notice(layers) => {
+                Content::Notice(ref notice) => {
                     reserved_left -= 1;
                     let extra_space = (remaining - entry_gap - gap * reserved_left).max(0);
-                    let extra_lines = layers
-                        .iter()
+                    let extra_lines = notice
+                        .layers()
                         .map(|(text, _)| {
                             text.lines()
                                 .skip(1)
@@ -491,11 +514,18 @@ mod tests {
                 |line, _| (line.len(), 0),
             )
         };
-        let blank = build(&[], "");
+        let blank = build(&[("", 255)], "");
         let with_notice = build(&[("Preview mode", 255)], "Shader failed");
-        let empty_entry = blank.panels[0].entries.last().unwrap();
-        let notice_entry = with_notice.panels[0].entries.last().unwrap();
-        assert_eq!(empty_entry.tag, 0x16);
+        let empty_entry = &blank.panels[0].entries[0];
+        let notice_entry = &with_notice.panels[0].entries[0];
+        assert_eq!(empty_entry.tag, 0x11);
+        let Content::Notice(ref notice) = empty_entry.content else {
+            panic!("expected the welcome notice");
+        };
+        assert_eq!(
+            notice.layers().collect::<Vec<_>>(),
+            [("Welcome back!", 255)]
+        );
         assert_eq!(empty_entry.shape.rect, notice_entry.shape.rect);
         assert_eq!(blank.panels.len(), 1);
         let log = &with_notice.panels[1];

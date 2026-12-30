@@ -86,7 +86,7 @@ pub(crate) enum Entry {
     Session,
     User,
     Password,
-    Notice,
+    Notice { placeholder: String },
     Separator(u16),
 }
 
@@ -94,7 +94,7 @@ impl Entry {
     pub(crate) fn field(&self) -> Option<crate::form::Field> {
         use crate::form::Field;
         match self {
-            Self::Text(..) | Self::Notice | Self::Separator(_) => None,
+            Self::Text(..) | Self::Notice { .. } | Self::Separator(_) => None,
             Self::Session => Some(Field::Session),
             Self::User => Some(Field::User),
             Self::Password => Some(Field::Password),
@@ -240,6 +240,19 @@ impl Entry {
         if node.name().value() == "text" {
             return TextSettings::parse(node).map(|(text, wrap)| Self::Text(text, wrap));
         }
+        if node.name().value() == "notice" {
+            if node.children().is_some() {
+                return Err(invalid(node, "notice without child nodes"));
+            }
+            let mut placeholder = String::new();
+            for (key, value) in properties(node, node.entries())? {
+                if key != "placeholder" {
+                    return Err(format!("notice: unknown property {key}").into());
+                }
+                placeholder = string(node, value)?;
+            }
+            return Ok(Self::Notice { placeholder });
+        }
         if node.name().value() == "separator" {
             if node.children().is_some() {
                 return Err(invalid(node, "separator without child nodes"));
@@ -263,7 +276,6 @@ impl Entry {
             "session" => Self::Session,
             "user" => Self::User,
             "password" => Self::Password,
-            "notice" => Self::Notice,
             "startup-time" => Self::Text(TextSettings::startup_time(), false),
             name => return Err(format!("panel: unknown entry {name}").into()),
         })

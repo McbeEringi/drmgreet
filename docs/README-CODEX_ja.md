@@ -172,12 +172,12 @@ user = "greeter"
 display-padding 16
 
 panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
-    text template="Welcome back!\n${date:%F %R}"
+    notice placeholder="Welcome back!"
+    text template="${date:%F %R}"
     separator
     session
     user
     password
-    notice
 }
 
 panel position="top left" align=left {
@@ -189,7 +189,7 @@ panel position="top left" align=left {
 // }
 ```
 
-`notice` は空でも1行分の領域を確保します。メッセージの切り替えはクロスフェードし、Esc で消すとフェードアウトします。各 `text` コマンドは最初の DRM 描画後に実行されます。環境変数 `STARTUP_TIME` はプロセス開始からその描画が完了するまでの時間を、単位を含まないミリ秒の整数で渡します。旧 `startup-time` は上の `text` と同じ動作です。
+`notice` は空でも1行分の領域を確保します。`placeholder="Welcome back!"` を指定すると、通知がないときにその文言を表示します。通知の切り替えと、Esc でプレースホルダーに戻るときはクロスフェードします。各 `text` コマンドは最初の DRM 描画後に実行されます。環境変数 `STARTUP_TIME` はプロセス開始からその描画が完了するまでの時間を、単位を含まないミリ秒の整数で渡します。旧 `startup-time` は上の `text` と同じ動作です。
 
 `${log}` はシェーダーのコンパイル・リンク失敗や背景画像の読み込み失敗など、動作を継続できる診断を表示します。`text template="${log}"` はログが空のときに領域を取らず、その entry だけのパネルも表示されません。
 
@@ -220,7 +220,7 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet は `/etc/drmgreet/main.frag` を自動で読み込みます。GLSL ES 3.00 のシェーダーは、全画面の4頂点で `RG8` の UI テクスチャを画面に合成します。`uniform sampler2D ui_texture` のサンプリングが必要です。`uniform vec2 resolution` で画面サイズを取得できます。`texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` で要素 ID を補間せずに読み出せます。
 
 - `R` は字形の被覆率に明るさを掛けた値（0〜1）です。
-- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。上位4ビット (`tag >> 4`) が panel 番号、下位4ビット (`tag & 15`) が entry 番号です。設定順に panel は `1`–`15`、各 panel の entry は `1`–`15` を割り当てます。panel `0` は画面背景、entry `0` はパネル内の余白です。既定の区切り線は panel `1` の entry `2`、notice は panel `1` の entry `6`、ログは panel `2` の entry `1` です。パネルや entry が重なると、後から描く領域のタグが優先されます。
+- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。上位4ビット (`tag >> 4`) が panel 番号、下位4ビット (`tag & 15`) が entry 番号です。設定順に panel は `1`–`15`、各 panel の entry は `1`–`15` を割り当てます。panel `0` は画面背景、entry `0` はパネル内の余白です。既定の区切り線は panel `1` の entry `3`、notice は panel `1` の entry `1`、ログは panel `2` の entry `1` です。パネルや entry が重なると、後から描く領域のタグが優先されます。
 
 `uniform vec4 focus_rect` は左下を原点とするピクセル座標で、移動中のフォーカス表示の `x, y, 幅, 高さ` を渡します。`uniform float focus_radius` はその角丸半径です。パネルの角丸は G の領域に反映されます。
 
@@ -251,6 +251,6 @@ make aur
 
 - 上下矢印、Tab、Shift-Tab で欄を切り替えます。Ctrl-S でセッション欄に移動できます。
 - セッション欄とユーザー欄では左右矢印で候補を切り替え、Enter で次の欄へ進みます。新しい候補は押した矢印の側に1文字分ずれた位置からスライドします。ユーザー欄は手入力もできます。
-- ユーザーを選ぶ前でもパスワード欄に入力できます。入力はマスクされ、ユーザーとセッションが決まったあと、パスワード欄で Enter を押すと認証を開始します。フォーカスの移動や文字入力だけでは認証を開始しません。検証中もパスワードは編集でき、マスク文字は薄くなります。検証に失敗すると、現在の入力を保ったまま通常の明るさに戻り、欄外にエラーメッセージを表示します。Enter で再試行できます。パスワード欄で Esc を押すと、検証中でも入力があれば消去します。Esc は通知を非表示にし、フォーカスはその場に留まります。検証は続き、次の通知が届くと表示されます。Ctrl-C で終了します。
+- ユーザーを選ぶ前でもパスワード欄に入力できます。入力はマスクされ、ユーザーとセッションが決まったあと、パスワード欄で Enter を押すと認証を開始します。フォーカスの移動や文字入力だけでは認証を開始しません。検証中もパスワードは編集でき、マスク文字は薄くなります。検証に失敗すると、現在の入力を保ったまま通常の明るさに戻り、notice にエラーメッセージを表示します。Enter で再試行できます。パスワード欄で Esc を押すと、検証中でも入力があれば消去します。Esc は通知を非表示にし、フォーカスはその場に留まります。検証は続き、次の通知が届くと表示されます。Ctrl-C で終了します。
 
 この実装は Linux VT のキーマップで入力を受け取り、VT の切り替え時に DRM master を解放・再取得します。実際の出力と Hyprland への引き渡しには DRM デバイスが見える実機での確認が必要です。

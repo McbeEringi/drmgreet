@@ -172,12 +172,12 @@ Use a `panel` block for each panel and list its entries inside in display order.
 display-padding 16
 
 panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
-    text template="Welcome back!\n${date:%F %R}"
+    notice placeholder="Welcome back!"
+    text template="${date:%F %R}"
     separator
     session
     user
     password
-    notice
 }
 
 panel position="top left" align=left {
@@ -189,7 +189,7 @@ panel position="top left" align=left {
 // }
 ```
 
-A `notice` entry reserves one line when empty. Message changes crossfade, including fading in from empty and fading out on Esc. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame as an integer number of milliseconds. The older `startup-time` entry is an alias for the `text` entry above.
+A `notice` entry reserves one line when empty. Set `placeholder="Welcome back!"` to show a message while no notice is active. Notice changes crossfade, including the return to the placeholder on Esc. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame as an integer number of milliseconds. The older `startup-time` entry is an alias for the `text` entry above.
 
 `${log}` shows recoverable diagnostics such as shader compilation and link failures or background image errors. An empty `text template="${log}"` takes no space, and its panel is hidden if it has no other visible entries.
 
@@ -220,7 +220,7 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader draws the final frame from an `RG8` UI texture using four fullscreen vertices. It must sample `uniform sampler2D ui_texture` and can use `uniform vec2 resolution` for the current output size. Use `texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` to read a pixel without interpolating element IDs.
 
 - `R` is glyph coverage multiplied by brightness, from 0 to 1.
-- Decode `G` with `int tag = int(round(ui.g * 255.0));`. The upper four bits (`tag >> 4`) identify the panel. The lower four bits (`tag & 15`) identify the entry. Configured panels are numbered `1`–`15` and entries are numbered `1`–`15` within each panel, in configuration order. Panel `0` is outside the panels and entry `0` is panel padding or a gap. In the default layout, the separator is panel `1`, entry `2`, the notice is panel `1`, entry `6`, and the log is panel `2`, entry `1`. At overlapping pixels, regions drawn later take precedence.
+- Decode `G` with `int tag = int(round(ui.g * 255.0));`. The upper four bits (`tag >> 4`) identify the panel. The lower four bits (`tag & 15`) identify the entry. Configured panels are numbered `1`–`15` and entries are numbered `1`–`15` within each panel, in configuration order. Panel `0` is outside the panels and entry `0` is panel padding or a gap. In the default layout, the separator is panel `1`, entry `3`, the notice is panel `1`, entry `1`, and the log is panel `2`, entry `1`. At overlapping pixels, regions drawn later take precedence.
 
 `uniform vec4 focus_rect` contains the animated focus rectangle as `x, y, width, height` in pixels from the bottom-left corner. `uniform float focus_radius` carries its corner radius. Rounded panel bounds are encoded in G.
 
@@ -251,6 +251,6 @@ Three fields are stacked in the center of the display in this order: session, us
 
 - Use Up, Down, Tab, or Shift-Tab to move between fields. Ctrl-S jumps to the session field.
 - In the session and user fields, use Left and Right to cycle through the options. The new option slides in from one character cell on the side of the arrow you pressed. Press Enter to advance to the next field. You can also type the username directly.
-- You can start typing a masked password before selecting a user. With the user and session selected, press Enter in the password field to start authentication. Moving focus and typing alone never start a login attempt. Password editing remains available during verification, and the masked text dims while the request is pending. If verification fails, the draft is preserved, its normal brightness returns, and the error message appears below the fields. Press Enter to try again. In the password field, Esc clears the current draft if it is nonempty, including during verification. Esc dismisses notices and keeps focus in the current field. Pending verification continues and the next notice appears when it arrives. Ctrl-C exits.
+- You can start typing a masked password before selecting a user. With the user and session selected, press Enter in the password field to start authentication. Moving focus and typing alone never start a login attempt. Password editing remains available during verification, and the masked text dims while the request is pending. If verification fails, the draft is preserved, its normal brightness returns, and the error message appears in the notice entry. Press Enter to try again. In the password field, Esc clears the current draft if it is nonempty, including during verification. Esc dismisses notices and keeps focus in the current field. Pending verification continues and the next notice appears when it arrives. Ctrl-C exits.
 
 drmgreet uses the Linux VT keymap for input and releases or reacquires DRM master when switching VTs. Verify physical display output and the handoff to Hyprland on a machine with an accessible DRM device.

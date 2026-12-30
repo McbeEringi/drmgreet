@@ -112,7 +112,7 @@ impl NoticeFade {
     fn new(duration: Duration) -> Self {
         Self {
             target: String::new(),
-            layers: Vec::new(),
+            layers: vec![(String::new(), 1.0)],
             animation: Animation::new(1.0, duration),
         }
     }
@@ -140,7 +140,7 @@ impl NoticeFade {
                 .map(|(text, opacity)| (text.to_owned(), f32::from(opacity) / 255.0))
                 .collect();
             self.target = text.to_owned();
-            if !text.is_empty() && !self.layers.iter().any(|(layer, _)| layer == text) {
+            if !self.layers.iter().any(|(layer, _)| layer == text) {
                 self.layers.push((text.to_owned(), 0.0));
             }
             self.animation = Animation::new(0.0, self.animation.duration);
@@ -314,8 +314,8 @@ fn paint(
                         draw_line(row, line, 255);
                     }
                 }
-                Content::Notice(layers) => {
-                    for &(text, brightness) in layers {
+                Content::Notice(ref notice) => {
+                    for (text, brightness) in notice.layers() {
                         if brightness != 0 {
                             for (row, line) in text.lines().take(lines).enumerate() {
                                 draw_line(row, line, brightness);
@@ -542,6 +542,25 @@ mod tests {
     use crate::text::{Fonts, Target};
 
     #[test]
+    fn empty_notice_layer_crossfades_as_the_placeholder() {
+        let now = Instant::now();
+        let duration = Duration::from_millis(120);
+        let mut notice = NoticeFade::new(duration);
+        assert_eq!(notice.visible(now).collect::<Vec<_>>(), [("", 255)]);
+        notice.update("Error", now);
+        assert_eq!(
+            notice.visible(now + duration / 2).collect::<Vec<_>>(),
+            [("", 128), ("Error", 128)]
+        );
+        let cleared = now + duration;
+        notice.update("", cleared);
+        assert_eq!(
+            notice.visible(cleared + duration / 2).collect::<Vec<_>>(),
+            [("Error", 128), ("", 128)]
+        );
+    }
+
+    #[test]
     fn crossfades_notice_changes_and_preserves_an_interrupted_transition() {
         let now = Instant::now();
         let duration = Duration::from_millis(120);
@@ -549,6 +568,7 @@ mod tests {
         let visible = |notice: &NoticeFade, now| {
             notice
                 .visible(now)
+                .filter(|(text, _)| !text.is_empty())
                 .map(|(text, opacity)| (text.to_owned(), opacity))
                 .collect::<Vec<_>>()
         };

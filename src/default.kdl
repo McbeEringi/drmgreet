@@ -9,12 +9,12 @@ font monospace
 // session-dirs "/usr/local/share/wayland-sessions" "/usr/share/wayland-sessions"
 
 panel position=center align=center width=320 padding=4 gap=4 radius=6 margin=8 {
-    text template="Welcome back!\n${date:%F %R}"
+    notice placeholder="Welcome back!"
+    text template="${date:%F %R}"
     separator
     session
     user
     password
-    notice
 }
 
 panel position="top left" align=left width=#null padding=4 gap=4 radius=6 margin=8 {
