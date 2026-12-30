@@ -166,6 +166,8 @@ Use a `panel` block for each panel and list its entries inside in display order.
 
 `position` accepts CSS-style values such as `center`, `left top`, `75% 25%`, or `right 12px bottom 8px`. Use `width` for the maximum entry width, `padding` for the space inside entries, `gap` for the space between entries, `radius` for entry corner radius, and `margin` for the space from the entries to the panel edge. Sizes are in pixels. Panels shrink on narrow outputs. Omit `width` or set `width=#null` to size the panel to its widest visible entry. Set `align` to `left`, `center` (the default), or `right` to align text inside the panel.
 
+![Panel diagram showing width, padding, gap, radius, and margin](panel-layout.svg)
+
 ```kdl
 display-padding 16
 

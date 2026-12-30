@@ -42,3 +42,9 @@ Fast simple and customizable greeter for greetd
 	```sh
 	systemctl enable greetd
 	```
+
+## Documentation
+
+- [English guide](docs/README-CODEX.md)
+- [日本語ガイド](docs/README-CODEX_ja.md)
+- [要件](docs/REQUIREMENTS_ja.md)
