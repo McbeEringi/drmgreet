@@ -153,11 +153,19 @@ user = "greeter"
 | `field_radius` | Corner radius of the fields and focus highlight. Defaults to `6`. |
 | `panel_padding` | Padding around the field group inside the panel. Defaults to `8`. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
-| `greeting` | `Welcome back!` |
 | `show_startup_time` | `false`. Set to `true` to show the time until the first DRM drawing request completes. |
-| `time_format` | `%F %R`. Use `%F %T` to include seconds. |
 | `default_session` | `hyprland`. Use the `.desktop` filename without its extension. |
 | `session_dirs` | An array of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
+
+`[greeting].cmd` runs under `/bin/sh` as the greeter user. Its stdout is displayed line by line. `update` is the refresh interval in seconds and defaults to 1. Use `0` to run once at startup or set `cmd = ""` to hide the greeting.
+
+```toml
+[greeting]
+cmd = '''
+printf '%s\n' 'Welcome back!' "$(date '+%F %R')"
+'''
+update = 1
+```
 
 Animation durations are set in milliseconds. Use `0` to disable an individual animation.
 
@@ -180,9 +188,9 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader draws the final frame from an `RG8` UI texture using four fullscreen vertices. It must sample `uniform sampler2D ui_texture` and can use `uniform vec2 resolution` for the current output size. Use `texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` to read a pixel without interpolating element IDs.
 
 - `R` is glyph coverage multiplied by brightness, from 0 to 1.
-- Decode `G` with `int tag = int(round(ui.g * 255.0));`. The top five bits (`tag >> 3`) carry the element ID. The bottom three bits (`tag & 7`) identify rectangular regions. `0` is outside the panel, `1` is the panel between and around the fields, `2` is Session, `3` is User, and `4` is Password.
+- Decode `G` with `int tag = int(round(ui.g * 255.0));`. Bits 0–2 (`tag & 7`) identify the element: `0` empty, `1` greeting, `2` Session, `3` User, `4` Password, `5` notice, and `6` startup time. Bit 7 (`tag & 128`) independently marks the shared field panel, including the fields. Bits 3–6 are reserved.
 
-Use `float ink = (tag >> 3) != 0 ? ui.r : 0.0;` to clip glyphs that slide outside a field.
+Use `float ink = (tag & 7) != 0 ? ui.r : 0.0;` to clip glyphs that slide outside a field. Greeting, notice, and startup-time boxes also use `field_padding` and `field_radius`.
 
 The optional `uniform vec4 focus_rect` and `uniform vec4 panel_rect` carry `x, y, width, height` in pixels from the bottom-left corner. The optional `uniform float focus_radius` and `uniform float panel_radius` carry their corner radii in pixels. The panel radius adds the effective panel padding to the field radius. The built-in shader is used when the custom shader cannot load.
 

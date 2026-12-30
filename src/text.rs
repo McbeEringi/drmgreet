@@ -1,6 +1,5 @@
 use crate::{
     font_match::{self, Face},
-    layout::CELL_HEIGHT,
     Result,
 };
 use ab_glyph::{point, Font, FontVec};
@@ -164,31 +163,28 @@ impl Fonts {
     }
 }
 
-// Public shader IDs stored in the green channel of the UI texture.
+#[cfg(feature = "gles")]
+pub(crate) const PANEL_TAG: u8 = 1 << 7;
+
+// Public shader IDs stored in the low three bits of the green channel.
 #[derive(Clone, Copy)]
 #[repr(u8)]
 pub(crate) enum UiElement {
     Greeting = 1,
-    Clock = 2,
-    Session = 3,
-    User = 4,
-    Password = 5,
-    Notice = 7,
-    Preview = 8,
-    Help = 9,
-    Startup = 10,
+    Session = 2,
+    User = 3,
+    Password = 4,
+    Notice = 5,
+    Startup = 6,
 }
 
 impl UiElement {
     #[cfg(feature = "gles")]
     pub(crate) fn tag(self) -> u8 {
-        let region = match self {
-            Self::Session => 2,
-            Self::User => 3,
-            Self::Password => 4,
-            _ => 0,
-        };
-        ((self as u8) << 3) | region
+        match self {
+            Self::Session | Self::User | Self::Password => (self as u8) | PANEL_TAG,
+            _ => self as u8,
+        }
     }
 }
 
@@ -207,21 +203,12 @@ pub(crate) struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
-    pub(crate) fn rows(&self) -> u16 {
-        self.height / CELL_HEIGHT as u16
-    }
-
-    pub(crate) fn baseline(&self, row: i32) -> i32 {
-        let inset = (i32::from(self.height) - i32::from(self.rows()) * CELL_HEIGHT as i32) / 2;
-        inset + row * CELL_HEIGHT as i32 + 18
-    }
-
     pub(crate) fn panel_bounds(&mut self, _rect: [f32; 4]) {
         #[cfg(feature = "gles")]
         match &mut self.target {
             Target::Gles(painter) => {
                 let [x, y, width, height] = _rect.map(|value| value as i32);
-                painter.element_bounds(x..x + width, y..y + height, 1);
+                painter.element_bounds(x..x + width, y..y + height, PANEL_TAG);
             }
             #[cfg(test)]
             Target::Pixels { .. } => {}
@@ -259,15 +246,43 @@ impl Canvas<'_> {
         (&text[..end], bounds)
     }
 
-    pub(crate) fn text(
+    pub(crate) fn text_box(
         &mut self,
-        x: i32,
-        baseline: i32,
+        rect: [i32; 4],
+        radius: u16,
+        ink_start: i32,
+        padding: i32,
         text: &str,
         element: UiElement,
-        brightness: u8,
     ) {
-        self.paint_text(x, baseline, text, element, brightness, None);
+        let [left, top, _, _] = rect;
+        crate::layout::rounded_rows(
+            rect.map(|n| n as f32),
+            radius.into(),
+            self.width,
+            self.height,
+            |xs, ys| match &mut self.target {
+                #[cfg(feature = "gles")]
+                Target::Gles(painter) => painter.element_bounds(xs, ys, element.tag()),
+                #[cfg(any(not(feature = "gles"), test))]
+                Target::Pixels { pixels, pitch } => {
+                    for y in ys {
+                        for x in xs.clone() {
+                            let offset = y as usize * *pitch + x as usize * 4;
+                            pixels[offset..offset + 4].copy_from_slice(&[28, 22, 18, 0]);
+                        }
+                    }
+                }
+            },
+        );
+        self.paint_text(
+            left + padding - ink_start,
+            top + padding + 18,
+            text,
+            element,
+            255,
+            None,
+        );
     }
 
     pub(crate) fn field_text_origin(&mut self, text: &str, rect: [f32; 4]) -> i32 {
@@ -305,8 +320,6 @@ impl Canvas<'_> {
         brightness: u8,
         _field_bounds: Option<(Range<i32>, Range<i32>)>,
     ) {
-        #[cfg(feature = "gles")]
-        let mut bounds: Option<(Range<i32>, Range<i32>)> = None;
         for ch in text.chars() {
             let mut step = advance(ch);
             if ch != ' ' {
@@ -320,19 +333,6 @@ impl Canvas<'_> {
                     #[cfg(feature = "gles")]
                     Target::Gles(painter) => {
                         if !glyph.ink.is_empty() {
-                            if _field_bounds.is_none() {
-                                let horizontal = x + glyph.ink.start..x + glyph.ink.end;
-                                let vertical =
-                                    glyph_y..glyph_y + (glyph.pixels.len() / glyph.width) as i32;
-                                if let Some((xs, ys)) = &mut bounds {
-                                    xs.start = xs.start.min(horizontal.start);
-                                    xs.end = xs.end.max(horizontal.end);
-                                    ys.start = ys.start.min(vertical.start);
-                                    ys.end = ys.end.max(vertical.end);
-                                } else {
-                                    bounds = Some((horizontal, vertical));
-                                }
-                            }
                             painter.glyph(
                                 ch,
                                 (glyph_x, glyph_y),
@@ -377,9 +377,7 @@ impl Canvas<'_> {
             x += step;
         }
         #[cfg(feature = "gles")]
-        if let (Target::Gles(painter), Some((xs, ys))) =
-            (&mut self.target, _field_bounds.or(bounds))
-        {
+        if let (Target::Gles(painter), Some((xs, ys))) = (&mut self.target, _field_bounds) {
             painter.element_bounds(xs, ys, _element.tag());
         }
     }

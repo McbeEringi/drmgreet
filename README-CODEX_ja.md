@@ -153,11 +153,19 @@ user = "greeter"
 | `field_radius` | 欄とフォーカス表示の角丸半径。既定は `6` px。 |
 | `panel_padding` | 3欄の外側から座布団の端までの余白。既定は `8` px。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
-| `greeting` | `Welcome back!` |
 | `show_startup_time` | `false`。初回の DRM 描画要求が完了するまでの時間を表示するには `true` にします。 |
-| `time_format` | `%F %R`。秒も表示する場合は `%F %T` |
 | `default_session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
 | `session_dirs` | Wayland の `.desktop` を探すディレクトリの文字列の配列。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
+
+`[greeting]` の `cmd` を `/bin/sh` で実行し、標準出力を改行ごとに表示します。`update` は秒単位の更新間隔です。既定は1秒で、`0` なら起動時に一度だけ実行します。`cmd = ""` で非表示にできます。コマンドは greeter の実行ユーザー権限で動きます。
+
+```toml
+[greeting]
+cmd = '''
+printf '%s\n' 'Welcome back!' "$(date '+%F %R')"
+'''
+update = 1
+```
 
 アニメーションの時間はミリ秒で指定します。`0` にすると、その効果は即時に切り替わります。
 
@@ -180,9 +188,9 @@ sudo install -D -m 0644 /usr/share/drmgreet/main.frag /etc/drmgreet/main.frag
 drmgreet は `/etc/drmgreet/main.frag` を自動で読み込みます。GLSL ES 3.00 のシェーダーは、全画面の4頂点で `RG8` の UI テクスチャを画面に合成します。`uniform sampler2D ui_texture` のサンプリングが必要です。`uniform vec2 resolution` で画面サイズを取得できます。`texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg` で要素 ID を補間せずに読み出せます。
 
 - `R` は字形の被覆率に明るさを掛けた値（0〜1）です。
-- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。上位5ビット (`tag >> 3`) が要素 ID です。下位3ビット (`tag & 7`) は `0` が座布団の外、`1` が座布団の余白、`2` がセッション欄、`3` がユーザー欄、`4` がパスワード欄です。タグは矩形の範囲を表します。
+- `G` は `int tag = int(round(ui.g * 255.0));` で復元します。ビット 0–2 (`tag & 7`) は `0` 空、`1` greeting、`2` セッション、`3` ユーザー、`4` パスワード、`5` notice、`6` 起動時間です。ビット 7 (`tag & 128`) は3欄を囲む座布団の有無を表し、入力欄の矩形内でも立ちます。ビット 3–6 は予約です。
 
-欄からはみ出した文字をクリップするには `float ink = (tag >> 3) != 0 ? ui.r : 0.0;` を使います。
+欄外へはみ出した文字をクリップするには `float ink = (tag & 7) != 0 ? ui.r : 0.0;` を使います。greeting、notice、起動時間の背景にも `field_padding` と `field_radius` を使います。
 
 `uniform vec4 focus_rect` と `uniform vec4 panel_rect` は左下原点の `x, y, 幅, 高さ` をピクセルで渡します。`uniform float focus_radius` と `uniform float panel_radius` はそれぞれの角丸半径です。座布団の半径は入力欄の半径に実際の外側余白を加えて算出します。カスタムシェーダーを読み込めない場合は組み込みシェーダーを使います。
 

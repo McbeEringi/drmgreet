@@ -231,7 +231,11 @@ fn login_with_keys(
         user_slide: Default::default(),
         answer: String::new(),
         prompt: None,
-        notice: String::new(),
+        notice: if preview {
+            "Preview mode".into()
+        } else {
+            String::new()
+        },
         new_notice_batch: false,
         verifying: false,
     };
@@ -715,7 +719,14 @@ mod tests {
                         n if n == 3 + usize::from(pending) => {
                             assert!(form.focus == Field::Password);
                             assert_eq!(form.answer, "x");
-                            assert_eq!(form.notice, if pending { "PAM notice" } else { "" });
+                            assert_eq!(
+                                form.notice,
+                                if pending {
+                                    "PAM notice"
+                                } else {
+                                    "Preview mode"
+                                }
+                            );
                             assert_eq!(form.verifying, pending);
                             KeyCode::Esc
                         }

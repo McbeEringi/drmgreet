@@ -637,13 +637,13 @@ mod tests {
         egl.windows.push(surface);
         let mut painter = Painter::new(egl.activate(config)?, &[(32, 32)], None)?;
         painter.begin(0);
-        painter.element_bounds(2..20, 3..11, 1);
+        painter.element_bounds(2..20, 3..11, 128);
         painter.glyph('x', (4, 5), 2, &[255, 0, 0, 128], 255, None);
-        painter.element_bounds(4..7, 5..8, 35);
+        painter.element_bounds(4..7, 5..8, 131);
         painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128], 128, None);
-        painter.element_bounds(8..10, 5..7, 35);
+        painter.element_bounds(8..10, 5..7, 131);
         painter.glyph('x', (12, 5), 2, &[255, 0, 0, 128], 0, None);
-        painter.element_bounds(12..14, 5..7, 44);
+        painter.element_bounds(12..14, 5..7, 132);
         painter.glyph('x', (17, 5), 2, &[255, 0, 0, 128], 255, None);
         painter.flush();
 
@@ -665,15 +665,15 @@ mod tests {
         };
         let pixel = |x: usize, y: usize| ((31 - y) * 32 + x) * 4;
         let mask = read_frame(&painter);
-        assert_eq!(&mask[pixel(4, 5)..][..2], &[255, 35]);
-        assert_eq!(&mask[pixel(5, 5)..][..2], &[0, 35]);
-        assert_eq!(&mask[pixel(6, 7)..][..2], &[0, 35]);
-        assert_eq!(&mask[pixel(7, 7)..][..2], &[0, 1]);
-        assert_eq!(&mask[pixel(5, 6)..][..2], &[128, 35]);
-        assert_eq!(&mask[pixel(8, 5)..][..2], &[128, 35]);
-        assert_eq!(&mask[pixel(9, 6)..][..2], &[64, 35]);
-        assert_eq!(&mask[pixel(12, 5)..][..2], &[0, 44]);
-        assert_eq!(&mask[pixel(17, 5)..][..2], &[255, 1]);
+        assert_eq!(&mask[pixel(4, 5)..][..2], &[255, 131]);
+        assert_eq!(&mask[pixel(5, 5)..][..2], &[0, 131]);
+        assert_eq!(&mask[pixel(6, 7)..][..2], &[0, 131]);
+        assert_eq!(&mask[pixel(7, 7)..][..2], &[0, 128]);
+        assert_eq!(&mask[pixel(5, 6)..][..2], &[128, 131]);
+        assert_eq!(&mask[pixel(8, 5)..][..2], &[128, 131]);
+        assert_eq!(&mask[pixel(9, 6)..][..2], &[64, 131]);
+        assert_eq!(&mask[pixel(12, 5)..][..2], &[0, 132]);
+        assert_eq!(&mask[pixel(17, 5)..][..2], &[255, 128]);
 
         painter.finish(0, [0.0; 4], 6.0, [0.0; 4], 0.0);
         let rgba = read_frame(&painter);

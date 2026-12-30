@@ -8,8 +8,7 @@ const CONFIG_PATH: &str = "/etc/drmgreet/config.toml";
 #[cfg_attr(test, derive(Debug, PartialEq))]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
-    pub(crate) greeting: String,
-    pub(crate) time_format: String,
+    pub(crate) greeting: GreetingSettings,
     pub(crate) show_startup_time: bool,
     pub(crate) default_session: String,
     pub(crate) font: String,
@@ -25,8 +24,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            greeting: "Welcome back!".into(),
-            time_format: "%F %R".into(),
+            greeting: GreetingSettings::default(),
             show_startup_time: false,
             default_session: "hyprland".into(),
             font: "monospace".into(),
@@ -37,6 +35,32 @@ impl Default for Settings {
             panel_padding: 8,
             session_dirs: None,
             animation: AnimationSettings::default(),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct GreetingSettings {
+    pub(crate) cmd: String,
+    pub(crate) update: u32,
+}
+
+fn greeting_command(text: &str, date_format: &str) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    format!(
+        "printf '%s\\n' {} \"$(date {})\"",
+        quote(text),
+        quote(&format!("+{date_format}")),
+    )
+}
+
+impl Default for GreetingSettings {
+    fn default() -> Self {
+        Self {
+            cmd: greeting_command("Welcome back!", "%F %R"),
+            update: 1,
         }
     }
 }
@@ -93,6 +117,25 @@ impl Settings {
                     animation.entry(new).or_insert(value);
                 }
             }
+        }
+        let legacy_date = table.remove("time_format");
+        let legacy_greeting = table.get("greeting").and_then(toml::Value::as_str);
+        if legacy_greeting.is_some() || (legacy_date.is_some() && !table.contains_key("greeting")) {
+            let cmd = greeting_command(
+                legacy_greeting.unwrap_or("Welcome back!"),
+                legacy_date
+                    .as_ref()
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or("%F %R"),
+            );
+            table.insert(
+                "greeting".into(),
+                toml::Value::Table(
+                    [("cmd".into(), toml::Value::String(cmd))]
+                        .into_iter()
+                        .collect(),
+                ),
+            );
         }
         table.try_into()
     }
@@ -151,13 +194,16 @@ mod tests {
 
     #[test]
     fn a_partial_config_keeps_omitted_defaults() -> Result<()> {
-        let settings: Settings = toml::from_str(
+        let settings = Settings::parse(
             "greeting = 'こんにちは'\nshow_startup_time = true\nsession_dirs = ['/usr/share/wayland-sessions']",
         )?;
         assert_eq!(
             settings,
             Settings {
-                greeting: "こんにちは".into(),
+                greeting: GreetingSettings {
+                    cmd: greeting_command("こんにちは", "%F %R"),
+                    update: 1
+                },
                 show_startup_time: true,
                 session_dirs: Some(vec!["/usr/share/wayland-sessions".into()]),
                 ..Settings::default()

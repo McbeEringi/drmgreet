@@ -52,6 +52,36 @@ impl FormLayout {
     }
 }
 
+pub(crate) fn rounded_rows(
+    rect: [f32; 4],
+    radius: f32,
+    width: u16,
+    height: u16,
+    mut paint: impl FnMut(std::ops::Range<i32>, std::ops::Range<i32>),
+) {
+    let [left, top, w, h] = rect;
+    let radius = radius.min(w / 2.0).min(h / 2.0);
+    let first = ((top - 0.5).ceil() as i32).max(0);
+    let end = ((top + h - 0.5).floor() as i32 + 1).min(height.into());
+    let mut run = (0..0, first);
+    for y in first..end {
+        let dy = ((y as f32 + 0.5 - top - h / 2.0).abs() - (h / 2.0 - radius)).max(0.0);
+        let inset = radius - (radius * radius - dy * dy).max(0.0).sqrt();
+        let start = ((left + inset - 0.5).ceil() as i32).max(0);
+        let stop = ((left + w - inset - 0.5).floor() as i32 + 1).min(width.into());
+        let span = start..stop;
+        if span != run.0 {
+            if !run.0.is_empty() {
+                paint(run.0, run.1..y);
+            }
+            run = (span, y);
+        }
+    }
+    if !run.0.is_empty() {
+        paint(run.0, run.1..end);
+    }
+}
+
 #[cfg(not(feature = "gles"))]
 pub(crate) fn paint_rounded(
     pixels: &mut [u8],

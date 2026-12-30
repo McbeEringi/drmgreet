@@ -4,6 +4,7 @@ mod font_match;
 mod form;
 #[cfg(feature = "gles")]
 mod gles;
+mod greeting;
 mod hotplug;
 mod ipc;
 mod layout;
@@ -34,7 +35,7 @@ fn run(preview_delay: Option<Duration>, started: Instant) -> Result<()> {
     if sessions.is_empty() {
         return Err("no Wayland sessions found".into());
     }
-    let mut screen = Screen::open(&settings, preview, started)?;
+    let mut screen = Screen::open(&settings, started)?;
     login(&mut screen, &settings, connection, &sessions, preview)
 }
 

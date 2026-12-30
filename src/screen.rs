@@ -2,6 +2,7 @@ use crate::{
     config::{AnimationSettings, Settings},
     display::Display,
     form::{Field, Form, Prompt, SelectionSlide},
+    greeting::Greeting,
     layout::{FormLayout, CELL_HEIGHT},
     sessions::Session,
     text::{Canvas, UiElement, CELL_WIDTH},
@@ -15,7 +16,6 @@ use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     collections::HashMap,
     io,
-    process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -30,11 +30,9 @@ fn safe(text: &str) -> String {
 
 pub(crate) struct Screen<'a> {
     settings: &'a Settings,
-    preview: bool,
     display: Display,
     stopping: Arc<AtomicBool>,
-    clock: String,
-    clock_updated: Option<Instant>,
+    greeting: Greeting,
     started: Instant,
     startup: Option<String>,
     focus: Option<Animation>,
@@ -189,53 +187,63 @@ struct AlignmentFrame<'a> {
     now: Instant,
 }
 
-fn line(out: &mut Canvas, text: &str, row: i32, height: u16, element: UiElement, brightness: u8) {
-    if !(0..i32::from(height)).contains(&row) {
+fn text_line(
+    out: &mut Canvas,
+    settings: &Settings,
+    text: &str,
+    top: i32,
+    element: UiElement,
+    centered: bool,
+) {
+    let text = safe(text);
+    if text.trim().is_empty() {
         return;
     }
-    line_at(out, text, out.baseline(row), element, brightness);
-}
-
-fn line_at(out: &mut Canvas, text: &str, baseline: i32, element: UiElement, brightness: u8) {
+    let padding = i32::from(settings.field_padding);
+    let margin = 8;
     let width = i32::from(out.width);
-    let text = safe(text);
-    let (visible, bounds) = out.measure(&text, width);
-    let text_width = bounds.end - bounds.start;
-    out.text(
-        (width - text_width) / 2 - bounds.start,
-        baseline,
+    let available = (width - 2 * (margin + padding)).max(0);
+    let (visible, bounds) = out.measure(&text, available);
+    if visible.is_empty() {
+        return;
+    }
+    let box_width = bounds.end - bounds.start + padding * 2;
+    let left = if centered {
+        (width - box_width) / 2
+    } else {
+        margin
+    };
+    let rect = [left, top, box_width, CELL_HEIGHT as i32 + 2 * padding];
+    out.text_box(
+        rect,
+        settings.field_radius,
+        bounds.start,
+        padding,
         visible,
         element,
-        brightness,
     );
 }
 
 fn paint(
     out: &mut Canvas,
     settings: &Settings,
-    preview: bool,
-    clock: &str,
+    greeting: &str,
     form: &Form,
     sessions: &[Session],
     alignment: &mut AlignmentFrame,
 ) {
-    let height = out.rows();
     let layout = FormLayout::new(out.width, out.height, settings);
-    let cell = CELL_HEIGHT as i32;
+    let line_height = CELL_HEIGHT as i32 + 2 * i32::from(settings.field_padding);
+    let step = line_height + i32::from(settings.field_gap);
     let panel_top = layout.panel[1] as i32;
     let panel_bottom = panel_top + layout.panel[3] as i32;
     out.panel_bounds(layout.panel);
-    if panel_top >= cell {
-        line_at(out, clock, panel_top - 6, UiElement::Clock, 255);
-    }
-    if panel_top >= 2 * cell {
-        line_at(
-            out,
-            &settings.greeting,
-            panel_top - cell - 6,
-            UiElement::Greeting,
-            255,
-        );
+    let greeting_count = (panel_top.max(0) / step) as usize;
+    let lines = greeting.lines().take(greeting_count);
+    let count = lines.clone().count() as i32;
+    for (index, text) in lines.enumerate() {
+        let top = panel_top - step * (count - index as i32);
+        text_line(out, settings, text, top, UiElement::Greeting, true);
     }
     let (auth_label, auth_value) = match &form.prompt {
         Some(Prompt::Text { label, secret }) => {
@@ -309,58 +317,31 @@ fn paint(
         );
     }
 
-    let preview_banner = height >= 10 && preview;
-    let notice_end = out.baseline(i32::from(height.saturating_sub(if preview_banner {
-        3
+    let footer_space = if settings.show_startup_time {
+        line_height + 8
     } else {
-        2
-    })));
+        8
+    };
+    let notice_end = i32::from(out.height) - footer_space;
     for (index, text) in form.notice.lines().enumerate() {
-        let baseline = panel_bottom + 18 + index as i32 * cell;
-        if baseline >= notice_end {
+        let top = panel_bottom + i32::from(settings.field_gap) + index as i32 * step;
+        if top + line_height > notice_end {
             break;
         }
-        line_at(out, text, baseline, UiElement::Notice, 255);
-    }
-    if preview_banner {
-        line(
-            out,
-            "Preview mode",
-            i32::from(height) - 3,
-            height,
-            UiElement::Preview,
-            255,
-        );
-    }
-    if height >= 7 {
-        line(
-            out,
-            "Tab / Up / Down: focus   Left / Right: choose   Enter: next",
-            i32::from(height) - 2,
-            height,
-            UiElement::Help,
-            255,
-        );
+        text_line(out, settings, text, top, UiElement::Notice, true);
     }
 }
 
-fn startup_footer(out: &mut Canvas, text: &str) {
-    if out.rows() < 5 {
-        return;
+fn startup_footer(out: &mut Canvas, settings: &Settings, text: &str) {
+    let top =
+        i32::from(out.height) - CELL_HEIGHT as i32 - 2 * i32::from(settings.field_padding) - 8;
+    if top >= 0 {
+        text_line(out, settings, text, top, UiElement::Startup, false);
     }
-    let margin = 8;
-    let (visible, bounds) = out.measure(text, i32::from(out.width) - 2 * margin);
-    out.text(
-        margin - bounds.start,
-        out.baseline(i32::from(out.rows()) - 1),
-        visible,
-        UiElement::Startup,
-        255,
-    );
 }
 
 impl<'a> Screen<'a> {
-    pub(crate) fn open(settings: &'a Settings, preview: bool, started: Instant) -> Result<Self> {
+    pub(crate) fn open(settings: &'a Settings, started: Instant) -> Result<Self> {
         let stopping = Arc::new(AtomicBool::new(false));
         for signal in [
             signal_hook::consts::SIGTERM,
@@ -373,11 +354,9 @@ impl<'a> Screen<'a> {
         terminal::enable_raw_mode()?;
         Ok(Self {
             settings,
-            preview,
             display,
             stopping,
-            clock: String::new(),
-            clock_updated: None,
+            greeting: Greeting::default(),
             started,
             startup: None,
             focus: None,
@@ -394,23 +373,14 @@ impl<'a> Screen<'a> {
         now: Instant,
     ) -> Result<()> {
         let settings = self.settings;
-        let preview = self.preview;
-        let clock = &self.clock;
+        let greeting = &self.greeting.text;
         let mut present = |display: &mut Display, startup: Option<&str>, redraw_ui| {
             display.draw(focus, settings, redraw_ui, |out| {
                 let fields = self.alignment.entry(out.width).or_default();
                 let mut alignment = AlignmentFrame { fields, now };
-                paint(
-                    out,
-                    settings,
-                    preview,
-                    clock,
-                    form,
-                    sessions,
-                    &mut alignment,
-                );
+                paint(out, settings, greeting, form, sessions, &mut alignment);
                 if let Some(text) = startup {
-                    startup_footer(out, text);
+                    startup_footer(out, settings, text);
                 }
             })
         };
@@ -458,21 +428,7 @@ impl<'a> Screen<'a> {
             {
                 return Err("terminal disconnected".into());
             }
-            if self
-                .clock_updated
-                .is_none_or(|time| time.elapsed() >= Duration::from_secs(1))
-            {
-                let next = Command::new("date")
-                    .arg(format!("+{}", self.settings.time_format))
-                    .output()
-                    .ok()
-                    .filter(|out| out.status.success())
-                    .map(|out| safe(&String::from_utf8_lossy(&out.stdout)))
-                    .unwrap_or_default();
-                redraw |= next != self.clock;
-                self.clock = next;
-                self.clock_updated = Some(Instant::now());
-            }
+            redraw |= self.greeting.update(&self.settings.greeting);
             if !self.display.update()? {
                 thread::sleep(INPUT_TIMEOUT);
                 if form.verifying {
@@ -771,8 +727,7 @@ mod tests {
                     fonts: &mut fonts,
                 },
                 &settings,
-                true,
-                "2026-12-29 00:00",
+                "Welcome back!\n2026-12-29 00:00",
                 form,
                 &sessions,
                 &mut AlignmentFrame {
