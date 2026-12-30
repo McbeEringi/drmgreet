@@ -155,14 +155,7 @@ impl FieldAnimation {
                     };
                     (origin + offset, settings.selection_ms)
                 }
-                FieldContent::Input => {
-                    let from = if self.content == FieldContent::Placeholder {
-                        origin
-                    } else {
-                        self.position.position(now)
-                    };
-                    (from, settings.alignment_ms)
-                }
+                FieldContent::Input => (origin, settings.alignment_ms),
             };
             self.position = Animation::new(from, Duration::from_millis(duration.into()));
             let brightness = if content == FieldContent::Placeholder {
@@ -631,16 +624,10 @@ mod tests {
             field.update(Choice(slide), 120.0, halfway, &settings),
             (109.0, 255)
         );
-        assert_eq!(field.update(Input, 125.0, halfway, &settings), (109.0, 255));
-        assert_eq!(
-            field.update(
-                Input,
-                125.0,
-                halfway + Duration::from_millis(120),
-                &settings
-            ),
-            (125.0, 255)
-        );
+        assert_eq!(field.update(Input, 125.0, halfway, &settings), (125.0, 255));
+        assert!(!field.running());
+        assert_eq!(field.update(Input, 115.0, halfway, &settings), (125.0, 255));
+        assert!(field.running());
 
         let disabled = AnimationSettings {
             selection_ms: 0,
