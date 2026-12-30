@@ -1,4 +1,4 @@
-use crate::config::TextSettings;
+use crate::{config::TextSettings, text_template::TextFrame};
 use std::{
     io::{self, Read},
     os::{fd::AsRawFd, unix::process::CommandExt},
@@ -13,6 +13,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(5);
 pub(crate) struct TextOutput {
     pub(crate) text: String,
     last_run: Option<Instant>,
+    template_revision: Option<(libc::time_t, bool)>,
     running: Option<Running>,
 }
 
@@ -85,7 +86,36 @@ impl Running {
 }
 
 impl TextOutput {
-    pub(crate) fn update(&mut self, settings: &TextSettings, startup_time: &str) -> bool {
+    pub(crate) fn update(&mut self, settings: &TextSettings, frame: &TextFrame) -> bool {
+        let next = match settings {
+            TextSettings::Literal(text) => {
+                if self.text == *text {
+                    return false;
+                }
+                text.clone()
+            }
+            TextSettings::Template(template) => {
+                let revision = template.revision(frame);
+                if !revision.1 || self.template_revision == Some(revision) {
+                    return false;
+                }
+                self.template_revision = Some(revision);
+                template.render(frame)
+            }
+            TextSettings::Command { cmd, update } => {
+                return frame
+                    .startup_time
+                    .is_some_and(|startup| self.update_command(cmd, *update, startup));
+            }
+        };
+        if self.text == next {
+            return false;
+        }
+        self.text = next;
+        true
+    }
+
+    fn update_command(&mut self, cmd: &str, update: u32, startup_time: &str) -> bool {
         let now = Instant::now();
         if let Some(running) = &mut self.running {
             match running.poll() {
@@ -99,13 +129,13 @@ impl TextOutput {
                 Ok(None) if self.last_run.is_some_and(|start| now - start < TIME_LIMIT) => {}
                 _ => self.running = None,
             }
-        } else if !settings.cmd.is_empty()
-            && self.last_run.is_none_or(|start| {
-                settings.update > 0 && now - start >= Duration::from_secs(settings.update.into())
-            })
+        } else if !cmd.is_empty()
+            && self
+                .last_run
+                .is_none_or(|start| update > 0 && now - start >= Duration::from_secs(update.into()))
         {
             self.last_run = Some(now);
-            self.running = Running::start(&settings.cmd, startup_time).ok();
+            self.running = Running::start(cmd, startup_time).ok();
         }
         false
     }
@@ -116,19 +146,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn templates_refresh_per_second_but_redraw_only_when_text_changes() -> crate::Result<()> {
+        use crate::text_template::Template;
+
+        let date = TextSettings::Template(Template::parse("Today: ${date:%F}".into())?);
+        let seconds = TextSettings::Template(Template::parse("${date:%s}".into())?);
+        let startup =
+            TextSettings::Template(Template::parse("Startup: ${startup_time} ms".into())?);
+        let first = TextFrame::at(1_700_000_000, None);
+        let next = TextFrame::at(1_700_000_001, Some("25"));
+        let mut daily = TextOutput::default();
+        assert!(daily.update(&date, &first));
+        assert!(!daily.update(&date, &next));
+        let mut clock = TextOutput::default();
+        assert!(clock.update(&seconds, &first));
+        assert_eq!(clock.text, "1700000000");
+        assert!(clock.update(&seconds, &next));
+        assert_eq!(clock.text, "1700000001");
+        let mut timing = TextOutput::default();
+        assert!(!timing.update(&startup, &first));
+        assert!(timing.update(&startup, &next));
+        assert_eq!(timing.text, "Startup: 25 ms");
+        Ok(())
+    }
+
+    #[test]
     fn reads_multiple_lines_and_runs_once_when_update_is_zero() {
-        let settings = TextSettings {
+        let settings = TextSettings::Command {
             cmd: "printf '%s\\n' 'Welcome back!'; echo Startup: $STARTUP_TIME ms".into(),
             update: 0,
         };
         let mut greeting = TextOutput::default();
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !greeting.update(&settings, "25") {
+        while !greeting.update(&settings, &TextFrame::at(0, Some("25"))) {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(greeting.text, "Welcome back!\nStartup: 25 ms");
-        assert!(!greeting.update(&settings, "25"));
+        assert!(!greeting.update(&settings, &TextFrame::at(0, Some("25"))));
         assert!(greeting.running.is_none());
     }
 }

@@ -6,6 +6,7 @@ use crate::{
     sessions::Session,
     text::{Canvas, CELL_WIDTH},
     text_output::TextOutput,
+    text_template::TextFrame,
     Result,
 };
 use crossterm::{
@@ -435,17 +436,16 @@ impl<'a> Screen<'a> {
             {
                 return Err("terminal disconnected".into());
             }
-            if let Some(startup_time) = &self.startup_time {
-                for (panel, style) in self.settings.panel.iter().enumerate() {
-                    for (entry, settings) in style.entry.iter().enumerate() {
-                        if let Entry::Text(settings) = settings {
-                            let id = tag((panel + 1) as u8, (entry + 1) as u8);
-                            redraw |= self
-                                .text
-                                .entry(id)
-                                .or_default()
-                                .update(settings, startup_time);
-                        }
+            let text_frame = TextFrame::new(self.startup_time.as_deref());
+            for (panel, style) in self.settings.panel.iter().enumerate() {
+                for (entry, settings) in style.entry.iter().enumerate() {
+                    if let Entry::Text(settings) = settings {
+                        let id = tag((panel + 1) as u8, (entry + 1) as u8);
+                        redraw |= self
+                            .text
+                            .entry(id)
+                            .or_default()
+                            .update(settings, &text_frame);
                     }
                 }
             }

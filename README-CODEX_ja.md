@@ -4,7 +4,7 @@ drmgreet は Linux の仮想コンソール上で EGL + GBM 上の OpenGL ES 3.0
 
 選択した DRM カードの利用可能な各出力に、同じログインフォームを各画面の解像度に合わせて中央表示します。表示中は DRM のホットプラグ通知で出力を更新し、VT に戻ったときにも接続状態を確認します。
 
-既定の左下パネルは `text cmd="echo Startup: $STARTUP_TIME ms" update=0` で起動時間を表示します。非表示にするにはこの entry を外します。
+既定の左下パネルは `text template="Startup: ${startup_time} ms"` で起動時間を表示します。非表示にするにはこの entry を外します。
 
 ## ビルド
 
@@ -158,7 +158,11 @@ user = "greeter"
 | `default-session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
 | `session-dirs` | Wayland の `.desktop` を探すディレクトリの文字列引数の一覧。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
 
-パネルごとに `panel` ブロックを書き、その中に表示順で要素を並べます。入力欄の `session`、`user`、`password` は構成全体に一つずつ必要です。`text` は複数配置できます。コマンドは greeter の権限で `/bin/sh` が実行し、複数行の出力を一つの entry に表示します。`update` は秒単位で、既定は1秒、`0` は起動時のみです。
+パネルごとに `panel` ブロックを書き、その中に表示順で要素を並べます。入力欄の `session`、`user`、`password` は構成全体に一つずつ必要です。`text` は複数配置できます。
+
+- `text "Welcome back!"` は固定文字列を表示します。
+- `text template="${date:%F %R}"` は libc の `strftime` でローカル時刻を整形します。秒が変わったときに再評価し、結果が変わった場合だけ再描画します。`${startup_time}` は初回 DRM 描画までのミリ秒数です。
+- `text cmd="hostname" update=0` はシェルコマンドの標準出力を表示します。`update` は `cmd` 専用で、秒単位です。既定は1秒、`0` は一度だけ実行します。
 
 `position` は `center`、`left top`、`75% 25%`、`right 12px bottom 8px` などの指定を受け付けます。`width` は entry の最大幅、`padding` は entry 内の余白、`gap` は entry 同士の間隔、`radius` は entry の角丸半径、`margin` は entry の外側からパネル端までの余白です。いずれもピクセル単位です。画面が狭い場合はパネル幅を縮めます。
 
@@ -166,7 +170,7 @@ user = "greeter"
 display-padding 16
 
 panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
-    text cmd=#"printf '%s\n' 'Welcome back!' "$(date '+%F %R')""# update=1
+    text template="Welcome back!\n${date:%F %R}"
     session
     user
     password
@@ -174,7 +178,7 @@ panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
 }
 
 panel position="bottom left" width=180 {
-    text cmd="echo Startup: $STARTUP_TIME ms" update=0
+    text template="Startup: ${startup_time} ms"
 }
 ```
 

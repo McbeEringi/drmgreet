@@ -13,6 +13,7 @@ mod sessions;
 mod state;
 mod text;
 mod text_output;
+mod text_template;
 mod vt;
 
 use config::Settings;

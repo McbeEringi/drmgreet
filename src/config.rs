@@ -1,4 +1,4 @@
-use crate::Result;
+use crate::{text_template::Template, Result};
 use kdl::{KdlDocument, KdlNode, KdlValue};
 use std::{
     collections::HashSet,
@@ -97,26 +97,60 @@ impl Entry {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub(crate) struct TextSettings {
-    pub(crate) cmd: String,
-    pub(crate) update: u32,
+pub(crate) enum TextSettings {
+    Literal(String),
+    Template(Template),
+    Command { cmd: String, update: u32 },
 }
 
 impl TextSettings {
+    fn template(source: &str) -> Self {
+        Self::Template(Template::parse(source.into()).expect("valid built-in text template"))
+    }
+
     fn startup_time() -> Self {
-        Self {
-            cmd: "echo Startup: $STARTUP_TIME ms".into(),
-            update: 0,
+        Self::template("Startup: ${startup_time} ms")
+    }
+
+    fn parse(node: &KdlNode) -> Result<Self> {
+        if node.children().is_some() {
+            return Err(invalid(node, "text without child nodes"));
+        }
+        if let [entry] = node.entries() {
+            if entry.name().is_none() {
+                return Ok(Self::Literal(string(node, entry.value())?));
+            }
+        }
+
+        let mut cmd = None;
+        let mut template = None;
+        let mut update = None;
+        for (key, value) in properties(node)? {
+            match key {
+                "cmd" => cmd = Some(string(node, value)?),
+                "template" => template = Some(string(node, value)?),
+                "update" => update = Some(unsigned(node, value)?),
+                _ => return Err(format!("text: unknown property {key}").into()),
+            }
+        }
+        match (cmd, template, update) {
+            (Some(cmd), None, update) => Ok(Self::Command {
+                cmd,
+                update: update.unwrap_or(1),
+            }),
+            (None, Some(template), None) => Ok(Self::Template(Template::parse(template)?)),
+            (None, Some(_), Some(_)) => Err("text: update requires cmd".into()),
+            _ => Err(invalid(
+                node,
+                "exactly one string argument, template, or cmd",
+            )),
         }
     }
 }
 
 impl Default for TextSettings {
     fn default() -> Self {
-        Self {
-            cmd: r#"printf '%s\n' 'Welcome back!' "$(date '+%F %R')""#.into(),
-            update: 1,
-        }
+        Self::template("Welcome back!\n${date:%F %R}")
     }
 }
 
@@ -194,18 +228,7 @@ fn properties(node: &KdlNode) -> Result<Vec<(&str, &KdlValue)>> {
 impl Entry {
     fn parse(node: &KdlNode) -> Result<Self> {
         if node.name().value() == "text" {
-            if node.children().is_some() {
-                return Err(invalid(node, "text properties without child nodes"));
-            }
-            let mut settings = TextSettings::default();
-            for (key, value) in properties(node)? {
-                match key {
-                    "cmd" => settings.cmd = string(node, value)?,
-                    "update" => settings.update = unsigned(node, value)?,
-                    _ => return Err(format!("text: unknown property {key}").into()),
-                }
-            }
-            return Ok(Self::Text(settings));
+            return TextSettings::parse(node).map(Self::Text);
         }
         if args(node)?.next().is_some() {
             return Err(invalid(node, "no arguments"));
@@ -306,11 +329,18 @@ impl Settings {
             )?;
             for entry in panel.entry {
                 match entry {
-                    Entry::Text(text) => writeln!(
+                    Entry::Text(TextSettings::Literal(text)) => {
+                        writeln!(output, "    text {}", KdlValue::String(text))?
+                    }
+                    Entry::Text(TextSettings::Template(template)) => writeln!(
                         output,
-                        "    text cmd={} update={}",
-                        KdlValue::String(text.cmd),
-                        text.update
+                        "    text template={}",
+                        KdlValue::String(template.source)
+                    )?,
+                    Entry::Text(TextSettings::Command { cmd, update }) => writeln!(
+                        output,
+                        "    text cmd={} update={update}",
+                        KdlValue::String(cmd)
                     )?,
                     Entry::Session => writeln!(output, "    session")?,
                     Entry::User => writeln!(output, "    user")?,
@@ -433,7 +463,7 @@ mod tests {
     #[test]
     fn template_includes_optional_fields_and_keeps_other_defaults() -> Result<()> {
         let generated = Settings::default_config_kdl()?;
-        assert!(generated.contains("text cmd=\"echo Startup: $STARTUP_TIME ms\" update=0"));
+        assert!(generated.contains("text template=\"Startup: ${startup_time} ms\""));
         let mut template = Settings::parse(&generated)?;
         assert!(template.session_dirs.take().is_some());
         assert_eq!(template, Settings::default());
@@ -466,6 +496,34 @@ animation {
                 ..AnimationSettings::default()
             }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn text_selects_one_source_and_only_commands_take_update() -> Result<()> {
+        let parse = |source: &str| {
+            let document = source.parse::<KdlDocument>()?;
+            TextSettings::parse(&document.nodes()[0])
+        };
+        assert_eq!(
+            parse(r#"text "$HOME""#)?,
+            TextSettings::Literal("$HOME".into())
+        );
+        assert_eq!(
+            parse(r#"text cmd="hostname" update=0"#)?,
+            TextSettings::Command {
+                cmd: "hostname".into(),
+                update: 0
+            },
+        );
+        for invalid in [
+            r#"text "fixed" update=1"#,
+            r#"text template="${date:%F}" update=1"#,
+            r#"text template="${startup_time}" cmd="hostname""#,
+            r#"text template="${unknown}""#,
+        ] {
+            assert!(parse(invalid).is_err());
+        }
         Ok(())
     }
 

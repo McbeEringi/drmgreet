@@ -4,7 +4,7 @@ drmgreet renders directly to DRM/KMS on a Linux virtual console using OpenGL ES 
 
 The greeter displays the same form on each usable output of the selected DRM card, centered at each output’s resolution. It updates the outputs on DRM hotplug events and checks them again when its VT becomes active.
 
-The default bottom-left panel displays the startup time with `text cmd="echo Startup: $STARTUP_TIME ms" update=0`. Remove that entry to hide it.
+The default bottom-left panel displays the startup time with `text template="Startup: ${startup_time} ms"`. Remove that entry to hide it.
 
 ## Build
 
@@ -158,7 +158,11 @@ user = "greeter"
 | `default-session` | `hyprland`. Use the `.desktop` filename without its extension. |
 | `session-dirs` | A list of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
 
-Use a `panel` block for each panel and list its entries inside in display order. Configure `session`, `user`, and `password` exactly once each across all panels. You can add multiple `text` entries. Each command runs under `/bin/sh` as the greeter user and displays its multiline stdout as one entry. `update` is the refresh interval in seconds. It defaults to 1, and `0` runs the command once at startup.
+Use a `panel` block for each panel and list its entries inside in display order. Configure `session`, `user`, and `password` exactly once each across all panels. You can add multiple `text` entries.
+
+- `text "Welcome back!"` displays a literal string.
+- `text template="${date:%F %R}"` formats local time using libc's `strftime`. Date templates are evaluated on second boundaries, and the UI is redrawn only when the resulting string changes. `${startup_time}` is the time to the first DRM frame in milliseconds.
+- `text cmd="hostname" update=0` executes a shell command and displays its stdout. `update` is accepted only with `cmd`, in seconds. It defaults to 1, and `0` runs the command once.
 
 `position` accepts CSS-style values such as `center`, `left top`, `75% 25%`, or `right 12px bottom 8px`. Use `width` for the maximum entry width, `padding` for the space inside entries, `gap` for the space between entries, `radius` for entry corner radius, and `margin` for the space from the entries to the panel edge. Sizes are in pixels. Panels shrink on narrow outputs.
 
@@ -166,7 +170,7 @@ Use a `panel` block for each panel and list its entries inside in display order.
 display-padding 16
 
 panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
-    text cmd=#"printf '%s\n' 'Welcome back!' "$(date '+%F %R')""# update=1
+    text template="Welcome back!\n${date:%F %R}"
     session
     user
     password
@@ -174,7 +178,7 @@ panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
 }
 
 panel position="bottom left" width=180 {
-    text cmd="echo Startup: $STARTUP_TIME ms" update=0
+    text template="Startup: ${startup_time} ms"
 }
 ```
 
