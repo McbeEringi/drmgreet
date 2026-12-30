@@ -1,5 +1,5 @@
 use crate::{
-    config::Settings,
+    config::{AnimationSettings, Settings},
     display::Display,
     form::{Field, Form, Prompt},
     layout::field_rect,
@@ -37,8 +37,8 @@ pub(crate) struct Screen<'a> {
     clock_updated: Option<Instant>,
     started: Instant,
     startup: Option<String>,
-    focus: Option<PositionAnimation>,
-    alignment: HashMap<u16, [Option<FieldAlignment>; 3]>,
+    focus: Option<Animation>,
+    alignment: HashMap<u16, [Option<FieldAnimation>; 3]>,
 }
 
 impl Drop for Screen<'_> {
@@ -50,14 +50,14 @@ impl Drop for Screen<'_> {
 const ANIMATION_FRAME: Duration = Duration::from_millis(16);
 const INPUT_TIMEOUT: Duration = Duration::from_millis(50);
 
-struct PositionAnimation {
+struct Animation {
     from: f32,
     target: f32,
     started: Option<Instant>,
     duration: Duration,
 }
 
-impl PositionAnimation {
+impl Animation {
     fn new(target: f32, duration: Duration) -> Self {
         Self {
             from: target,
@@ -99,25 +99,57 @@ impl PositionAnimation {
     }
 }
 
-struct FieldAlignment {
+const PLACEHOLDER_BRIGHTNESS: f32 = 128.0;
+const VALUE_BRIGHTNESS: f32 = 255.0;
+
+struct FieldAnimation {
     placeholder: bool,
-    position: PositionAnimation,
+    position: Animation,
+    brightness: Animation,
 }
 
-impl FieldAlignment {
-    fn update(&mut self, placeholder: bool, origin: f32, now: Instant) -> f32 {
-        if self.placeholder && !placeholder {
-            self.position = PositionAnimation::new(origin, self.position.duration);
+impl FieldAnimation {
+    fn new(placeholder: bool, origin: f32, settings: &AnimationSettings) -> Self {
+        Self {
+            placeholder,
+            position: Animation::new(origin, Duration::from_millis(settings.alignment_ms.into())),
+            brightness: Animation::new(
+                if placeholder {
+                    PLACEHOLDER_BRIGHTNESS
+                } else {
+                    VALUE_BRIGHTNESS
+                },
+                Duration::from_millis(settings.placeholder_fade_ms.into()),
+            ),
+        }
+    }
+
+    fn update(&mut self, placeholder: bool, origin: f32, now: Instant) -> (f32, u8) {
+        if self.placeholder != placeholder {
+            self.position = Animation::new(origin, self.position.duration);
+            let from = if placeholder { 0.0 } else { VALUE_BRIGHTNESS };
+            self.brightness = Animation::new(from, self.brightness.duration);
         }
         self.placeholder = placeholder;
-        self.position.update(origin, now).0
+        let brightness = if placeholder {
+            PLACEHOLDER_BRIGHTNESS
+        } else {
+            VALUE_BRIGHTNESS
+        };
+        (
+            self.position.update(origin, now).0,
+            self.brightness.update(brightness, now).0.round() as u8,
+        )
+    }
+
+    fn running(&self) -> bool {
+        self.position.running() || self.brightness.running()
     }
 }
 
 struct AlignmentFrame<'a> {
-    fields: &'a mut [Option<FieldAlignment>; 3],
+    fields: &'a mut [Option<FieldAnimation>; 3],
     now: Instant,
-    duration: Duration,
 }
 
 fn line(out: &mut Canvas, text: &str, row: i32, height: u16, element: UiElement, brightness: u8) {
@@ -198,11 +230,7 @@ fn paint(
             continue;
         }
         let placeholder = value.is_empty();
-        let (text, brightness) = if placeholder {
-            (label, 128)
-        } else {
-            (value, 255)
-        };
+        let text = if placeholder { label } else { value };
         let element = match field {
             Field::Session => UiElement::Session,
             Field::User => UiElement::User,
@@ -216,11 +244,9 @@ fn paint(
             settings.field_width.get(),
         );
         let target = out.field_text_origin(&text, rect) as f32;
-        let animation = alignment.fields[field.row()].get_or_insert_with(|| FieldAlignment {
-            placeholder,
-            position: PositionAnimation::new(target, alignment.duration),
-        });
-        let origin = animation.update(placeholder, target, alignment.now);
+        let animation = alignment.fields[field.row()]
+            .get_or_insert_with(|| FieldAnimation::new(placeholder, target, &settings.animation));
+        let (origin, brightness) = animation.update(placeholder, target, alignment.now);
         out.field_text(
             origin.round() as i32,
             out.baseline(row),
@@ -317,15 +343,10 @@ impl<'a> Screen<'a> {
         let settings = self.settings;
         let preview = self.preview;
         let clock = &self.clock;
-        let duration = Duration::from_millis(settings.alignment_animation_ms.into());
         let mut present = |display: &mut Display, startup: Option<&str>, redraw_ui| {
             display.draw(focus, settings.field_width.get(), redraw_ui, |out| {
                 let fields = self.alignment.entry(out.width).or_default();
-                let mut alignment = AlignmentFrame {
-                    fields,
-                    now,
-                    duration,
-                };
+                let mut alignment = AlignmentFrame { fields, now };
                 paint(
                     out,
                     settings,
@@ -352,12 +373,12 @@ impl<'a> Screen<'a> {
         Ok(())
     }
 
-    fn aligning(&self) -> bool {
+    fn animating_fields(&self) -> bool {
         self.alignment
             .values()
             .flatten()
             .flatten()
-            .any(|field| field.position.running())
+            .any(FieldAnimation::running)
     }
 
     pub(crate) fn key(
@@ -405,22 +426,22 @@ impl<'a> Screen<'a> {
             }
             let frame_start = Instant::now();
             let target = form.focus.row() as f32;
-            let duration = Duration::from_millis(self.settings.focus_animation_ms.into());
+            let duration = Duration::from_millis(self.settings.animation.focus_ms.into());
             let animation = self
                 .focus
-                .get_or_insert_with(|| PositionAnimation::new(target, duration));
+                .get_or_insert_with(|| Animation::new(target, duration));
             let (focus, moving) = animation.update(target, frame_start);
             let focus_running = animation.running();
             let modeset = self.display.needs_modeset();
             if modeset || !self.display.has_outputs() {
                 self.alignment.clear();
             }
-            let redraw_ui = redraw || modeset || self.aligning();
+            let redraw_ui = redraw || modeset || self.animating_fields();
             if redraw_ui || moving {
                 self.draw(form, sessions, focus, redraw_ui, frame_start)?;
                 redraw = false;
             }
-            let timeout = if focus_running || self.aligning() {
+            let timeout = if focus_running || self.animating_fields() {
                 ANIMATION_FRAME
                     .saturating_sub(frame_start.elapsed())
                     .max(Duration::from_millis(1))
@@ -453,14 +474,14 @@ mod tests {
         let now = Instant::now();
         let duration = Duration::from_millis(140);
         let halfway = now + duration / 2;
-        let mut focus = PositionAnimation::new(1.0, duration);
+        let mut focus = Animation::new(1.0, duration);
         assert_eq!(focus.update(1.0, now), (1.0, false));
         assert_eq!(focus.update(2.0, now), (1.0, true));
         assert_eq!(focus.update(0.0, halfway), (1.5, true));
         assert_eq!(focus.update(0.0, halfway + duration / 2), (0.75, true));
         assert_eq!(focus.update(0.0, halfway + duration), (0.0, true));
         assert_eq!(focus.update(0.0, halfway + duration), (0.0, false));
-        let mut immediate = PositionAnimation::new(100.0, Duration::ZERO);
+        let mut immediate = Animation::new(100.0, Duration::ZERO);
         assert_eq!(immediate.update(50.0, now), (50.0, true));
         assert!(!immediate.running());
     }
@@ -468,18 +489,45 @@ mod tests {
     #[test]
     fn first_value_snaps_to_its_position_and_later_edits_animate() {
         let now = Instant::now();
-        let duration = Duration::from_millis(120);
-        let mut field = FieldAlignment {
-            placeholder: true,
-            position: PositionAnimation::new(100.0, duration),
+        let settings = AnimationSettings::default();
+        let halfway = now + Duration::from_millis(u64::from(settings.alignment_ms) / 2);
+        let mut field = FieldAnimation::new(true, 100.0, &settings);
+        assert_eq!(field.update(false, 120.0, now), (120.0, 255));
+        assert!(!field.running());
+        assert_eq!(field.update(false, 110.0, now), (120.0, 255));
+        assert_eq!(field.update(false, 110.0, halfway), (115.0, 255));
+        assert_eq!(field.update(true, 100.0, halfway), (100.0, 0));
+        assert_eq!(field.update(false, 125.0, halfway), (125.0, 255));
+        assert!(!field.running());
+    }
+
+    #[test]
+    fn placeholder_fades_at_its_final_position() {
+        let now = Instant::now();
+        let settings = AnimationSettings {
+            placeholder_fade_ms: 80,
+            ..AnimationSettings::default()
         };
-        assert_eq!(field.update(false, 120.0, now), 120.0);
-        assert!(!field.position.running());
-        assert_eq!(field.update(false, 110.0, now), 120.0);
-        assert_eq!(field.update(false, 110.0, now + duration / 2), 115.0);
-        assert_eq!(field.update(true, 100.0, now + duration / 2), 115.0);
-        assert_eq!(field.update(false, 125.0, now + duration / 2), 125.0);
-        assert!(!field.position.running());
+        let mut field = FieldAnimation::new(false, 110.0, &settings);
+        assert_eq!(field.update(true, 100.0, now), (100.0, 0));
+        assert!(field.running());
+        assert_eq!(
+            field.update(true, 100.0, now + Duration::from_millis(40)),
+            (100.0, 64)
+        );
+        assert_eq!(
+            field.update(true, 100.0, now + Duration::from_millis(80)),
+            (100.0, 128)
+        );
+        assert!(!field.running());
+
+        let disabled = AnimationSettings {
+            placeholder_fade_ms: 0,
+            ..settings
+        };
+        let mut field = FieldAnimation::new(false, 110.0, &disabled);
+        assert_eq!(field.update(true, 100.0, now), (100.0, 128));
+        assert!(!field.running());
     }
 
     #[test]
@@ -567,7 +615,6 @@ mod tests {
                 &mut AlignmentFrame {
                     fields: &mut Default::default(),
                     now: Instant::now(),
-                    duration: Duration::ZERO,
                 },
             );
             pixels.clone()

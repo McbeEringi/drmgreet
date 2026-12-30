@@ -143,14 +143,23 @@ user = "greeter"
 | TOML key | Default and behavior |
 | --- | --- |
 | `field_width` | Maximum input field width in pixels. Defaults to `320`. Fields shrink on narrow outputs. |
-| `focus_animation_ms` | Focus panel animation duration. Defaults to `140` ms. Use `0` for immediate movement. |
-| `alignment_animation_ms` | Text alignment animation duration. Defaults to `120` ms. Use `0` for immediate alignment. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
 | `greeting` | `Welcome back!` |
 | `show_startup_time` | `false`. Set to `true` to show the time until the first DRM drawing request completes. |
 | `time_format` | `%F %R`. Use `%F %T` to include seconds. |
 | `default_session` | `hyprland`. Use the `.desktop` filename without its extension. |
 | `session_dirs` | An array of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
+
+Animation durations are set in milliseconds. Use `0` to disable an individual animation.
+
+```toml
+[animation]
+focus_ms = 140
+alignment_ms = 120
+placeholder_fade_ms = 120
+```
+
+The first two keys control the focus panel and text alignment. `placeholder_fade_ms` controls the dimmed label's fade-in when an input is cleared. Existing top-level `focus_animation_ms` and `alignment_animation_ms` are accepted when their replacements are omitted.
 
 `make main.frag` exports the built-in UI shader using `--print-default-shader`. The install target places it at `/usr/share/drmgreet/main.frag`. Copy it to customize the UI.
 
@@ -186,7 +195,7 @@ Use `make aur-files` to generate the files without publishing. The default outpu
 
 ## Controls
 
-Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered within fields up to 320 pixels wide by default. Set `field_width` to change the maximum. A rounded highlight moves to the focused field over 140 ms by default. The field accepts input as soon as focus changes. The first entered value replaces the placeholder immediately. Subsequent edits animate the text alignment. Long values scroll so their end remains visible.
+Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered within fields up to 320 pixels wide by default. Set `field_width` to change the maximum. A rounded highlight moves to the focused field over 140 ms by default. The field accepts input as soon as focus changes. The first entered value replaces the placeholder immediately. Subsequent edits animate the text alignment. Clearing the field fades its placeholder in at its final position. Long values scroll so their end remains visible.
 
 - Use Up, Down, Tab, or Shift-Tab to move between fields. Ctrl-S jumps to the session field.
 - In the session and user fields, use Left and Right to cycle through the options. Press Enter to advance to the next field. You can also type the username directly.

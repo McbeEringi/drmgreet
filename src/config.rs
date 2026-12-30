@@ -14,9 +14,8 @@ pub(crate) struct Settings {
     pub(crate) default_session: String,
     pub(crate) font: String,
     pub(crate) field_width: NonZeroU16,
-    pub(crate) focus_animation_ms: u32,
-    pub(crate) alignment_animation_ms: u32,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
+    pub(crate) animation: AnimationSettings,
 }
 
 impl Default for Settings {
@@ -28,9 +27,27 @@ impl Default for Settings {
             default_session: "hyprland".into(),
             font: "monospace".into(),
             field_width: NonZeroU16::new(320).unwrap(),
-            focus_animation_ms: 140,
-            alignment_animation_ms: 120,
             session_dirs: None,
+            animation: AnimationSettings::default(),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct AnimationSettings {
+    pub(crate) focus_ms: u32,
+    pub(crate) alignment_ms: u32,
+    pub(crate) placeholder_fade_ms: u32,
+}
+
+impl Default for AnimationSettings {
+    fn default() -> Self {
+        Self {
+            focus_ms: 140,
+            alignment_ms: 120,
+            placeholder_fade_ms: 120,
         }
     }
 }
@@ -53,6 +70,19 @@ impl Settings {
         // Older configurations may still contain these unused settings.
         for key in ["drm_device", "shader_path", "shader_pass", "state"] {
             table.remove(key);
+        }
+        for (old, new) in [
+            ("focus_animation_ms", "focus_ms"),
+            ("alignment_animation_ms", "alignment_ms"),
+        ] {
+            if let Some(value) = table.remove(old) {
+                let animation = table
+                    .entry("animation")
+                    .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+                if let Some(animation) = animation.as_table_mut() {
+                    animation.entry(new).or_insert(value);
+                }
+            }
         }
         table.try_into()
     }
@@ -88,6 +118,23 @@ mod tests {
         )?;
         assert_eq!(settings, Settings::default());
         assert!(Settings::parse("unknown_key = true").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn animation_table_overrides_legacy_values() -> Result<()> {
+        let settings = Settings::parse(
+            "focus_animation_ms = 180\nalignment_animation_ms = 240\n[animation]\nfocus_ms = 0\nplaceholder_fade_ms = 75",
+        )?;
+        assert_eq!(
+            settings.animation,
+            AnimationSettings {
+                focus_ms: 0,
+                alignment_ms: 240,
+                placeholder_fade_ms: 75
+            },
+        );
+        assert!(Settings::parse("[animation]\nplaceholder_fade_ms = -1").is_err());
         Ok(())
     }
 
