@@ -113,8 +113,11 @@ fn login_with_keys(
         },
         session: preferred(&state.last_user),
         session_picked: false,
+        session_slide: Default::default(),
         user: state.last_user.clone(),
         user_edit: None,
+        user_typed: false,
+        user_slide: Default::default(),
         answer: String::new(),
         prompt: None,
         notice: String::new(),
@@ -202,8 +205,9 @@ fn login_with_keys(
             if let Some(draft) = form.user_edit.take() {
                 let old_user = form.user.clone();
                 form.change_user(draft.trim().into(), &mut send)?;
+                form.user_typed = true;
                 if form.user != old_user && !form.session_picked {
-                    form.session = preferred(&form.user);
+                    form.select_session(preferred(&form.user), false);
                 }
             }
             form.focus = target;
@@ -212,16 +216,22 @@ fn login_with_keys(
 
         match (form.focus, key.code) {
             (Field::Session, KeyCode::Left | KeyCode::Right) => {
-                form.session = cycle(form.session, sessions.len(), key.code == KeyCode::Right);
+                let left = key.code == KeyCode::Left;
+                form.select_session(cycle(form.session, sessions.len(), !left), left);
                 form.session_picked = true;
             }
             (Field::User, KeyCode::Left | KeyCode::Right) => {
-                form.user_edit = None;
+                let left = key.code == KeyCode::Left;
+                let was_editing = form.user_edit.take().is_some();
                 let index = accounts.iter().position(|user| user == &form.user);
-                if let Some(index) = cycle(index, accounts.len(), key.code == KeyCode::Right) {
+                if let Some(index) = cycle(index, accounts.len(), !left) {
+                    if was_editing || form.user_typed || form.user != accounts[index] {
+                        form.user_slide.advance(left);
+                    }
                     form.change_user(accounts[index].clone(), &mut send)?;
+                    form.user_typed = false;
                     if !form.session_picked {
-                        form.session = preferred(&form.user);
+                        form.select_session(preferred(&form.user), left);
                     }
                 }
             }

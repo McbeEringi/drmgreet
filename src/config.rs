@@ -39,6 +39,7 @@ impl Default for Settings {
 pub(crate) struct AnimationSettings {
     pub(crate) focus_ms: u32,
     pub(crate) alignment_ms: u32,
+    pub(crate) selection_ms: u32,
     pub(crate) placeholder_fade_ms: u32,
 }
 
@@ -47,6 +48,7 @@ impl Default for AnimationSettings {
         Self {
             focus_ms: 140,
             alignment_ms: 120,
+            selection_ms: 120,
             placeholder_fade_ms: 120,
         }
     }
@@ -131,7 +133,8 @@ mod tests {
             AnimationSettings {
                 focus_ms: 0,
                 alignment_ms: 240,
-                placeholder_fade_ms: 75
+                placeholder_fade_ms: 75,
+                ..AnimationSettings::default()
             },
         );
         assert!(Settings::parse("[animation]\nplaceholder_fade_ms = -1").is_err());

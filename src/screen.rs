@@ -1,10 +1,10 @@
 use crate::{
     config::{AnimationSettings, Settings},
     display::Display,
-    form::{Field, Form, Prompt},
+    form::{Field, Form, Prompt, SelectionSlide},
     layout::field_rect,
     sessions::Session,
-    text::{Canvas, UiElement},
+    text::{Canvas, UiElement, CELL_WIDTH},
     Result,
 };
 use crossterm::{
@@ -102,43 +102,83 @@ impl Animation {
 const PLACEHOLDER_BRIGHTNESS: f32 = 128.0;
 const VALUE_BRIGHTNESS: f32 = 255.0;
 
+#[derive(Clone, Copy, PartialEq)]
+enum FieldContent {
+    Placeholder,
+    Choice(SelectionSlide),
+    Input,
+}
+
+impl FieldContent {
+    fn brightness(self) -> f32 {
+        if self == Self::Placeholder {
+            PLACEHOLDER_BRIGHTNESS
+        } else {
+            VALUE_BRIGHTNESS
+        }
+    }
+}
+
 struct FieldAnimation {
-    placeholder: bool,
+    content: FieldContent,
     position: Animation,
     brightness: Animation,
 }
 
 impl FieldAnimation {
-    fn new(placeholder: bool, origin: f32, settings: &AnimationSettings) -> Self {
+    fn new(content: FieldContent, origin: f32, settings: &AnimationSettings) -> Self {
         Self {
-            placeholder,
+            content,
             position: Animation::new(origin, Duration::from_millis(settings.alignment_ms.into())),
             brightness: Animation::new(
-                if placeholder {
-                    PLACEHOLDER_BRIGHTNESS
-                } else {
-                    VALUE_BRIGHTNESS
-                },
+                content.brightness(),
                 Duration::from_millis(settings.placeholder_fade_ms.into()),
             ),
         }
     }
 
-    fn update(&mut self, placeholder: bool, origin: f32, now: Instant) -> (f32, u8) {
-        if self.placeholder != placeholder {
-            self.position = Animation::new(origin, self.position.duration);
-            let from = if placeholder { 0.0 } else { VALUE_BRIGHTNESS };
-            self.brightness = Animation::new(from, self.brightness.duration);
+    fn update(
+        &mut self,
+        content: FieldContent,
+        origin: f32,
+        now: Instant,
+        settings: &AnimationSettings,
+    ) -> (f32, u8) {
+        if self.content != content {
+            let (from, duration) = match content {
+                FieldContent::Placeholder => (origin, 0),
+                FieldContent::Choice(slide) => {
+                    let offset = if slide.left {
+                        -(CELL_WIDTH as f32)
+                    } else {
+                        CELL_WIDTH as f32
+                    };
+                    (origin + offset, settings.selection_ms)
+                }
+                FieldContent::Input => {
+                    let from = if self.content == FieldContent::Placeholder {
+                        origin
+                    } else {
+                        self.position.position(now)
+                    };
+                    (from, settings.alignment_ms)
+                }
+            };
+            self.position = Animation::new(from, Duration::from_millis(duration.into()));
+            let brightness = if content == FieldContent::Placeholder {
+                0.0
+            } else {
+                VALUE_BRIGHTNESS
+            };
+            self.brightness = Animation::new(
+                brightness,
+                Duration::from_millis(settings.placeholder_fade_ms.into()),
+            );
+            self.content = content;
         }
-        self.placeholder = placeholder;
-        let brightness = if placeholder {
-            PLACEHOLDER_BRIGHTNESS
-        } else {
-            VALUE_BRIGHTNESS
-        };
         (
             self.position.update(origin, now).0,
-            self.brightness.update(brightness, now).0.round() as u8,
+            self.brightness.update(content.brightness(), now).0.round() as u8,
         )
     }
 
@@ -229,8 +269,22 @@ fn paint(
         if !(0..i32::from(height)).contains(&row) {
             continue;
         }
-        let placeholder = value.is_empty();
-        let text = if placeholder { label } else { value };
+        let content = if value.is_empty() {
+            FieldContent::Placeholder
+        } else {
+            match field {
+                Field::Session => FieldContent::Choice(form.session_slide),
+                Field::User if form.user_edit.is_none() && !form.user_typed => {
+                    FieldContent::Choice(form.user_slide)
+                }
+                Field::User | Field::Password => FieldContent::Input,
+            }
+        };
+        let text = if content == FieldContent::Placeholder {
+            label
+        } else {
+            value
+        };
         let element = match field {
             Field::Session => UiElement::Session,
             Field::User => UiElement::User,
@@ -245,8 +299,9 @@ fn paint(
         );
         let target = out.field_text_origin(&text, rect) as f32;
         let animation = alignment.fields[field.row()]
-            .get_or_insert_with(|| FieldAnimation::new(placeholder, target, &settings.animation));
-        let (origin, brightness) = animation.update(placeholder, target, alignment.now);
+            .get_or_insert_with(|| FieldAnimation::new(content, target, &settings.animation));
+        let (origin, brightness) =
+            animation.update(content, target, alignment.now, &settings.animation);
         out.field_text(
             origin.round() as i32,
             out.baseline(row),
@@ -488,35 +543,52 @@ mod tests {
 
     #[test]
     fn first_value_snaps_to_its_position_and_later_edits_animate() {
+        use FieldContent::{Input, Placeholder};
+
         let now = Instant::now();
         let settings = AnimationSettings::default();
         let halfway = now + Duration::from_millis(u64::from(settings.alignment_ms) / 2);
-        let mut field = FieldAnimation::new(true, 100.0, &settings);
-        assert_eq!(field.update(false, 120.0, now), (120.0, 255));
+        let mut field = FieldAnimation::new(Placeholder, 100.0, &settings);
+        assert_eq!(field.update(Input, 120.0, now, &settings), (120.0, 255));
         assert!(!field.running());
-        assert_eq!(field.update(false, 110.0, now), (120.0, 255));
-        assert_eq!(field.update(false, 110.0, halfway), (115.0, 255));
-        assert_eq!(field.update(true, 100.0, halfway), (100.0, 0));
-        assert_eq!(field.update(false, 125.0, halfway), (125.0, 255));
+        assert_eq!(field.update(Input, 110.0, now, &settings), (120.0, 255));
+        assert_eq!(field.update(Input, 110.0, halfway, &settings), (115.0, 255));
+        assert_eq!(
+            field.update(Placeholder, 100.0, halfway, &settings),
+            (100.0, 0)
+        );
+        assert_eq!(field.update(Input, 125.0, halfway, &settings), (125.0, 255));
         assert!(!field.running());
     }
 
     #[test]
     fn placeholder_fades_at_its_final_position() {
+        use FieldContent::{Input, Placeholder};
+
         let now = Instant::now();
         let settings = AnimationSettings {
             placeholder_fade_ms: 80,
             ..AnimationSettings::default()
         };
-        let mut field = FieldAnimation::new(false, 110.0, &settings);
-        assert_eq!(field.update(true, 100.0, now), (100.0, 0));
+        let mut field = FieldAnimation::new(Input, 110.0, &settings);
+        assert_eq!(field.update(Placeholder, 100.0, now, &settings), (100.0, 0));
         assert!(field.running());
         assert_eq!(
-            field.update(true, 100.0, now + Duration::from_millis(40)),
+            field.update(
+                Placeholder,
+                100.0,
+                now + Duration::from_millis(40),
+                &settings
+            ),
             (100.0, 64)
         );
         assert_eq!(
-            field.update(true, 100.0, now + Duration::from_millis(80)),
+            field.update(
+                Placeholder,
+                100.0,
+                now + Duration::from_millis(80),
+                &settings
+            ),
             (100.0, 128)
         );
         assert!(!field.running());
@@ -525,8 +597,60 @@ mod tests {
             placeholder_fade_ms: 0,
             ..settings
         };
-        let mut field = FieldAnimation::new(false, 110.0, &disabled);
-        assert_eq!(field.update(true, 100.0, now), (100.0, 128));
+        let mut field = FieldAnimation::new(Input, 110.0, &disabled);
+        assert_eq!(
+            field.update(Placeholder, 100.0, now, &disabled),
+            (100.0, 128)
+        );
+        assert!(!field.running());
+    }
+
+    #[test]
+    fn choices_slide_from_each_side_without_fading() {
+        use FieldContent::{Choice, Input, Placeholder};
+
+        let now = Instant::now();
+        let settings = AnimationSettings {
+            selection_ms: 80,
+            ..AnimationSettings::default()
+        };
+        let mut slide = SelectionSlide::default();
+        let mut field = FieldAnimation::new(Placeholder, 100.0, &settings);
+        slide.advance(false);
+        assert_eq!(
+            field.update(Choice(slide), 120.0, now, &settings),
+            (131.0, 255)
+        );
+        let halfway = now + Duration::from_millis(40);
+        assert_eq!(
+            field.update(Choice(slide), 120.0, halfway, &settings),
+            (125.5, 255)
+        );
+        slide.advance(true);
+        assert_eq!(
+            field.update(Choice(slide), 120.0, halfway, &settings),
+            (109.0, 255)
+        );
+        assert_eq!(field.update(Input, 125.0, halfway, &settings), (109.0, 255));
+        assert_eq!(
+            field.update(
+                Input,
+                125.0,
+                halfway + Duration::from_millis(120),
+                &settings
+            ),
+            (125.0, 255)
+        );
+
+        let disabled = AnimationSettings {
+            selection_ms: 0,
+            ..settings
+        };
+        let mut field = FieldAnimation::new(Input, 130.0, &disabled);
+        assert_eq!(
+            field.update(Choice(slide), 120.0, now, &disabled),
+            (120.0, 255)
+        );
         assert!(!field.running());
     }
 
@@ -587,8 +711,11 @@ mod tests {
             focus: Field::Password,
             session: Some(0),
             session_picked: false,
+            session_slide: Default::default(),
             user: String::new(),
             user_edit: None,
+            user_typed: false,
+            user_slide: Default::default(),
             answer: "test".into(),
             prompt: None,
             notice: String::new(),

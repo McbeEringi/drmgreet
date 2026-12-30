@@ -156,10 +156,11 @@ Animation durations are set in milliseconds. Use `0` to disable an individual an
 [animation]
 focus_ms = 140
 alignment_ms = 120
+selection_ms = 120
 placeholder_fade_ms = 120
 ```
 
-The first two keys control the focus panel and text alignment. `placeholder_fade_ms` controls the dimmed label's fade-in when an input is cleared. Existing top-level `focus_animation_ms` and `alignment_animation_ms` are accepted when their replacements are omitted.
+`focus_ms` controls the focus panel, `alignment_ms` controls typed text alignment, and `selection_ms` controls the slide for selected options. `placeholder_fade_ms` controls the dimmed label's fade-in when an input is cleared. Existing top-level `focus_animation_ms` and `alignment_animation_ms` are accepted when their replacements are omitted.
 
 `make main.frag` exports the built-in UI shader using `--print-default-shader`. The install target places it at `/usr/share/drmgreet/main.frag`. Copy it to customize the UI.
 
@@ -198,7 +199,7 @@ Use `make aur-files` to generate the files without publishing. The default outpu
 Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered within fields up to 320 pixels wide by default. Set `field_width` to change the maximum. A rounded highlight moves to the focused field over 140 ms by default. The field accepts input as soon as focus changes. The first entered value replaces the placeholder immediately. Subsequent edits animate the text alignment. Clearing the field fades its placeholder in at its final position. Long values scroll so their end remains visible.
 
 - Use Up, Down, Tab, or Shift-Tab to move between fields. Ctrl-S jumps to the session field.
-- In the session and user fields, use Left and Right to cycle through the options. Press Enter to advance to the next field. You can also type the username directly.
+- In the session and user fields, use Left and Right to cycle through the options. The new option slides in from one character cell on the side of the arrow you pressed. Press Enter to advance to the next field. You can also type the username directly.
 - You can start typing a masked password before selecting a user. With the user and session selected, press Enter in the password field to start authentication. Moving focus and typing alone never start a login attempt. If login fails, press Enter to try again. Press Esc to return to the user field or Ctrl-C to exit.
 
 drmgreet uses the Linux VT keymap for input and releases or reacquires DRM master when switching VTs. Verify physical display output and the handoff to Hyprland on a machine with an accessible DRM device.

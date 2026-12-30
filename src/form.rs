@@ -31,12 +31,28 @@ pub(crate) enum Prompt {
     Notice,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct SelectionSlide {
+    revision: u64,
+    pub(crate) left: bool,
+}
+
+impl SelectionSlide {
+    pub(crate) fn advance(&mut self, left: bool) {
+        self.revision = self.revision.wrapping_add(1);
+        self.left = left;
+    }
+}
+
 pub(crate) struct Form {
     pub(crate) focus: Field,
     pub(crate) session: Option<usize>,
     pub(crate) session_picked: bool,
+    pub(crate) session_slide: SelectionSlide,
     pub(crate) user: String,
     pub(crate) user_edit: Option<String>,
+    pub(crate) user_typed: bool,
+    pub(crate) user_slide: SelectionSlide,
     pub(crate) answer: String,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) notice: String,
@@ -44,6 +60,13 @@ pub(crate) struct Form {
 }
 
 impl Form {
+    pub(crate) fn select_session(&mut self, session: Option<usize>, left: bool) {
+        if self.session != session {
+            self.session = session;
+            self.session_slide.advance(left);
+        }
+    }
+
     pub(crate) fn change_user(
         &mut self,
         user: String,
