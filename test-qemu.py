@@ -95,10 +95,9 @@ def timezone_file():
     return path
 
 
-def prepare_config(work):
+def prepare_config(work, config, shader):
     pattern = "monospace"
-    shader = None
-    if config := os.environ.get("GREETER_QEMU_CONFIG"):
+    if config is not None:
         guest_config = work / "config.toml"
         shutil.copyfile(config, guest_config)
         with guest_config.open("rb") as file:
@@ -106,9 +105,10 @@ def prepare_config(work):
         pattern = settings.get("font", pattern)
         if not isinstance(pattern, str):
             raise ValueError("font must be a TOML string")
-        source = Path(config).with_name("main.frag")
-        if source.is_file() and os.access(source, os.R_OK):
-            shader = source
+        if shader is None:
+            source = config.with_name("main.frag")
+            if source.is_file() and os.access(source, os.R_OK):
+                shader = source
 
     return pattern, shader
 
@@ -213,8 +213,8 @@ def add_mesa(guest):
         add_binary(guest, path)
 
 
-def populate_guest(work, guest, binary, renderer, version, busybox, localtime):
-    pattern, shader = prepare_config(work)
+def populate_guest(work, guest, binary, renderer, version, busybox, localtime, config, shader):
+    pattern, shader = prepare_config(work, config, shader)
     prepare_fonts(work, pattern)
     for relative in ("proc", "sys", "dev", "var/cache/fontconfig", os.getcwd().lstrip("/")):
         (guest / relative).mkdir(parents=True, exist_ok=True)
@@ -250,7 +250,7 @@ def populate_guest(work, guest, binary, renderer, version, busybox, localtime):
     (guest / "drmgreet-init").chmod(0o755)
 
 
-def build_image(root, output, renderer, kernel_version, busybox, localtime):
+def build_image(root, output, renderer, kernel_version, busybox, localtime, config, shader):
     cargo_target = output / "cargo"
     features = ["--no-default-features"]
     if renderer == "gles":
@@ -267,7 +267,7 @@ def build_image(root, output, renderer, kernel_version, busybox, localtime):
         work = Path(directory)
         guest = work / "root"
         populate_guest(work, guest, cargo_target / "release/drmgreet",
-                       renderer, kernel_version, busybox, localtime)
+                       renderer, kernel_version, busybox, localtime, config, shader)
         names = b"".join(os.fsencode(path.relative_to(guest)) + b"\0"
                          for path in sorted(guest.rglob("*")))
         archive = work / "initramfs.cpio"
@@ -296,7 +296,15 @@ def main():
   GREETER_QEMU_AUTH_DELAY_MS  Simulated password verification delay (default: 1000).""",
     )
     parser.add_argument("--build-only", action="store_true", help="generate the initramfs without launching QEMU")
+    parser.add_argument("--config", type=Path, help="TOML file to install as /etc/drmgreet/config.toml")
+    parser.add_argument("--shader", type=Path, help="fragment shader to install as /etc/drmgreet/main.frag for GLES")
     args = parser.parse_args()
+    config = args.config
+    if config is None and (value := os.environ.get("GREETER_QEMU_CONFIG")):
+        config = Path(value)
+    for option, path in (("config", config), ("shader", args.shader)):
+        if path is not None and (not path.is_file() or not os.access(path, os.R_OK)):
+            parser.error(f"{option} file not readable: {path}")
 
     host = os.uname()
     if host.machine != "x86_64":
@@ -335,7 +343,8 @@ def main():
         device, video_arg = video_options()
 
     root = Path(__file__).resolve().parent
-    image = build_image(root, root / "target/qemu", renderer, kernel_version, busybox, timezone_file())
+    image = build_image(root, root / "target/qemu", renderer, kernel_version,
+                        busybox, timezone_file(), config, args.shader)
     print(f"QEMU initramfs: {image}", flush=True)
     if not args.build_only:
         memory = "1024" if renderer == "gles" else "512"

@@ -20,8 +20,8 @@ build: $(BINARY)
 $(BINARY): Cargo.toml Cargo.lock $(wildcard src/*.rs src/*.frag)
 	$(CARGO) build --locked --release --target-dir target
 
-test-qemu:
-	./test-qemu.py $(QEMU_ARGS)
+test-qemu: config.toml main.frag
+	./test-qemu.py $(if $(GREETER_QEMU_CONFIG),,--config config.toml --shader main.frag) $(QEMU_ARGS)
 
 config.toml: $(BINARY) Makefile
 	@config=$$("$(BINARY)" --print-default-config) && { \

@@ -60,11 +60,10 @@ make test-qemu GREETER_QEMU_AUTH_DELAY_MS=1500
 
 QEMU で設定を試すには、TOML ファイルをゲストに渡します。TOML と同じディレクトリに `main.frag` があれば、GLES のゲストにも同梱します。
 
+`make test-qemu` は既定で生成した `config.toml` と `main.frag` をゲストに渡します。`--config` と `--shader` でそれぞれ別のファイルを指定できます。シェーダーは GLES モードで使われます。
+
 ```sh
-make config.toml
-cp config.toml preview.toml
-# preview.toml を編集
-make test-qemu GREETER_QEMU_CONFIG=preview.toml
+make test-qemu QEMU_ARGS='--config preview.toml --shader shaders/preview.frag'
 ```
 
 デモのセッション ID は `hyprland` と `sway` です。

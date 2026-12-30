@@ -60,11 +60,10 @@ make test-qemu GREETER_QEMU_AUTH_DELAY_MS=1500
 
 To try a configuration in QEMU, pass a TOML file to the guest. If `main.frag` is beside the TOML file, the GLES guest receives it too.
 
+By default, `make test-qemu` passes the generated `config.toml` and `main.frag` to the guest. Use `--config` and `--shader` to select other files independently. The shader is used in GLES mode.
+
 ```sh
-make config.toml
-cp config.toml preview.toml
-# Edit preview.toml
-make test-qemu GREETER_QEMU_CONFIG=preview.toml
+make test-qemu QEMU_ARGS='--config preview.toml --shader shaders/preview.frag'
 ```
 
 The demo session IDs are `hyprland` and `sway`.
