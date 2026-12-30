@@ -181,7 +181,7 @@ panel position="bottom left" width=180 {
     text template="Startup: ${startup_time} ms"
 }
 
-panel position="bottom right" align=left {
+panel position="top left" align=left {
     text template="${log}"
 }
 ```

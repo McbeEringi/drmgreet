@@ -46,7 +46,7 @@ impl Default for Settings {
                     ..PanelSettings::default()
                 },
                 PanelSettings {
-                    position: "bottom right".into(),
+                    position: "top left".into(),
                     align: Align::Left,
                     entry: vec![Entry::Text(TextSettings::template("${log}"))],
                     ..PanelSettings::default()
