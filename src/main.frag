@@ -24,12 +24,11 @@ float rounded_rect(vec2 pixel, vec4 rect, float radius) {
     return 1. - smoothstep(-.5, .5, distance);
 }
 
-vec3 cover(vec2 pixel) {
+vec4 cover(vec2 pixel) {
     if (image_resolution.x <= 0.) return vec3(0);
     vec2 scale = resolution / image_resolution;
     vec2 extent = image_resolution * max(scale.x, scale.y);
-    vec4 texel = texture(image, (pixel - resolution * .5) / extent + .5);
-    return texel.rgb * texel.a;
+    return texture(image, (pixel - resolution * .5) / extent + .5);
 }
 
 void main() {
@@ -41,7 +40,8 @@ void main() {
     vec3 diffuse = vec3(0);
 
     // background
-    diffuse = cover(pixel);
+    vec4 img = cover(pixel);
+    diffuse = mix(diffuse, img.rgb, img.a);
     // diffuse = vec3(pixel/resolution, sin(time)*.5+.5);
 
     // panel
