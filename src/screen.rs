@@ -353,10 +353,12 @@ impl<'a> Screen<'a> {
     ) -> Result<()> {
         let settings = self.settings;
         let text = &self.text;
+        let time = now.duration_since(self.started).as_secs_f32();
         let mut present = |display: &mut Display, startup: Option<&str>, redraw_ui| {
             display.draw(
                 focus,
                 redraw_ui,
+                time,
                 |size| {
                     Layout::new(
                         size,
@@ -452,18 +454,22 @@ impl<'a> Screen<'a> {
                 self.alignment.clear();
             }
             let redraw_ui = redraw || modeset || self.animating_fields();
-            if redraw_ui || moving {
+            let shader_animated = self.display.uses_shader_time();
+            if redraw_ui || moving || shader_animated {
                 self.draw(form, sessions, focus, redraw_ui, frame_start)?;
                 redraw = false;
             }
-            let timeout =
-                if focus_running || self.animating_fields() || self.notice.animation.running() {
-                    ANIMATION_FRAME
-                        .saturating_sub(frame_start.elapsed())
-                        .max(Duration::from_millis(1))
-                } else {
-                    INPUT_TIMEOUT
-                };
+            let timeout = if shader_animated
+                || focus_running
+                || self.animating_fields()
+                || self.notice.animation.running()
+            {
+                ANIMATION_FRAME
+                    .saturating_sub(frame_start.elapsed())
+                    .max(Duration::from_millis(1))
+            } else {
+                INPUT_TIMEOUT
+            };
             if event::poll(timeout)? {
                 match event::read()? {
                     Event::Key(key)

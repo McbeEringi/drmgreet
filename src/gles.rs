@@ -168,12 +168,18 @@ impl Renderer {
         Ok(())
     }
 
+    pub(crate) fn uses_time(&self) -> bool {
+        self.painter.time.is_some()
+    }
+
     pub(crate) fn swap(
         &mut self,
         focus_rect: [f32; 4],
         focus_radius: f32,
+        time: f32,
     ) -> io::Result<BufferObject<()>> {
-        self.painter.finish(self.current, focus_rect, focus_radius);
+        self.painter
+            .finish(self.current, focus_rect, focus_radius, time);
         egl::API
             .swap_buffers(self.egl.display, self.egl.windows[self.current])
             .map_err(io::Error::other)?;
@@ -252,6 +258,26 @@ fn compile_program(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<g
     }
 }
 
+fn active_uniform_location(
+    gl: &glow::Context,
+    program: glow::Program,
+    name: &str,
+    uniform_type: u32,
+) -> Option<glow::UniformLocation> {
+    // SAFETY: The program belongs to the OpenGL context current on this thread.
+    unsafe {
+        (0..gl.get_active_uniforms(program))
+            .any(|index| {
+                gl.get_active_uniform(program, index)
+                    .is_some_and(|uniform| {
+                        uniform.name == name && uniform.utype == uniform_type && uniform.size == 1
+                    })
+            })
+            .then(|| gl.get_uniform_location(program, name))
+            .flatten()
+    }
+}
+
 fn composite_program(gl: &glow::Context, shader: Option<&Path>) -> Result<glow::Program> {
     if let Some(path) = shader {
         let custom = (|| -> Result<Option<glow::Program>> {
@@ -261,18 +287,9 @@ fn composite_program(gl: &glow::Context, shader: Option<&Path>) -> Result<glow::
                 Err(error) => return Err(error.into()),
             };
             let program = compile_program(gl, COMPOSITE_VERTEX, &source)?;
-            // SAFETY: The newly linked program belongs to the current context.
-            unsafe {
-                let has_ui_sampler = (0..gl.get_active_uniforms(program)).any(|index| {
-                    gl.get_active_uniform(program, index)
-                        .is_some_and(|uniform| {
-                            uniform.name == "ui_texture" && uniform.utype == glow::SAMPLER_2D
-                        })
-                });
-                if !has_ui_sampler {
-                    gl.delete_program(program);
-                    return Err("expected an active sampler2D uniform named ui_texture".into());
-                }
+            if active_uniform_location(gl, program, "ui_texture", glow::SAMPLER_2D).is_none() {
+                unsafe { gl.delete_program(program) };
+                return Err("expected an active sampler2D uniform named ui_texture".into());
             }
             Ok(Some(program))
         })();
@@ -336,6 +353,7 @@ pub(crate) struct Painter {
     resolution: Option<glow::UniformLocation>,
     focus_rect: Option<glow::UniformLocation>,
     focus_radius: Option<glow::UniformLocation>,
+    time: Option<glow::UniformLocation>,
     atlas: glow::Texture,
     targets: Vec<UiTarget>,
     vao: glow::VertexArray,
@@ -356,6 +374,7 @@ impl Painter {
             let resolution = gl.get_uniform_location(composite, "resolution");
             let focus_rect = gl.get_uniform_location(composite, "focus_rect");
             let focus_radius = gl.get_uniform_location(composite, "focus_radius");
+            let time = active_uniform_location(&gl, composite, "time", glow::FLOAT);
             let atlas = gl.create_texture()?;
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(atlas));
@@ -388,6 +407,7 @@ impl Painter {
                 resolution,
                 focus_rect,
                 focus_radius,
+                time,
                 atlas,
                 targets,
                 vao,
@@ -547,7 +567,7 @@ impl Painter {
         self.vertices.clear();
     }
 
-    fn finish(&mut self, index: usize, focus_rect: [f32; 4], focus_radius: f32) {
+    fn finish(&mut self, index: usize, focus_rect: [f32; 4], focus_radius: f32, time: f32) {
         self.flush();
         let target = &self.targets[index];
         let bottom_left = |[x, top, width, height]: [f32; 4]| {
@@ -571,6 +591,9 @@ impl Painter {
                 .uniform_4_f32_slice(self.focus_rect.as_ref(), &bottom_left(focus_rect));
             self.gl
                 .uniform_1_f32(self.focus_radius.as_ref(), focus_radius);
+            if let Some(location) = &self.time {
+                self.gl.uniform_1_f32(Some(location), time);
+            }
             self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             // The legacy KMS page-flip path has no explicit input fence.
             self.gl.finish();
@@ -619,6 +642,10 @@ mod tests {
         )?;
         egl.windows.push(surface);
         let mut painter = Painter::new(egl.activate(config)?, &[(32, 32)], None)?;
+        assert!(
+            painter.time.is_none(),
+            "the built-in shader leaves time unused"
+        );
         painter.begin(0);
         painter.element_bounds(2..20, 3..11, 16);
         painter.element_bounds(4..10, 5..8, 17);
@@ -658,7 +685,7 @@ mod tests {
         assert_eq!(&mask[pixel(12, 5)..][..2], &[0, 33]);
         assert_eq!(&mask[pixel(17, 5)..][..2], &[255, 16]);
 
-        painter.finish(0, [0.0; 4], 6.0);
+        painter.finish(0, [0.0; 4], 6.0, 0.0);
         let rgba = read_frame(&painter);
         let red = |x, y| rgba[pixel(x, y)];
         assert_eq!(red(4, 5), 255);
@@ -669,15 +696,43 @@ mod tests {
         assert_eq!(red(17, 5), 18);
 
         // Recompose the same UI texture at another focus position without repainting it.
-        painter.finish(0, [1.0, 12.0, 25.0, 8.0], 6.0);
+        painter.finish(0, [1.0, 12.0, 25.0, 8.0], 6.0, 0.0);
         let frame = read_frame(&painter);
         assert_eq!(frame[pixel(10, 15)], 36);
         assert_eq!(frame[pixel(4, 5)], 255);
-        painter.finish(0, [1.0, 22.0, 25.0, 8.0], 6.0);
+        painter.finish(0, [1.0, 22.0, 25.0, 8.0], 6.0, 0.0);
         let frame = read_frame(&painter);
         assert_eq!(frame[pixel(10, 15)], 0);
         assert_eq!(frame[pixel(10, 25)], 36);
         assert_eq!(frame[pixel(4, 5)], 255);
+
+        let animated = compile_program(
+            &painter.gl,
+            COMPOSITE_VERTEX,
+            r#"#version 300 es
+precision highp float;
+uniform sampler2D ui_texture;
+uniform float time;
+out vec4 color;
+void main() {
+    float ink = texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).r;
+    color = vec4(time, ink, 0.0, 1.0);
+}
+"#,
+        )?;
+        let old = std::mem::replace(&mut painter.composite, animated);
+        unsafe { painter.gl.delete_program(old) };
+        painter.resolution = None;
+        painter.focus_rect = None;
+        painter.focus_radius = None;
+        painter.time = active_uniform_location(&painter.gl, animated, "time", glow::FLOAT);
+        assert!(painter.time.is_some());
+        assert!(active_uniform_location(&painter.gl, animated, "time", glow::FLOAT_VEC2).is_none());
+        for (time, expected) in [(0.25, 64), (0.75, 191)] {
+            painter.finish(0, [0.0; 4], 0.0, time);
+            let frame = read_frame(&painter);
+            assert_eq!(&frame[pixel(4, 5)..][..2], &[expected, 255]);
+        }
 
         Ok(())
     }

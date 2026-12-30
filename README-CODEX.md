@@ -201,6 +201,8 @@ drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader 
 
 `uniform vec4 focus_rect` contains the animated focus rectangle as `x, y, width, height` in pixels from the bottom-left corner. `uniform float focus_radius` carries its corner radius. Rounded panel bounds are encoded in G.
 
+`uniform float time` receives monotonic seconds since process startup. If `time` is active in the linked shader, drmgreet composites every frame. A declaration optimized out by the linker leaves rendering driven by input and UI changes.
+
 drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user.
 
 To use CJK and Nerd Fonts glyphs, install fonts that include them. On Arch Linux, examples include `noto-fonts-cjk` and `ttf-nerd-fonts-symbols`. drmgreet can also render Nerd Fonts glyphs from supplementary private-use areas outside the Basic Multilingual Plane (BMP).

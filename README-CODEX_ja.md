@@ -201,6 +201,8 @@ drmgreet は `/etc/drmgreet/main.frag` を自動で読み込みます。GLSL ES 
 
 `uniform vec4 focus_rect` は左下を原点とするピクセル座標で、移動中のフォーカス表示の `x, y, 幅, 高さ` を渡します。`uniform float focus_radius` はその角丸半径です。パネルの角丸は G の領域に反映されます。
 
+`uniform float time` には、プロセス起動からの経過秒数を渡します。リンク後に `time` が有効な uniform として残っていれば、drmgreet はフレームごとに合成し直します。宣言だけで使われない場合は、入力や UI アニメーションに応じて描画します。
+
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
 
 CJK と Nerd Fonts を使うには、対応するフォントをシステムに入れてください。Arch Linux では `noto-fonts-cjk` と `ttf-nerd-fonts-symbols` が候補です。Nerd Fonts の補助私用領域（BMP 外）も描画できます。

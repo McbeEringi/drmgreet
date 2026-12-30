@@ -372,10 +372,22 @@ impl Display {
         self.needs_modeset
     }
 
+    pub(crate) fn uses_shader_time(&self) -> bool {
+        #[cfg(feature = "gles")]
+        {
+            self.renderer.as_ref().is_some_and(Renderer::uses_time)
+        }
+        #[cfg(not(feature = "gles"))]
+        {
+            false
+        }
+    }
+
     pub(crate) fn draw<'ui>(
         &mut self,
         focus: f32,
         _redraw_ui: bool,
+        _time: f32,
         layout: impl Fn((u16, u16)) -> Layout<'ui>,
         mut paint: impl FnMut(&mut Canvas, &Layout<'ui>, Shape),
     ) -> io::Result<()> {
@@ -428,7 +440,7 @@ impl Display {
                 }
                 let frame = register_scanout(
                     &self.card,
-                    renderer.swap(focus_shape.rect, focus_shape.radius)?,
+                    renderer.swap(focus_shape.rect, focus_shape.radius, _time)?,
                 )?;
                 let id = frame.id;
                 state.pending = Some(frame);
