@@ -52,7 +52,7 @@ The default uses Mesa software GLES with a 2D virtio-vga device. To try CPU rend
 
 The DRM preview appears on the guest's VT1 in a GTK window. Use the arrow keys to change fields or cycle through options. Each character typed in the password field adds an asterisk. The demo password is `demo`. After exiting the preview, press Enter to run it again. Close the window to stop the VM.
 
-To observe password verification and edit the draft while a response is pending, add a delay to the demo's authentication response.
+The QEMU demo adds a 1000 ms delay by default so you can observe verification and edit the password while the response is pending. Set `GREETER_QEMU_AUTH_DELAY_MS` to change the delay or set it to `0` to disable it.
 
 ```sh
 make test-qemu GREETER_QEMU_AUTH_DELAY_MS=1500
