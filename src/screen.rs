@@ -2,8 +2,9 @@ use crate::{
     config::Settings,
     display::Display,
     form::{Field, Form, Prompt},
+    layout::field_rect,
     sessions::Session,
-    text::{Canvas, UiElement, CELL_WIDTH},
+    text::{Canvas, UiElement},
     Result,
 };
 use crossterm::{
@@ -35,6 +36,7 @@ pub(crate) struct Screen<'a> {
     clock_updated: Option<Instant>,
     started: Instant,
     startup: Option<String>,
+    focus: Option<FocusAnimation>,
 }
 
 impl Drop for Screen<'_> {
@@ -43,60 +45,68 @@ impl Drop for Screen<'_> {
     }
 }
 
-const FOCUS_WIDTH: i32 = 440;
-const FOCUS_GAP: i32 = CELL_WIDTH as i32;
+const FOCUS_DURATION: Duration = Duration::from_millis(140);
+const ANIMATION_FRAME: Duration = Duration::from_millis(16);
+const INPUT_TIMEOUT: Duration = Duration::from_millis(50);
 
-fn line(
-    out: &mut Canvas,
-    text: &str,
-    row: i32,
-    height: u16,
-    focused: bool,
-    element: UiElement,
-    brightness: u8,
-) {
+struct FocusAnimation {
+    from: f32,
+    target: Field,
+    started: Option<Instant>,
+}
+
+impl FocusAnimation {
+    fn new(target: Field) -> Self {
+        Self {
+            from: target.row() as f32,
+            target,
+            started: None,
+        }
+    }
+
+    fn position(&self, now: Instant) -> f32 {
+        let target = self.target.row() as f32;
+        self.started.map_or(target, |started| {
+            let progress =
+                (now.duration_since(started).as_secs_f32() / FOCUS_DURATION.as_secs_f32()).min(1.0);
+            let eased = progress * progress * (3.0 - 2.0 * progress);
+            self.from + (target - self.from) * eased
+        })
+    }
+
+    fn update(&mut self, target: Field, now: Instant) -> (f32, bool) {
+        if self.target != target {
+            self.from = self.position(now);
+            self.target = target;
+            self.started = Some(now);
+        }
+        let position = self.position(now);
+        let changed = self.started.is_some();
+        if self
+            .started
+            .is_some_and(|started| now.duration_since(started) >= FOCUS_DURATION)
+        {
+            self.started = None;
+        }
+        (position, changed)
+    }
+}
+
+fn line(out: &mut Canvas, text: &str, row: i32, height: u16, element: UiElement, brightness: u8) {
     if !(0..i32::from(height)).contains(&row) {
         return;
     }
     let width = i32::from(out.width);
-    let baseline = out.baseline(row);
     let text = safe(text);
-    let markers = if focused {
-        let (_, left) = out.measure(">", width);
-        let (_, right) = out.measure("<", width);
-        let side = (left.end - left.start).max(right.end - right.start) + FOCUS_GAP;
-        (!left.is_empty() && !right.is_empty() && width > 2 * side).then_some((left, right, side))
-    } else {
-        None
-    };
-    let padding = markers.as_ref().map_or(0, |(_, _, side)| 2 * side);
-    let (visible, bounds) = out.measure(&text, width - padding);
+    let (visible, bounds) = out.measure(&text, width);
     let text_width = bounds.end - bounds.start;
     out.text(
         (width - text_width) / 2 - bounds.start,
-        baseline,
+        out.baseline(row),
         visible,
         element,
         brightness,
     );
-    if let Some((left, right, _)) = markers {
-        let span = FOCUS_WIDTH.max(text_width + padding).min(width);
-        let start = (width - span) / 2;
-        out.text(
-            start - left.start,
-            baseline,
-            ">",
-            UiElement::FocusMarker,
-            255,
-        );
-        out.text(
-            start + span - right.end,
-            baseline,
-            "<",
-            UiElement::FocusMarker,
-            255,
-        );
-    }
 }
 
 fn paint(
@@ -114,11 +124,10 @@ fn paint(
         &settings.greeting,
         middle - 4,
         height,
-        false,
         UiElement::Greeting,
         255,
     );
-    line(out, clock, middle - 3, height, false, UiElement::Clock, 255);
+    line(out, clock, middle - 3, height, UiElement::Clock, 255);
     let (auth_label, auth_value) = match &form.prompt {
         Some(Prompt::Text { label, secret }) => {
             let label = if label.is_empty() {
@@ -154,8 +163,11 @@ fn paint(
         ),
         (Field::Password, auth_label, &auth_value),
     ];
-    for (index, (field, label, value)) in rows.into_iter().enumerate() {
-        let row = middle - 1 + index as i32;
+    for (field, label, value) in rows {
+        let row = middle - 1 + field.row() as i32;
+        if !(0..i32::from(height)).contains(&row) {
+            continue;
+        }
         let (text, brightness) = if value.is_empty() {
             (label, 128)
         } else {
@@ -166,14 +178,12 @@ fn paint(
             Field::User => UiElement::User,
             Field::Password => UiElement::Password,
         };
-        line(
-            out,
-            text,
-            row,
-            height,
-            form.focus == field,
+        out.field_text(
+            out.baseline(row),
+            &safe(text),
             element,
             brightness,
+            field_rect(out.width, out.height, field.row() as f32),
         );
     }
 
@@ -185,7 +195,6 @@ fn paint(
             text,
             middle + 3 + index as i32,
             notice_end,
-            false,
             UiElement::Notice,
             255,
         );
@@ -196,7 +205,6 @@ fn paint(
             "Preview mode",
             i32::from(height) - 3,
             height,
-            false,
             UiElement::Preview,
             255,
         );
@@ -207,7 +215,6 @@ fn paint(
             "Tab / Up / Down: focus   Left / Right: choose   Enter: next",
             i32::from(height) - 2,
             height,
-            false,
             UiElement::Help,
             255,
         );
@@ -250,35 +257,46 @@ impl<'a> Screen<'a> {
             clock_updated: None,
             started,
             startup: None,
+            focus: None,
         })
     }
 
-    fn draw(&mut self, form: &Form, sessions: &[Session]) -> Result<()> {
+    fn draw(
+        &mut self,
+        form: &Form,
+        sessions: &[Session],
+        focus: f32,
+        redraw_ui: bool,
+    ) -> Result<()> {
         let settings = self.settings;
         let preview = self.preview;
         let clock = &self.clock;
-        let present = |display: &mut Display, startup: Option<&str>| {
-            display.draw(|out| {
+        let present = |display: &mut Display, startup: Option<&str>, redraw_ui| {
+            display.draw(focus, redraw_ui, |out| {
                 paint(out, settings, preview, clock, form, sessions);
                 if let Some(text) = startup {
                     startup_footer(out, text);
                 }
             })
         };
-        present(&mut self.display, self.startup.as_deref())?;
+        present(&mut self.display, self.startup.as_deref(), redraw_ui)?;
         if settings.show_startup_time && self.startup.is_none() {
             // The first DRM commit has returned. Show the time in the next frame.
             self.startup = Some(format!(
                 "Startup: {} ms",
                 self.started.elapsed().as_millis()
             ));
-            present(&mut self.display, self.startup.as_deref())?;
+            present(&mut self.display, self.startup.as_deref(), true)?;
         }
         Ok(())
     }
 
-    pub(crate) fn key(&mut self, form: &Form, sessions: &[Session]) -> Result<KeyEvent> {
-        let mut redraw = true;
+    pub(crate) fn key(
+        &mut self,
+        form: &Form,
+        sessions: &[Session],
+        mut redraw: bool,
+    ) -> Result<KeyEvent> {
         loop {
             if self.stopping.load(Ordering::Relaxed) {
                 return Err("interrupted".into());
@@ -316,11 +334,25 @@ impl<'a> Screen<'a> {
                 thread::sleep(Duration::from_millis(50));
                 continue;
             }
-            if redraw || self.display.needs_modeset() {
-                self.draw(form, sessions)?;
+            let frame_start = Instant::now();
+            let animation = self
+                .focus
+                .get_or_insert_with(|| FocusAnimation::new(form.focus));
+            let (focus, moving) = animation.update(form.focus, frame_start);
+            let animating = animation.started.is_some();
+            let redraw_ui = redraw || self.display.needs_modeset();
+            if redraw_ui || moving {
+                self.draw(form, sessions, focus, redraw_ui)?;
                 redraw = false;
             }
-            if event::poll(Duration::from_millis(50))? {
+            let timeout = if animating {
+                ANIMATION_FRAME
+                    .saturating_sub(frame_start.elapsed())
+                    .max(Duration::from_millis(1))
+            } else {
+                INPUT_TIMEOUT
+            };
+            if event::poll(timeout)? {
                 match event::read()? {
                     Event::Key(key)
                         if key.kind == KeyEventKind::Press
@@ -342,31 +374,52 @@ mod tests {
     use crate::text::{Fonts, Target};
 
     #[test]
+    fn retargets_focus_from_its_current_position() {
+        let now = Instant::now();
+        let halfway = now + FOCUS_DURATION / 2;
+        let mut focus = FocusAnimation::new(Field::User);
+        assert_eq!(focus.update(Field::User, now), (1.0, false));
+        assert_eq!(focus.update(Field::Password, now), (1.0, true));
+        assert_eq!(focus.update(Field::Session, halfway), (1.5, true));
+        assert_eq!(
+            focus.update(Field::Session, halfway + FOCUS_DURATION / 2),
+            (0.75, true)
+        );
+        assert_eq!(
+            focus.update(Field::Session, halfway + FOCUS_DURATION),
+            (0.0, true)
+        );
+        assert_eq!(
+            focus.update(Field::Session, halfway + FOCUS_DURATION),
+            (0.0, false)
+        );
+    }
+
+    #[test]
     #[ignore = "requires a system Fontconfig installation and a font"]
-    fn centers_glyph_ink_and_expands_focus_markers_only_for_long_text() -> Result<()> {
+    fn centers_glyph_ink_and_clips_text_to_the_field() -> Result<()> {
         let width = 801u16;
         let height = 48u16;
         let pitch = usize::from(width) * 4;
         let mut pixels = vec![0; pitch * usize::from(height)];
         let mut fonts = Fonts::load("monospace")?;
-        let mut render = |text: &str, focused| {
+        let mut render = |text: &str| {
             pixels.fill(0);
-            line(
-                &mut Canvas {
-                    target: Target::Pixels {
-                        pixels: &mut pixels,
-                        pitch,
-                    },
-                    width,
-                    height,
-                    fonts: &mut fonts,
+            let mut canvas = Canvas {
+                target: Target::Pixels {
+                    pixels: &mut pixels,
+                    pitch,
                 },
+                width,
+                height,
+                fonts: &mut fonts,
+            };
+            canvas.field_text(
+                canvas.baseline(0),
                 text,
-                0,
-                2,
-                focused,
                 UiElement::User,
                 255,
+                field_rect(width, height, 0.0),
             );
             let mut columns = (0..width).filter(|&x| {
                 pixels
@@ -378,13 +431,11 @@ mod tests {
             assert!((i32::from(left) + i32::from(right) - i32::from(width)).abs() <= 1);
             left..right
         };
-        render("Odd", false);
-        render("Even", false);
-        let short = render("Odd", true);
-        assert_eq!(short, render("Even", true));
-        assert_eq!(i32::from(short.end - short.start), FOCUS_WIDTH);
-        let long = render(&"W".repeat(50), true);
-        assert!(long.start < short.start && long.end > short.end);
+        render("Odd");
+        render("Even");
+        let span = render(&"W".repeat(50));
+        let [left, _, width, _] = field_rect(width, height, 0.0);
+        assert!(span.start as f32 > left && (span.end as f32) < left + width);
         Ok(())
     }
 

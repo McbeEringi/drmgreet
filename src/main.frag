@@ -1,14 +1,27 @@
 #version 300 es
 precision highp float;
 
-// RG8 UI mask. R is glyph coverage multiplied by brightness. G stores the element ID throughout its box.
+// RG8 UI mask. R is glyph coverage multiplied by brightness. G tags each element's box.
 // IDs: 0 empty, 1 greeting, 2 clock, 3 session, 4 user, 5 password,
-//      6 focus marker, 7 notice, 8 preview, 9 help, 10 startup time.
+//      7 notice, 8 preview, 9 help, 10 startup time.
 uniform highp sampler2D ui_texture;
 uniform vec2 resolution;
+// Animated x, y, width, height in pixels, with the origin at the top left.
+uniform vec4 focus_rect;
 out vec4 color;
+
+float focus_shape(vec2 pixel) {
+    vec2 half_size = focus_rect.zw * 0.5;
+    float radius = min(6.0, min(half_size.x, half_size.y));
+    if (radius <= 0.0) return 0.0;
+    vec2 offset = abs(pixel - (focus_rect.xy + half_size)) - (half_size - radius);
+    float distance = length(max(offset, 0.0)) + min(max(offset.x, offset.y), 0.0) - radius;
+    return 1.0 - smoothstep(-0.5, 0.5, distance);
+}
 
 void main() {
     float ink = texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).r;
-    color = vec4(vec3(ink), 1.0);
+    vec2 pixel = vec2(gl_FragCoord.x, resolution.y - gl_FragCoord.y);
+    vec3 focus = vec3(0.14, 0.18, 0.24) * focus_shape(pixel);
+    color = vec4(mix(focus, vec3(1.0), ink), 1.0);
 }

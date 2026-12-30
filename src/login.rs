@@ -92,6 +92,7 @@ pub(crate) fn login(
         retry: false,
     };
     let mut reply = None;
+    let mut redraw_ui = true;
     loop {
         if form.focus == Field::Password
             && form.prompt.is_none()
@@ -103,6 +104,7 @@ pub(crate) fn login(
             reply = Some(send(json!({"type":"create_session","username":form.user}))?);
         }
         if let Some(mut reply) = reply.take() {
+            redraw_ui = true;
             if reply["type"] == "success" {
                 let session = &sessions[form.session.ok_or("missing session")?];
                 let mut env = vec![
@@ -144,13 +146,14 @@ pub(crate) fn login(
             }
         }
 
-        let key = match screen.key(&form, sessions) {
+        let key = match screen.key(&form, sessions, redraw_ui) {
             Ok(key) => key,
             Err(error) => {
                 let _ = form.cancel(&mut send);
                 return Err(error);
             }
         };
+        redraw_ui = true;
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let next = match key.code {
             KeyCode::Char('c') if control => {
@@ -175,6 +178,7 @@ pub(crate) fn login(
             _ => None,
         };
         if let Some(target) = next {
+            redraw_ui = key.code == KeyCode::Esc || form.user_edit.is_some();
             if let Some(draft) = form.user_edit.take() {
                 let old_user = form.user.clone();
                 form.change_user(draft.trim().into(), &mut send)?;

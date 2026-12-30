@@ -6,6 +6,7 @@ mod form;
 mod gles;
 mod hotplug;
 mod ipc;
+mod layout;
 mod login;
 mod screen;
 mod sessions;

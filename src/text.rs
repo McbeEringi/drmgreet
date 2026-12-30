@@ -1,12 +1,12 @@
 use crate::{
     font_match::{self, Face},
+    layout::CELL_HEIGHT,
     Result,
 };
 use ab_glyph::{point, Font, FontVec};
 use std::{collections::HashMap, fs, ops::Range};
 
 const FONT_SIZE: f32 = 18.0;
-const CELL_HEIGHT: usize = 24;
 pub(crate) const CELL_WIDTH: usize = 11;
 
 #[derive(Default)]
@@ -173,7 +173,6 @@ pub(crate) enum UiElement {
     Session = 3,
     User = 4,
     Password = 5,
-    FocusMarker = 6,
     Notice = 7,
     Preview = 8,
     Help = 9,
@@ -237,11 +236,38 @@ impl Canvas<'_> {
 
     pub(crate) fn text(
         &mut self,
+        x: i32,
+        baseline: i32,
+        text: &str,
+        element: UiElement,
+        brightness: u8,
+    ) {
+        self.paint_text(x, baseline, text, element, brightness, None);
+    }
+
+    pub(crate) fn field_text(
+        &mut self,
+        baseline: i32,
+        text: &str,
+        element: UiElement,
+        brightness: u8,
+        rect: [f32; 4],
+    ) {
+        let [left, top, width, height] = rect.map(|value| value as i32);
+        let (visible, ink) = self.measure(text, (width - 2 * CELL_WIDTH as i32).max(0));
+        let x = (i32::from(self.width) - (ink.end - ink.start)) / 2 - ink.start;
+        let bounds = (left..left + width, top..top + height);
+        self.paint_text(x, baseline, visible, element, brightness, Some(bounds));
+    }
+
+    fn paint_text(
+        &mut self,
         mut x: i32,
         baseline: i32,
         text: &str,
         _element: UiElement,
         brightness: u8,
+        _field_bounds: Option<(Range<i32>, Range<i32>)>,
     ) {
         #[cfg(feature = "gles")]
         let mut bounds: Option<(Range<i32>, Range<i32>)> = None;
@@ -258,16 +284,18 @@ impl Canvas<'_> {
                     #[cfg(feature = "gles")]
                     Target::Gles(painter) => {
                         if !glyph.ink.is_empty() {
-                            let horizontal = x + glyph.ink.start..x + glyph.ink.end;
-                            let vertical =
-                                glyph_y..glyph_y + (glyph.pixels.len() / glyph.width) as i32;
-                            if let Some((xs, ys)) = &mut bounds {
-                                xs.start = xs.start.min(horizontal.start);
-                                xs.end = xs.end.max(horizontal.end);
-                                ys.start = ys.start.min(vertical.start);
-                                ys.end = ys.end.max(vertical.end);
-                            } else {
-                                bounds = Some((horizontal, vertical));
+                            if _field_bounds.is_none() {
+                                let horizontal = x + glyph.ink.start..x + glyph.ink.end;
+                                let vertical =
+                                    glyph_y..glyph_y + (glyph.pixels.len() / glyph.width) as i32;
+                                if let Some((xs, ys)) = &mut bounds {
+                                    xs.start = xs.start.min(horizontal.start);
+                                    xs.end = xs.end.max(horizontal.end);
+                                    ys.start = ys.start.min(vertical.start);
+                                    ys.end = ys.end.max(vertical.end);
+                                } else {
+                                    bounds = Some((horizontal, vertical));
+                                }
                             }
                             painter.glyph(
                                 ch,
@@ -295,9 +323,12 @@ impl Canvas<'_> {
                                 && py < i32::from(self.height)
                             {
                                 let pixel = py as usize * *pitch + px as usize * 4;
-                                let value =
-                                    (u16::from(alpha) * u16::from(brightness)).div_ceil(255) as u8;
-                                pixels[pixel..pixel + 4].copy_from_slice(&[value, value, value, 0]);
+                                let alpha = u16::from(alpha);
+                                let foreground = alpha * u16::from(brightness);
+                                for channel in &mut pixels[pixel..pixel + 3] {
+                                    let background = (255 - alpha) * u16::from(*channel);
+                                    *channel = (foreground + background).div_ceil(255) as u8;
+                                }
                             }
                         }
                     }
@@ -306,7 +337,9 @@ impl Canvas<'_> {
             x += step;
         }
         #[cfg(feature = "gles")]
-        if let (Target::Gles(painter), Some((xs, ys))) = (&mut self.target, bounds) {
+        if let (Target::Gles(painter), Some((xs, ys))) =
+            (&mut self.target, _field_bounds.or(bounds))
+        {
             painter.element_bounds(xs, ys, _element as u8);
         }
     }

@@ -9,6 +9,14 @@ pub(crate) enum Field {
 }
 
 impl Field {
+    pub(crate) fn row(self) -> usize {
+        match self {
+            Self::Session => 0,
+            Self::User => 1,
+            Self::Password => 2,
+        }
+    }
+
     pub(crate) fn step(self, forward: bool) -> Self {
         match (self, forward) {
             (Self::Session, true) | (Self::Password, false) => Self::User,
