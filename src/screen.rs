@@ -38,7 +38,7 @@ pub(crate) struct Screen<'a> {
     started: Instant,
     startup: Option<String>,
     focus: Option<PositionAnimation>,
-    alignment: HashMap<u16, [Option<PositionAnimation>; 3]>,
+    alignment: HashMap<u16, [Option<FieldAlignment>; 3]>,
 }
 
 impl Drop for Screen<'_> {
@@ -99,8 +99,23 @@ impl PositionAnimation {
     }
 }
 
+struct FieldAlignment {
+    placeholder: bool,
+    position: PositionAnimation,
+}
+
+impl FieldAlignment {
+    fn update(&mut self, placeholder: bool, origin: f32, now: Instant) -> f32 {
+        if self.placeholder && !placeholder {
+            self.position = PositionAnimation::new(origin, self.position.duration);
+        }
+        self.placeholder = placeholder;
+        self.position.update(origin, now).0
+    }
+}
+
 struct AlignmentFrame<'a> {
-    fields: &'a mut [Option<PositionAnimation>; 3],
+    fields: &'a mut [Option<FieldAlignment>; 3],
     now: Instant,
     duration: Duration,
 }
@@ -182,7 +197,8 @@ fn paint(
         if !(0..i32::from(height)).contains(&row) {
             continue;
         }
-        let (text, brightness) = if value.is_empty() {
+        let placeholder = value.is_empty();
+        let (text, brightness) = if placeholder {
             (label, 128)
         } else {
             (value, 255)
@@ -199,10 +215,12 @@ fn paint(
             field.row() as f32,
             settings.field_width.get(),
         );
-        let target = out.field_text_origin(&text, rect);
-        let animation = alignment.fields[field.row()]
-            .get_or_insert_with(|| PositionAnimation::new(target as f32, alignment.duration));
-        let (origin, _) = animation.update(target as f32, alignment.now);
+        let target = out.field_text_origin(&text, rect) as f32;
+        let animation = alignment.fields[field.row()].get_or_insert_with(|| FieldAlignment {
+            placeholder,
+            position: PositionAnimation::new(target, alignment.duration),
+        });
+        let origin = animation.update(placeholder, target, alignment.now);
         out.field_text(
             origin.round() as i32,
             out.baseline(row),
@@ -339,7 +357,7 @@ impl<'a> Screen<'a> {
             .values()
             .flatten()
             .flatten()
-            .any(PositionAnimation::running)
+            .any(|field| field.position.running())
     }
 
     pub(crate) fn key(
@@ -445,6 +463,23 @@ mod tests {
         let mut immediate = PositionAnimation::new(100.0, Duration::ZERO);
         assert_eq!(immediate.update(50.0, now), (50.0, true));
         assert!(!immediate.running());
+    }
+
+    #[test]
+    fn first_value_snaps_to_its_position_and_later_edits_animate() {
+        let now = Instant::now();
+        let duration = Duration::from_millis(120);
+        let mut field = FieldAlignment {
+            placeholder: true,
+            position: PositionAnimation::new(100.0, duration),
+        };
+        assert_eq!(field.update(false, 120.0, now), 120.0);
+        assert!(!field.position.running());
+        assert_eq!(field.update(false, 110.0, now), 120.0);
+        assert_eq!(field.update(false, 110.0, now + duration / 2), 115.0);
+        assert_eq!(field.update(true, 100.0, now + duration / 2), 115.0);
+        assert_eq!(field.update(false, 125.0, now + duration / 2), 125.0);
+        assert!(!field.position.running());
     }
 
     #[test]

@@ -186,7 +186,7 @@ Use `make aur-files` to generate the files without publishing. The default outpu
 
 ## Controls
 
-Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered within fields up to 320 pixels wide by default. Set `field_width` to change the maximum. A rounded highlight moves to the focused field over 140 ms by default. The field accepts input as soon as focus changes. As text grows or shrinks, its position moves smoothly. Long values scroll so their end remains visible.
+Three fields are stacked in the center of the display in this order: session, user, and password. Empty fields display a dimmed label that disappears when a value is entered. Text is centered within fields up to 320 pixels wide by default. Set `field_width` to change the maximum. A rounded highlight moves to the focused field over 140 ms by default. The field accepts input as soon as focus changes. The first entered value replaces the placeholder immediately. Subsequent edits animate the text alignment. Long values scroll so their end remains visible.
 
 - Use Up, Down, Tab, or Shift-Tab to move between fields. Ctrl-S jumps to the session field.
 - In the session and user fields, use Left and Right to cycle through the options. Press Enter to advance to the next field. You can also type the username directly.
