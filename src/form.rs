@@ -26,6 +26,11 @@ impl Field {
     }
 }
 
+pub(crate) fn prompt_parts(message: &str) -> (&str, &str) {
+    let message = message.trim_end();
+    message.rsplit_once('\n').unwrap_or(("", message))
+}
+
 pub(crate) enum Prompt {
     Text { label: String, secret: bool },
     Notice,
@@ -91,11 +96,21 @@ impl Form {
         Ok(())
     }
 
+    pub(crate) fn add_notice(&mut self, notice: &str) {
+        if notice.is_empty() || notice == self.notice {
+            return;
+        }
+        if !self.notice.is_empty() {
+            self.notice.push('\n');
+        }
+        self.notice.push_str(notice);
+    }
+
     pub(crate) fn show_prompt(&mut self, reply: &Value) -> Result<()> {
         let message = reply["auth_message"].as_str().unwrap_or("").trim_end();
         self.prompt = Some(match reply["auth_message_type"].as_str() {
             Some("info" | "error") => {
-                self.notice = message.into();
+                self.add_notice(message);
                 Prompt::Notice
             }
             Some(kind @ ("secret" | "visible")) => {
@@ -103,8 +118,8 @@ impl Form {
                     // A password draft must never become a visible PAM response.
                     self.answer.clear();
                 }
-                let (notice, label) = message.rsplit_once('\n').unwrap_or(("", message));
-                self.notice = notice.into();
+                let (notice, label) = prompt_parts(message);
+                self.add_notice(notice);
                 Prompt::Text {
                     label: label.trim_end_matches(':').into(),
                     secret: kind == "secret",

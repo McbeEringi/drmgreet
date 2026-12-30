@@ -1,6 +1,6 @@
 use crate::{
     config::Settings,
-    form::{Field, Form, Prompt},
+    form::{prompt_parts, Field, Form, Prompt},
     ipc::Connection,
     screen::Screen,
     sessions::Session,
@@ -72,7 +72,11 @@ impl Submission {
         }
     }
 
-    fn send(self, mut send: impl FnMut(Value) -> Result<Value>) -> Result<VerificationReply> {
+    fn send(
+        self,
+        mut send: impl FnMut(Value) -> Result<Value>,
+        mut notify: impl FnMut(String),
+    ) -> Result<VerificationReply> {
         let answer = match self {
             Self::Respond(answer) => answer,
             Self::Start { user, answer } => {
@@ -82,6 +86,10 @@ impl Submission {
                         reply,
                         sent_answer: false,
                     });
+                }
+                let (notice, _) = prompt_parts(reply["auth_message"].as_str().unwrap_or(""));
+                if !notice.is_empty() {
+                    notify(notice.to_owned());
                 }
                 Some(answer)
             }
@@ -97,12 +105,17 @@ struct VerificationReply {
     sent_answer: bool,
 }
 
-type BackgroundReply = std::result::Result<VerificationReply, String>;
+enum VerificationEvent {
+    Notice(String),
+    Complete(VerificationReply),
+}
+
+type BackgroundReply = std::result::Result<VerificationEvent, String>;
 
 trait LoginTransport {
     fn send(&mut self, message: Value) -> Result<Value>;
     fn verify(&mut self, submission: Submission) -> Result<()>;
-    fn poll_verification(&mut self) -> Result<Option<VerificationReply>>;
+    fn poll_verification(&mut self) -> Result<Option<VerificationEvent>>;
 }
 
 struct BackgroundTransport {
@@ -126,18 +139,28 @@ impl LoginTransport for BackgroundTransport {
         thread::Builder::new()
             .name("greetd-verification".into())
             .spawn(move || {
-                let reply = submission.send(|message| connection.send(message));
-                let _ = tx.send(reply.map_err(|error| error.to_string()));
+                let reply = submission.send(
+                    |message| connection.send(message),
+                    |notice| {
+                        let _ = tx.send(Ok(VerificationEvent::Notice(notice)));
+                    },
+                );
+                let _ = tx.send(
+                    reply
+                        .map(VerificationEvent::Complete)
+                        .map_err(|error| error.to_string()),
+                );
             })?;
         self.pending = Some(rx);
         Ok(())
     }
 
-    fn poll_verification(&mut self) -> Result<Option<VerificationReply>> {
+    fn poll_verification(&mut self) -> Result<Option<VerificationEvent>> {
         let Some(rx) = &self.pending else {
             return Ok(None);
         };
         match rx.try_recv() {
+            Ok(Ok(event @ VerificationEvent::Notice(_))) => Ok(Some(event)),
             Ok(reply) => {
                 self.pending = None;
                 Ok(Some(reply?))
@@ -215,17 +238,27 @@ fn login_with_keys(
     let mut answer_edited = false;
     let mut cancel_pending = false;
     loop {
+        let response = match transport.poll_verification()? {
+            Some(VerificationEvent::Notice(notice)) => {
+                if !cancel_pending {
+                    form.add_notice(&notice);
+                    redraw_ui = true;
+                }
+                None
+            }
+            Some(VerificationEvent::Complete(response)) => Some(response),
+            None => None,
+        };
         if let Some(VerificationReply {
             mut reply,
             sent_answer,
-        }) = transport.poll_verification()?
+        }) = response
         {
             form.verifying = false;
             form.prompt = None;
             redraw_ui = true;
             if cancel_pending {
                 transport.send(json!({"type":"cancel_session"}))?;
-                form.cancel(&mut |message| transport.send(message))?;
                 cancel_pending = false;
             } else if reply["type"] == "success" {
                 let session = &sessions[form.session.ok_or("missing session")?];
@@ -268,10 +301,7 @@ fn login_with_keys(
                     }
                     Some("error") => {
                         transport.send(json!({"type":"cancel_session"}))?;
-                        form.notice = reply["description"]
-                            .as_str()
-                            .unwrap_or("Login failed.")
-                            .into();
+                        form.add_notice(reply["description"].as_str().unwrap_or("Login failed."));
                     }
                     _ => return Err("unexpected greetd response".into()),
                 }
@@ -301,9 +331,16 @@ fn login_with_keys(
                 return Err("interrupted".into());
             }
             KeyCode::Char('s') if control => Some(Field::Session),
+            KeyCode::Esc if form.focus == Field::Password && !form.answer.is_empty() => {
+                form.answer.clear();
+                answer_edited = true;
+                continue;
+            }
             KeyCode::Esc => {
                 if form.verifying {
                     cancel_pending = true;
+                    form.answer.clear();
+                    form.notice.clear();
                 } else if form.user_edit.take().is_none() {
                     form.cancel(&mut |message| transport.send(message))?;
                 }
@@ -401,11 +438,14 @@ fn login_with_keys(
 mod tests {
     use super::*;
     use crate::ipc::Connection;
-    use std::cell::{Cell, RefCell};
+    use std::{
+        cell::{Cell, RefCell},
+        collections::VecDeque,
+    };
 
     struct TestTransport<F> {
         send: F,
-        pending: Option<VerificationReply>,
+        pending: VecDeque<VerificationEvent>,
         delay: usize,
         polls_left: usize,
     }
@@ -414,7 +454,7 @@ mod tests {
         fn new(send: F) -> Self {
             Self {
                 send,
-                pending: None,
+                pending: VecDeque::new(),
                 delay: 0,
                 polls_left: 0,
             }
@@ -423,23 +463,28 @@ mod tests {
 
     impl<F: FnMut(Value) -> Result<Value>> LoginTransport for TestTransport<F> {
         fn send(&mut self, message: Value) -> Result<Value> {
-            assert!(self.pending.is_none());
+            assert!(self.pending.is_empty());
             (self.send)(message)
         }
 
         fn verify(&mut self, submission: Submission) -> Result<()> {
-            assert!(self.pending.is_none());
-            self.pending = Some(submission.send(&mut self.send)?);
+            assert!(self.pending.is_empty());
+            let reply = submission.send(&mut self.send, |notice| {
+                self.pending.push_back(VerificationEvent::Notice(notice));
+            })?;
+            self.pending.push_back(VerificationEvent::Complete(reply));
             self.polls_left = self.delay;
             Ok(())
         }
 
-        fn poll_verification(&mut self) -> Result<Option<VerificationReply>> {
-            if self.polls_left != 0 {
+        fn poll_verification(&mut self) -> Result<Option<VerificationEvent>> {
+            if self.polls_left != 0
+                && matches!(self.pending.front(), Some(VerificationEvent::Complete(_)))
+            {
                 self.polls_left -= 1;
                 Ok(None)
             } else {
-                Ok(self.pending.take())
+                Ok(self.pending.pop_front())
             }
         }
     }
@@ -570,7 +615,7 @@ mod tests {
         server.write_all(response)?;
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
-            if let Some(response) = transport.poll_verification()? {
+            if let Some(VerificationEvent::Complete(response)) = transport.poll_verification()? {
                 assert_eq!(response.reply["type"], "error");
                 assert!(response.sent_answer);
                 return Ok(());
@@ -642,6 +687,119 @@ mod tests {
         )?;
         assert_eq!(sent, 2);
         assert_eq!(step, 7);
+        Ok(())
+    }
+    #[test]
+    fn escape_clears_password_before_leaving_the_field() {
+        for pending in [false, true] {
+            let cancelled = Cell::new(false);
+            let mut transport = TestTransport::new(|message: Value| {
+                Ok(match message["type"].as_str().unwrap() {
+                    "create_session" => json!({
+                        "type":"auth_message", "auth_message_type":"secret", "auth_message":"Password:"
+                    }),
+                    "post_auth_message_response" => json!({"type":"success"}),
+                    "cancel_session" => {
+                        cancelled.set(true);
+                        json!({"type":"success"})
+                    }
+                    _ => panic!("unexpected request"),
+                })
+            });
+            if pending {
+                transport.delay = 3;
+            }
+            let mut step = 0;
+            let result = login_with_keys(
+                &Settings::default(),
+                transport,
+                &crate::sessions::load(true, None),
+                true,
+                |form, _| {
+                    let code = match step {
+                        0 => KeyCode::Right,
+                        1 => KeyCode::Down,
+                        2 => KeyCode::Char('x'),
+                        3 if pending => KeyCode::Enter,
+                        n if n == 3 + usize::from(pending) => {
+                            assert!(form.focus == Field::Password);
+                            assert_eq!(form.answer, "x");
+                            assert_eq!(form.verifying, pending);
+                            KeyCode::Esc
+                        }
+                        n if n == 4 + usize::from(pending) => {
+                            assert!(form.focus == Field::Password);
+                            assert!(form.answer.is_empty());
+                            assert_eq!(form.verifying, pending);
+                            assert!(!cancelled.get());
+                            KeyCode::Esc
+                        }
+                        _ => {
+                            assert!(form.focus == Field::User);
+                            assert!(form.answer.is_empty());
+                            if form.verifying {
+                                return Ok(None);
+                            }
+                            assert_eq!(cancelled.get(), pending);
+                            return Err("test finished".into());
+                        }
+                    };
+                    step += 1;
+                    Ok(Some(KeyEvent::new(code, KeyModifiers::NONE)))
+                },
+            );
+            assert_eq!(result.unwrap_err().to_string(), "test finished");
+        }
+    }
+
+    #[test]
+    fn pam_notices_from_the_initial_secret_prompt_are_shown_on_each_attempt() -> Result<()> {
+        let attempt = Cell::new(0);
+        let transport = TestTransport::new(|message: Value| {
+            Ok(match message["type"].as_str().unwrap() {
+                "create_session" => {
+                    attempt.set(attempt.get() + 1);
+                    json!({"type":"auth_message", "auth_message_type":"secret",
+                        "auth_message":format!("PAM notice {}\nPassword:", attempt.get())})
+                }
+                "post_auth_message_response" if attempt.get() == 1 => {
+                    json!({"type":"error","error_type":"auth_error","description":"incorrect"})
+                }
+                "post_auth_message_response" | "cancel_session" | "start_session" => {
+                    json!({"type":"success"})
+                }
+                _ => panic!("unexpected request"),
+            })
+        });
+        let mut keys = [
+            KeyCode::Right,
+            KeyCode::Down,
+            KeyCode::Char('x'),
+            KeyCode::Enter,
+            KeyCode::Enter,
+        ]
+        .into_iter();
+        let mut notices = Vec::new();
+        login_with_keys(
+            &Settings::default(),
+            transport,
+            &crate::sessions::load(true, None),
+            true,
+            |form, _| {
+                if form.verifying {
+                    notices.push(form.notice.clone());
+                    return Ok(None);
+                }
+                if attempt.get() == 1 {
+                    assert_eq!(form.notice, "PAM notice 1\nincorrect");
+                }
+                Ok(Some(KeyEvent::new(
+                    keys.next().expect("login should finish"),
+                    KeyModifiers::NONE,
+                )))
+            },
+        )?;
+        assert_eq!(notices, ["PAM notice 1", "PAM notice 2"]);
         Ok(())
     }
 }
