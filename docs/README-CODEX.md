@@ -195,7 +195,7 @@ A `notice` entry reserves one line when empty. Message changes crossfade, includ
 
 Use `wrap=#true` on a `text` entry to wrap its lines inside the resolved panel width. Wrapping prefers whitespace and falls back to character boundaries. The default is `wrap=#false`. With `width=#null` or no width, the panel sizes to its unwrapped contents up to the space available on screen. Final newlines count as blank lines.
 
-A `separator` draws a horizontal rule between the left and right padding. Its default thickness is 1 px. Use `separator thickness=2` to change it. The panel's `gap` controls spacing around the rule. Set `width` explicitly for a panel containing only separators.
+A `separator` draws a horizontal rule between the left and right padding. Its default thickness is 1 px. Use `separator thickness=2` to change it. The panel's `gap` controls spacing around the rule. Set `width` explicitly for a panel containing only separators. The line mask in R uses `max(radius - padding, thickness / 2)` as its corner radius, clamped to half the line dimensions. The entry tag in G fills the line rectangle.
 
 Animation durations are set in milliseconds. Use `0` to disable an individual animation.
 

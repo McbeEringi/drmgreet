@@ -229,11 +229,13 @@ impl Canvas<'_> {
 
     pub(crate) fn separator(&mut self, shape: crate::layout::Shape, tag: u8) {
         #[cfg(feature = "gles")]
-        match &mut self.target {
-            Target::Gles(painter) => painter.flush(),
-            #[cfg(test)]
-            Target::Pixels { .. } => {}
-        }
+        self.region(
+            crate::layout::Shape {
+                radius: 0.0,
+                ..shape
+            },
+            tag,
+        );
         self.fill_shape(shape, tag, 64, [85, 80, 77, 0]);
     }
 

@@ -393,10 +393,11 @@ impl<'a> Panel<'a> {
         for entry in &mut placed {
             entry.shape.rect[0] = (x + margin) as f32;
             entry.shape.rect[2] = width as f32;
-            if matches!(entry.content, Content::Separator(_)) {
+            if let Content::Separator(thickness) = entry.content {
                 entry.shape.rect[0] += padding.min(width / 2) as f32;
                 entry.shape.rect[2] = text_width as f32;
-                entry.shape.radius = 0.0;
+                entry.shape.radius = (entry.shape.radius - padding.min(width / 2) as f32)
+                    .max(f32::from(thickness) / 2.0);
             }
             entry.shape.rect[1] += (y + margin) as f32;
         }
@@ -581,7 +582,7 @@ panel width=#null { text "short" wrap=#true; }
     fn separators_use_padding_and_gap_and_text_keeps_final_blank_lines() -> crate::Result<()> {
         let settings = Settings::parse(
             r#"
-panel width=120 padding=4 gap=8 {
+panel width=120 padding=4 gap=8 radius=10 {
     text "first"
     separator thickness=2
     text "second" wrap=#true
@@ -590,7 +591,7 @@ panel width=120 padding=4 gap=8 {
     password
 }
 panel { separator; }
-panel width=120 { separator; }
+panel width=120 radius=0 { separator; }
 "#,
         )?;
         let layout = Layout::new(
@@ -611,6 +612,7 @@ panel width=120 { separator; }
         assert_eq!(entries[2].text_lines, ["second", ""]);
         let [left, top, width, height] = entries[0].shape.rect;
         assert_eq!(height, 80.0);
+        assert_eq!(entries[1].shape.radius, 6.0);
         assert_eq!(entries[1].tag, 0x12);
         assert_eq!(
             entries[1].shape.rect,
@@ -619,6 +621,7 @@ panel width=120 { separator; }
         assert_eq!(entries[2].shape.rect[1], top + height + 8.0 + 2.0 + 8.0);
         assert_eq!(layout.panels[1].entries[0].tag, 0x31);
         assert_eq!(layout.panels[1].entries[0].shape.rect[3], 1.0);
+        assert_eq!(layout.panels[1].entries[0].shape.radius, 0.5);
         Ok(())
     }
 
