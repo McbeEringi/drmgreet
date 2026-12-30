@@ -66,7 +66,7 @@ By default, `make test-qemu` passes the generated `config.kdl` and `main.frag` t
 make test-qemu QEMU_ARGS='--config preview.kdl --shader shaders/preview.frag'
 ```
 
-`make test-qemu` packages the first `image.*` file in the project root as `/etc/image.*` in the guest. Use `--image` to select a different file.
+`make test-qemu` packages the first `image.*` file in the project root as `/etc/drmgreet/image.*` in the guest. Use `--image` to select a different file.
 
 ```sh
 make test-qemu QEMU_ARGS='--image backgrounds/preview.png'
@@ -209,7 +209,7 @@ drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader 
 
 `uniform float time` receives monotonic seconds since process startup. If `time` is active in the linked shader, drmgreet composites every frame. A declaration optimized out by the linker leaves rendering driven by input and UI changes.
 
-The built-in GLES shader uses the first `/etc/image.*` match as the background and applies a centered cover crop. PNG, JPEG, and WebP are supported. If the match cannot be decoded or is absent, the shader receives a transparent 1×1 texture with `image_resolution = vec2(0.0)`. Custom shaders can declare `uniform sampler2D image` and `uniform vec2 image_resolution` to use the background. Texture coordinates start at the bottom left.
+The built-in GLES shader uses the first `/etc/drmgreet/image.*` match as the background and applies a centered cover crop. PNG, JPEG, and WebP are supported. If the match cannot be decoded or is absent, the shader receives a transparent 1×1 texture with `image_resolution = vec2(0.0)`. Custom shaders can declare `uniform sampler2D image` and `uniform vec2 image_resolution` to use the background. Texture coordinates start at the bottom left.
 
 drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user.
 

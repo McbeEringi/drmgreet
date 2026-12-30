@@ -231,7 +231,7 @@ def populate_guest(work, guest, binary, version, busybox, localtime, config, sha
     if shader is not None:
         copy_into(guest, shader, "/etc/drmgreet/main.frag")
     if background is not None:
-        copy_into(guest, background, f"/etc/image{background.suffix or '.bin'}")
+        copy_into(guest, background, f"/etc/drmgreet/image{background.suffix or '.bin'}")
     for file in (work / "font-files").read_text().splitlines():
         path = Path(file)
         if not path.is_absolute():
@@ -288,7 +288,7 @@ def main():
     parser.add_argument("--build-only", action="store_true", help="generate the initramfs without launching QEMU")
     parser.add_argument("--config", type=Path, help="KDL file to install as /etc/drmgreet/config.kdl")
     parser.add_argument("--shader", type=Path, help="fragment shader to install as /etc/drmgreet/main.frag for GLES")
-    parser.add_argument("--image", type=Path, help="background image to install as /etc/image.*")
+    parser.add_argument("--image", type=Path, help="background image to install as /etc/drmgreet/image.*")
     args = parser.parse_args()
     config = args.config
     if config is None and (value := os.environ.get("GREETER_QEMU_CONFIG")):

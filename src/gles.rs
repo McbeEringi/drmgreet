@@ -151,7 +151,12 @@ impl Renderer {
         }
         let gl = egl.activate(config)?;
         let _ = egl::API.swap_interval(display, 0);
-        let painter = Painter::new(gl, sizes, Some(Path::new(SHADER_PATH)), Path::new("/etc"))?;
+        let painter = Painter::new(
+            gl,
+            sizes,
+            Some(Path::new(SHADER_PATH)),
+            Path::new("/etc/drmgreet"),
+        )?;
         Ok(Self {
             painter,
             egl,
