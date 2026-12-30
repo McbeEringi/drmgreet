@@ -295,7 +295,8 @@ fn paint(
             let rect = entry.shape.rect;
             let [left, top, width, height] = rect.map(|value| value as i32);
             let baseline = top + panel.padding + 18;
-            let available = (width - 2 * panel.padding).max(0);
+            let padding = panel.padding.min(width / 2);
+            let available = width - 2 * padding;
             let cell = CELL_HEIGHT as i32;
             let lines = ((height - 2 * panel.padding) / cell).max(0) as usize;
             let mut draw_text = |text: &str, brightness| {
@@ -305,7 +306,8 @@ fn paint(
                 for (row, line) in text.lines().take(lines).enumerate() {
                     let safe = safe(line);
                     let (line, ink) = out.measure(&safe, available);
-                    let x = left + (width - (ink.end - ink.start)) / 2 - ink.start;
+                    let x = left + padding + panel.align.offset(available - (ink.end - ink.start))
+                        - ink.start;
                     out.entry_text(x, baseline + row as i32 * cell, line, brightness, rect);
                 }
             };
@@ -332,7 +334,8 @@ fn paint(
                         }
                     };
                     let text = safe(if value.is_empty() { label } else { value });
-                    let target = out.field_text_origin(&text, rect, panel.padding) as f32;
+                    let target =
+                        out.field_text_origin(&text, rect, panel.padding, panel.align) as f32;
                     let animation = alignment.fields[field.row()].get_or_insert_with(|| {
                         FieldAnimation::new(content, target, &settings.animation)
                     });
@@ -756,7 +759,12 @@ mod tests {
             let rect = Layout::new((width, height), &settings, |_| "", &[], |_, _| 0)
                 .focus(0.0)
                 .rect;
-            let origin = canvas.field_text_origin(text, rect, i32::from(settings.panel[0].padding));
+            let origin = canvas.field_text_origin(
+                text,
+                rect,
+                i32::from(settings.panel[0].padding),
+                settings.panel[0].align,
+            );
             canvas.entry_text(
                 origin,
                 rect[1] as i32 + i32::from(settings.panel[0].padding) + 18,

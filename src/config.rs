@@ -47,6 +47,7 @@ impl Default for Settings {
                 },
                 PanelSettings {
                     position: "bottom right".into(),
+                    align: Align::Left,
                     entry: vec![Entry::Text(TextSettings::template("${log}"))],
                     ..PanelSettings::default()
                 },
@@ -56,9 +57,36 @@ impl Default for Settings {
     }
 }
 
+#[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+impl Align {
+    pub(crate) fn offset(self, free: i32) -> i32 {
+        match self {
+            Self::Left => 0,
+            Self::Center => free / 2,
+            Self::Right => free,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Center => "center",
+            Self::Right => "right",
+        }
+    }
+}
+
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct PanelSettings {
     pub(crate) position: String,
+    pub(crate) align: Align,
     pub(crate) width: Option<NonZeroU16>,
     pub(crate) padding: u16,
     pub(crate) gap: u16,
@@ -71,6 +99,7 @@ impl Default for PanelSettings {
     fn default() -> Self {
         Self {
             position: "center".into(),
+            align: Align::Center,
             width: None,
             padding: 4,
             gap: 4,
@@ -256,6 +285,14 @@ impl PanelSettings {
         for (key, value) in properties(node)? {
             match key {
                 "position" => panel.position = string(node, value)?,
+                "align" => {
+                    panel.align = match value.as_string() {
+                        Some("left") => Align::Left,
+                        Some("center") => Align::Center,
+                        Some("right") => Align::Right,
+                        _ => return Err(invalid(node, "align=left, align=center, or align=right")),
+                    }
+                }
                 "width" => {
                     panel.width = if *value == KdlValue::Null {
                         None
@@ -331,8 +368,9 @@ impl Settings {
         for panel in settings.panel {
             writeln!(
                 output,
-                "\npanel position={} width={} padding={} gap={} radius={} margin={} {{",
+                "\npanel position={} align={} width={} padding={} gap={} radius={} margin={} {{",
                 KdlValue::String(panel.position),
+                panel.align.name(),
                 panel
                     .width
                     .map_or(KdlValue::Null, |width| KdlValue::Integer(
@@ -544,6 +582,19 @@ animation {
     }
 
     #[test]
+    fn panel_alignment_defaults_to_center_and_accepts_all_sides() -> Result<()> {
+        let settings = Settings::parse(
+            "panel { session; user; password; }\npanel align=left { text \"left\"; }\npanel align=right { text \"right\"; }",
+        )?;
+        assert_eq!(settings.panel[0].align, Align::Center);
+        assert_eq!(settings.panel[1].align.offset(11), 0);
+        assert_eq!(settings.panel[0].align.offset(11), 5);
+        assert_eq!(settings.panel[2].align.offset(11), 11);
+        assert_eq!(Settings::default().panel[2].align, Align::Left);
+        Ok(())
+    }
+
+    #[test]
     fn rejects_invalid_settings() {
         for invalid in [
             "font = 'old TOML'",
@@ -552,6 +603,7 @@ animation {
             "font 3",
             "font \"one\"\nfont \"two\"",
             "panel width=0 {}",
+            "panel align=justify {}",
             "panel { startup-time; }",
             "animation { notice-fade-ms -1; }",
         ] {

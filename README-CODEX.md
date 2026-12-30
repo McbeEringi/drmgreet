@@ -164,7 +164,7 @@ Use a `panel` block for each panel and list its entries inside in display order.
 - `text template="${date:%F %R}"` formats local time using libc's `strftime`. Date templates are evaluated on second boundaries, and the UI is redrawn only when the resulting string changes. `${startup_time}` is the time to the first DRM frame in milliseconds.
 - `text cmd="hostname" update=0` executes a shell command and displays its stdout. `update` is accepted only with `cmd`, in seconds. It defaults to 1, and `0` runs the command once.
 
-`position` accepts CSS-style values such as `center`, `left top`, `75% 25%`, or `right 12px bottom 8px`. Use `width` for the maximum entry width, `padding` for the space inside entries, `gap` for the space between entries, `radius` for entry corner radius, and `margin` for the space from the entries to the panel edge. Sizes are in pixels. Panels shrink on narrow outputs. Omit `width` or set `width=#null` to size the panel to its widest visible entry.
+`position` accepts CSS-style values such as `center`, `left top`, `75% 25%`, or `right 12px bottom 8px`. Use `width` for the maximum entry width, `padding` for the space inside entries, `gap` for the space between entries, `radius` for entry corner radius, and `margin` for the space from the entries to the panel edge. Sizes are in pixels. Panels shrink on narrow outputs. Omit `width` or set `width=#null` to size the panel to its widest visible entry. Set `align` to `left`, `center` (the default), or `right` to align text inside the panel.
 
 ```kdl
 display-padding 16
@@ -181,7 +181,7 @@ panel position="bottom left" width=180 {
     text template="Startup: ${startup_time} ms"
 }
 
-panel position="bottom right" {
+panel position="bottom right" align=left {
     text template="${log}"
 }
 ```

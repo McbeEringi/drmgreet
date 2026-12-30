@@ -265,7 +265,13 @@ impl Canvas<'_> {
         self.fonts.measure(text, max_width)
     }
 
-    pub(crate) fn field_text_origin(&mut self, text: &str, rect: [f32; 4], padding: i32) -> i32 {
+    pub(crate) fn field_text_origin(
+        &mut self,
+        text: &str,
+        rect: [f32; 4],
+        padding: i32,
+        align: crate::config::Align,
+    ) -> i32 {
         let [left, _, width, _] = rect.map(|value| value as i32);
         let (_, ink) = self.measure(text, i32::MAX);
         let text_width = ink.end - ink.start;
@@ -273,7 +279,7 @@ impl Canvas<'_> {
         if text_width > width - 2 * padding {
             left + width - padding - ink.end
         } else {
-            left + (width - text_width) / 2 - ink.start
+            left + padding + align.offset(width - 2 * padding - text_width) - ink.start
         }
     }
 

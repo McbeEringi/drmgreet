@@ -164,7 +164,7 @@ user = "greeter"
 - `text template="${date:%F %R}"` は libc の `strftime` でローカル時刻を整形します。秒が変わったときに再評価し、結果が変わった場合だけ再描画します。`${startup_time}` は初回 DRM 描画までのミリ秒数です。
 - `text cmd="hostname" update=0` はシェルコマンドの標準出力を表示します。`update` は `cmd` 専用で、秒単位です。既定は1秒、`0` は一度だけ実行します。
 
-`position` は `center`、`left top`、`75% 25%`、`right 12px bottom 8px` などの指定を受け付けます。`width` は entry の最大幅、`padding` は entry 内の余白、`gap` は entry 同士の間隔、`radius` は entry の角丸半径、`margin` は entry の外側からパネル端までの余白です。いずれもピクセル単位です。画面が狭い場合はパネル幅を縮めます。 `width` を省略するか `width=#null` にすると、表示される entry のうち最も幅の広いものに合わせます。
+`position` は `center`、`left top`、`75% 25%`、`right 12px bottom 8px` などの指定を受け付けます。`width` は entry の最大幅、`padding` は entry 内の余白、`gap` は entry 同士の間隔、`radius` は entry の角丸半径、`margin` は entry の外側からパネル端までの余白です。いずれもピクセル単位です。画面が狭い場合はパネル幅を縮めます。 `width` を省略するか `width=#null` にすると、表示される entry のうち最も幅の広いものに合わせます。 `align` はパネル内の文字揃えを指定します。`left`、`center`（既定）、`right` が使えます。
 
 ```kdl
 display-padding 16
@@ -181,7 +181,7 @@ panel position="bottom left" width=180 {
     text template="Startup: ${startup_time} ms"
 }
 
-panel position="bottom right" {
+panel position="bottom right" align=left {
     text template="${log}"
 }
 ```

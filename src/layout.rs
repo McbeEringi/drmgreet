@@ -1,5 +1,5 @@
 use crate::{
-    config::{Entry, PanelSettings, Settings},
+    config::{Align, Entry, PanelSettings, Settings},
     form::Field,
 };
 
@@ -143,6 +143,7 @@ pub(crate) struct Panel<'a> {
     pub(crate) tag: u8,
     pub(crate) shape: Shape,
     pub(crate) padding: i32,
+    pub(crate) align: Align,
     pub(crate) entries: Vec<PanelEntry<'a>>,
 }
 
@@ -341,6 +342,7 @@ impl<'a> Panel<'a> {
                 radius: f32::from(style.radius) + margin as f32,
             },
             padding,
+            align: style.align,
             entries: placed,
         })
     }
