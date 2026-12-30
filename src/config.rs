@@ -29,6 +29,7 @@ impl Default for Settings {
             session_dirs: None,
             panel: vec![
                 PanelSettings {
+                    width: NonZeroU16::new(320),
                     entry: vec![
                         Entry::Text(TextSettings::default()),
                         Entry::Session,
@@ -40,8 +41,13 @@ impl Default for Settings {
                 },
                 PanelSettings {
                     position: "bottom left".into(),
-                    width: NonZeroU16::new(180).unwrap(),
+                    width: NonZeroU16::new(180),
                     entry: vec![Entry::Text(TextSettings::startup_time())],
+                    ..PanelSettings::default()
+                },
+                PanelSettings {
+                    position: "bottom right".into(),
+                    entry: vec![Entry::Text(TextSettings::template("${log}"))],
                     ..PanelSettings::default()
                 },
             ],
@@ -53,7 +59,7 @@ impl Default for Settings {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct PanelSettings {
     pub(crate) position: String,
-    pub(crate) width: NonZeroU16,
+    pub(crate) width: Option<NonZeroU16>,
     pub(crate) padding: u16,
     pub(crate) gap: u16,
     pub(crate) radius: u16,
@@ -65,7 +71,7 @@ impl Default for PanelSettings {
     fn default() -> Self {
         Self {
             position: "center".into(),
-            width: NonZeroU16::new(320).unwrap(),
+            width: None,
             padding: 4,
             gap: 4,
             radius: 6,
@@ -251,8 +257,14 @@ impl PanelSettings {
             match key {
                 "position" => panel.position = string(node, value)?,
                 "width" => {
-                    panel.width = NonZeroU16::new(unsigned(node, value)?)
-                        .ok_or_else(|| invalid(node, "a nonzero width"))?
+                    panel.width = if *value == KdlValue::Null {
+                        None
+                    } else {
+                        Some(
+                            NonZeroU16::new(unsigned(node, value)?)
+                                .ok_or_else(|| invalid(node, "a nonzero width or #null"))?,
+                        )
+                    }
                 }
                 "padding" => panel.padding = unsigned(node, value)?,
                 "gap" => panel.gap = unsigned(node, value)?,
@@ -321,7 +333,11 @@ impl Settings {
                 output,
                 "\npanel position={} width={} padding={} gap={} radius={} margin={} {{",
                 KdlValue::String(panel.position),
-                panel.width,
+                panel
+                    .width
+                    .map_or(KdlValue::Null, |width| KdlValue::Integer(
+                        width.get().into()
+                    )),
                 panel.padding,
                 panel.gap,
                 panel.radius,

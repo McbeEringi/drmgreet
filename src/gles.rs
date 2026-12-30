@@ -315,7 +315,10 @@ fn load_background(directory: &Path, max_size: u32) -> Option<RgbaImage> {
     match decode_background(&path, max_size) {
         Ok(image) => Some(image),
         Err(error) => {
-            eprintln!("drmgreet: background image {}: {error}", path.display());
+            crate::ui_log::report(format!(
+                "drmgreet: background image {}: {error}",
+                path.display()
+            ));
             None
         }
     }
@@ -388,10 +391,10 @@ fn composite_program(gl: &glow::Context, shader: Option<&Path>) -> Result<glow::
         match custom {
             Ok(Some(program)) => return Ok(program),
             Ok(None) => {}
-            Err(error) => eprintln!(
+            Err(error) => crate::ui_log::report(format!(
                 "drmgreet: UI shader {}: {error}; using the built-in shader",
                 path.display(),
-            ),
+            )),
         }
     }
     compile_program(gl, COMPOSITE_VERTEX, DEFAULT_SHADER)
@@ -769,12 +772,22 @@ mod tests {
             &[egl::WIDTH, 32, egl::HEIGHT, 32, egl::NONE],
         )?;
         egl.windows.push(surface);
-        let mut painter = Painter::new(
+        let custom_shader = std::env::temp_dir().join(format!(
+            "drmgreet-invalid-shader-{}.frag",
+            std::process::id()
+        ));
+        fs::write(&custom_shader, "#version 300 es\ninvalid fragment shader")?;
+        let painter = Painter::new(
             egl.activate(config)?,
             &[(32, 32)],
-            None,
+            Some(&custom_shader),
             Path::new("/dev/null"),
-        )?;
+        );
+        fs::remove_file(custom_shader)?;
+        let mut painter = painter?;
+        let diagnostics = crate::ui_log::take();
+        assert!(diagnostics.contains("UI shader"));
+        assert!(diagnostics.contains("using the built-in shader"));
         assert!(
             painter.time.is_none(),
             "the built-in shader leaves time unused"

@@ -388,13 +388,13 @@ impl Display {
         focus: f32,
         _redraw_ui: bool,
         _time: f32,
-        layout: impl Fn((u16, u16)) -> Layout<'ui>,
+        mut layout: impl FnMut((u16, u16), &mut Fonts) -> Layout<'ui>,
         mut paint: impl FnMut(&mut Canvas, &Layout<'ui>, Shape),
     ) -> io::Result<()> {
         let mut flips = Vec::new();
         for (index, state) in self.outputs.iter_mut().enumerate() {
             let (width, height) = state.output.mode.size();
-            let layout = layout((width, height));
+            let layout = layout((width, height), &mut self.fonts);
             let focus_shape = layout.focus(focus);
             #[cfg(not(feature = "gles"))]
             let framebuffer = {

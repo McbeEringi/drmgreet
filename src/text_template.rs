@@ -5,6 +5,7 @@ use std::{cell::OnceCell, ffi::CString, mem::MaybeUninit, ptr};
 enum Part {
     Text(String),
     StartupTime,
+    Log,
     Date(CString),
 }
 
@@ -13,6 +14,7 @@ pub(crate) struct Template {
     pub(crate) source: String,
     parts: Vec<Part>,
     has_date: bool,
+    has_log: bool,
     needs_startup_time: bool,
 }
 
@@ -21,6 +23,7 @@ impl Template {
         let mut parts = Vec::new();
         let mut rest = source.as_str();
         let mut has_date = false;
+        let mut has_log = false;
         let mut needs_startup_time = false;
         while let Some((literal, tail)) = rest.split_once("${") {
             if !literal.is_empty() {
@@ -32,6 +35,9 @@ impl Template {
             if variable == "startup_time" {
                 needs_startup_time = true;
                 parts.push(Part::StartupTime);
+            } else if variable == "log" {
+                has_log = true;
+                parts.push(Part::Log);
             } else if let Some(format) = variable.strip_prefix("date:") {
                 has_date = true;
                 // A literal prefix distinguishes an empty result from a full strftime buffer.
@@ -48,14 +54,16 @@ impl Template {
             source,
             parts,
             has_date,
+            has_log,
             needs_startup_time,
         })
     }
 
-    pub(crate) fn revision(&self, frame: &TextFrame) -> (libc::time_t, bool) {
+    pub(crate) fn revision(&self, frame: &TextFrame) -> (libc::time_t, bool, u64) {
         (
             if self.has_date { frame.second } else { 0 },
             !self.needs_startup_time || frame.startup_time.is_some(),
+            if self.has_log { frame.log_revision } else { 0 },
         )
     }
 
@@ -65,6 +73,7 @@ impl Template {
             match part {
                 Part::Text(text) => output.push_str(text),
                 Part::StartupTime => output.push_str(frame.startup_time.unwrap_or_default()),
+                Part::Log => output.push_str(frame.log),
                 Part::Date(format) => {
                     if let Some(date) = frame.local_time() {
                         append_date(&mut output, date, format);
@@ -79,6 +88,8 @@ impl Template {
 pub(crate) struct TextFrame<'a> {
     second: libc::time_t,
     pub(crate) startup_time: Option<&'a str>,
+    pub(crate) log: &'a str,
+    pub(crate) log_revision: u64,
     local: OnceCell<Option<libc::tm>>,
 }
 
@@ -92,6 +103,8 @@ impl<'a> TextFrame<'a> {
         Self {
             second,
             startup_time,
+            log: "",
+            log_revision: 0,
             local: OnceCell::new(),
         }
     }

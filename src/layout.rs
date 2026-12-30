@@ -156,6 +156,7 @@ impl<'a> Layout<'a> {
         settings: &Settings,
         text: impl Fn(u8) -> &'a str,
         notice: &'a [(&'a str, u8)],
+        mut measure: impl FnMut(&Content<'a>, i32) -> i32,
     ) -> Self {
         let (width, height) = size;
         let inset =
@@ -175,7 +176,15 @@ impl<'a> Layout<'a> {
             });
             let position =
                 Position::parse(&style.position).unwrap_or(Position([Offset::CENTER; 2]));
-            if let Some(panel) = Panel::new(number, style, position, available, inset, entries) {
+            if let Some(panel) = Panel::new(
+                number,
+                style,
+                position,
+                available,
+                inset,
+                entries,
+                &mut measure,
+            ) {
                 panels.push(panel);
             }
         }
@@ -218,6 +227,7 @@ impl<'a> Panel<'a> {
         available: [i32; 2],
         inset: i32,
         entries: impl IntoIterator<Item = (u8, Content<'a>)>,
+        measure: &mut impl FnMut(&Content<'a>, i32) -> i32,
     ) -> Option<Self> {
         let entries: Vec<_> = entries.into_iter().collect();
         let reserved = entries
@@ -229,7 +239,7 @@ impl<'a> Panel<'a> {
         let margin = i32::from(style.margin)
             .min((available[1] - fixed).max(0) / 2)
             .min((available[0] - 1).max(0) / 2);
-        let width = i32::from(style.width.get()).min(available[0] - 2 * margin);
+        let max_width = available[0] - 2 * margin;
         let padding = i32::from(style.padding)
             .min((available[1] - 2 * margin - fixed).max(0) / (reserved.max(1) * 2));
         let gap = i32::from(style.gap);
@@ -286,7 +296,7 @@ impl<'a> Panel<'a> {
                 tag: id,
                 content,
                 shape: Shape {
-                    rect: [0.0, offset as f32, width as f32, height as f32],
+                    rect: [0.0, offset as f32, 0.0, height as f32],
                     radius: f32::from(style.radius),
                 },
             });
@@ -295,11 +305,33 @@ impl<'a> Panel<'a> {
         if placed.is_empty() {
             return None;
         }
+        let width = style
+            .width
+            .map_or_else(
+                || {
+                    placed
+                        .iter()
+                        .map(|entry| {
+                            let padding = if matches!(entry.content, Content::Field(_)) {
+                                padding.max(crate::text::CELL_WIDTH as i32)
+                            } else {
+                                padding
+                            };
+                            measure(&entry.content, (max_width - 2 * padding).max(0)) + 2 * padding
+                        })
+                        .max()
+                        .unwrap_or(0)
+                        .max(1)
+                },
+                |width| i32::from(width.get()),
+            )
+            .min(max_width);
         let size = [width + 2 * margin, offset + 2 * margin];
         let x = inset + position.0[0].at(available[0] - size[0]);
         let y = inset + position.0[1].at(available[1] - size[1]);
         for entry in &mut placed {
             entry.shape.rect[0] = (x + margin) as f32;
+            entry.shape.rect[2] = width as f32;
             entry.shape.rect[1] += (y + margin) as f32;
         }
         Some(Self {
@@ -355,8 +387,13 @@ mod tests {
             Layout::new(
                 (800, 600),
                 &config,
-                |id| if id == 0x21 { startup } else { "Welcome" },
+                |id| match id {
+                    0x11 => "Welcome",
+                    0x21 => startup,
+                    _ => "",
+                },
                 notice,
+                |_, _| 0,
             )
         };
         let blank = build(&[], "");
@@ -370,6 +407,38 @@ mod tests {
         assert_eq!(startup.entries[0].tag, 0x21);
         assert_eq!(startup.shape.rect[0], 16.0);
         assert_eq!(startup.shape.rect[1] + startup.shape.rect[3], 584.0);
+    }
+
+    #[test]
+    fn automatic_width_measures_only_entries_that_are_placed() -> crate::Result<()> {
+        let settings = Settings::parse(
+            r#"
+panel width=320 { session; user; password; }
+panel position="bottom right" width=#null {
+    text template="${log}"
+    text "Second line"
+}
+panel position="left" { text template="${log}"; }
+"#,
+        )?;
+        let layout = Layout::new(
+            (800, 600),
+            &settings,
+            |id| if id == 0x22 { "Second line" } else { "" },
+            &[],
+            |entry, _| match entry {
+                Content::Text("Second line") => 90,
+                _ => panic!("only the visible text in the automatic-width panel is measured"),
+            },
+        );
+        assert_eq!(layout.panels.len(), 2);
+        let panel = &layout.panels[1];
+        assert_eq!(panel.entries.len(), 1);
+        assert_eq!(panel.entries[0].tag, 0x22);
+        assert_eq!(panel.entries[0].shape.rect[2], 98.0);
+        assert_eq!(panel.shape.rect[2], 114.0);
+        assert_eq!(panel.shape.rect[0] + panel.shape.rect[2], 784.0);
+        Ok(())
     }
 
     #[test]
@@ -404,7 +473,13 @@ panel position="right bottom" width=300 margin=8 {
 "#,
         )?;
         let text = |id| if id == 0x11 { "first\nsecond" } else { "" };
-        let layout = Layout::new((800, 600), &config, text, &[("Preview mode", 255)]);
+        let layout = Layout::new(
+            (800, 600),
+            &config,
+            text,
+            &[("Preview mode", 255)],
+            |_, _| 0,
+        );
         let [first, second] = layout.panels.as_slice() else {
             panic!("expected two configured panels");
         };

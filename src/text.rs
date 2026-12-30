@@ -125,6 +125,37 @@ impl Fonts {
         })
     }
 
+    pub(crate) fn measure<'a>(&mut self, text: &'a str, max_width: i32) -> (&'a str, Range<i32>) {
+        let mut origin = 0;
+        let mut end = 0;
+        let mut bounds = 0..0;
+        for (index, ch) in text.char_indices() {
+            let mut step = advance(ch);
+            if ch != ' ' {
+                let ink = &self.glyph(ch).ink;
+                if private_use(ch) {
+                    step = step.max(ink.end);
+                }
+                if !ink.is_empty() {
+                    let left = origin + ink.start;
+                    let right = origin + ink.end;
+                    let next = if bounds.is_empty() {
+                        left..right
+                    } else {
+                        bounds.start.min(left)..bounds.end.max(right)
+                    };
+                    if next.end - next.start > max_width {
+                        break;
+                    }
+                    bounds = next;
+                }
+            }
+            origin += step;
+            end = index + ch.len_utf8();
+        }
+        (&text[..end], bounds)
+    }
+
     fn rasterize(&mut self, ch: char) -> Option<Glyph> {
         self.primary
             .rasterize(ch)
@@ -231,34 +262,7 @@ impl Canvas<'_> {
     }
 
     pub(crate) fn measure<'a>(&mut self, text: &'a str, max_width: i32) -> (&'a str, Range<i32>) {
-        let mut origin = 0;
-        let mut end = 0;
-        let mut bounds = 0..0;
-        for (index, ch) in text.char_indices() {
-            let mut step = advance(ch);
-            if ch != ' ' {
-                let ink = &self.fonts.glyph(ch).ink;
-                if private_use(ch) {
-                    step = step.max(ink.end);
-                }
-                if !ink.is_empty() {
-                    let left = origin + ink.start;
-                    let right = origin + ink.end;
-                    let next = if bounds.is_empty() {
-                        left..right
-                    } else {
-                        bounds.start.min(left)..bounds.end.max(right)
-                    };
-                    if next.end - next.start > max_width {
-                        break;
-                    }
-                    bounds = next;
-                }
-            }
-            origin += step;
-            end = index + ch.len_utf8();
-        }
-        (&text[..end], bounds)
+        self.fonts.measure(text, max_width)
     }
 
     pub(crate) fn field_text_origin(&mut self, text: &str, rect: [f32; 4], padding: i32) -> i32 {

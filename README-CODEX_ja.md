@@ -164,7 +164,7 @@ user = "greeter"
 - `text template="${date:%F %R}"` は libc の `strftime` でローカル時刻を整形します。秒が変わったときに再評価し、結果が変わった場合だけ再描画します。`${startup_time}` は初回 DRM 描画までのミリ秒数です。
 - `text cmd="hostname" update=0` はシェルコマンドの標準出力を表示します。`update` は `cmd` 専用で、秒単位です。既定は1秒、`0` は一度だけ実行します。
 
-`position` は `center`、`left top`、`75% 25%`、`right 12px bottom 8px` などの指定を受け付けます。`width` は entry の最大幅、`padding` は entry 内の余白、`gap` は entry 同士の間隔、`radius` は entry の角丸半径、`margin` は entry の外側からパネル端までの余白です。いずれもピクセル単位です。画面が狭い場合はパネル幅を縮めます。
+`position` は `center`、`left top`、`75% 25%`、`right 12px bottom 8px` などの指定を受け付けます。`width` は entry の最大幅、`padding` は entry 内の余白、`gap` は entry 同士の間隔、`radius` は entry の角丸半径、`margin` は entry の外側からパネル端までの余白です。いずれもピクセル単位です。画面が狭い場合はパネル幅を縮めます。 `width` を省略するか `width=#null` にすると、表示される entry のうち最も幅の広いものに合わせます。
 
 ```kdl
 display-padding 16
@@ -180,9 +180,15 @@ panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
 panel position="bottom left" width=180 {
     text template="Startup: ${startup_time} ms"
 }
+
+panel position="bottom right" {
+    text template="${log}"
+}
 ```
 
 `notice` は空でも1行分の領域を確保します。メッセージの切り替えはクロスフェードし、Esc で消すとフェードアウトします。各 `text` コマンドは最初の DRM 描画後に実行されます。環境変数 `STARTUP_TIME` はプロセス開始からその描画が完了するまでの時間を、単位を含まないミリ秒の整数で渡します。旧 `startup-time` は上の `text` と同じ動作です。
+
+`${log}` はシェーダーのコンパイル・リンク失敗や背景画像の読み込み失敗など、動作を継続できる診断を表示します。`text template="${log}"` はログが空のときに領域を取らず、その entry だけのパネルも表示されません。
 
 アニメーションの時間はミリ秒で指定します。`0` にすると、その効果は即時に切り替わります。
 

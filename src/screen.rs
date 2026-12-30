@@ -15,6 +15,7 @@ use crossterm::{
 };
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     io,
     sync::{
@@ -36,6 +37,8 @@ pub(crate) struct Screen<'a> {
     text: HashMap<u8, TextOutput>,
     started: Instant,
     startup_time: Option<String>,
+    log: String,
+    log_revision: u64,
     notice: NoticeFade,
     focus: Option<Animation>,
     alignment: HashMap<(u16, u16), [Option<FieldAnimation>; 3]>,
@@ -240,15 +243,7 @@ struct AlignmentFrame<'a> {
     now: Instant,
 }
 
-fn paint(
-    out: &mut Canvas,
-    settings: &Settings,
-    layout: &Layout,
-    focus: Shape,
-    form: &Form,
-    sessions: &[Session],
-    alignment: &mut AlignmentFrame,
-) {
+fn field_rows<'a>(form: &'a Form, sessions: &'a [Session]) -> [(&'a str, Cow<'a, str>); 3] {
     let (auth_label, auth_value) = match &form.prompt {
         Some(Prompt::Text { label, secret }) => {
             let label = if label.is_empty() {
@@ -270,19 +265,28 @@ fn paint(
         Some(Prompt::Notice) => ("Response", "Press Enter to continue".into()),
         None => ("Password", "*".repeat(form.answer.chars().count())),
     };
-    let rows = [
+    [
         (
-            Field::Session,
             "Session",
-            form.session.map_or("", |index| &sessions[index].name),
+            Cow::Borrowed(form.session.map_or("", |index| &sessions[index].name)),
         ),
         (
-            Field::User,
             "User",
-            form.user_edit.as_deref().unwrap_or(&form.user),
+            Cow::Borrowed(form.user_edit.as_deref().unwrap_or(&form.user)),
         ),
-        (Field::Password, auth_label, &auth_value),
-    ];
+        (auth_label, Cow::Owned(auth_value)),
+    ]
+}
+
+fn paint(
+    out: &mut Canvas,
+    settings: &Settings,
+    layout: &Layout,
+    focus: Shape,
+    form: &Form,
+    rows: &[(&str, Cow<'_, str>); 3],
+    alignment: &mut AlignmentFrame,
+) {
     out.paint_pixel_background(layout, focus);
     for panel in &layout.panels {
         out.region(panel.shape, panel.tag);
@@ -313,7 +317,7 @@ fn paint(
                     }
                 }
                 Content::Field(field) => {
-                    let (_, label, value) = rows[field.row()];
+                    let (label, value) = &rows[field.row()];
                     let content = if field == Field::Password && form.verifying {
                         FieldContent::Verifying
                     } else if value.is_empty() {
@@ -360,6 +364,8 @@ impl<'a> Screen<'a> {
             text: HashMap::new(),
             started,
             startup_time: None,
+            log: String::new(),
+            log_revision: 0,
             notice: NoticeFade::new(Duration::from_millis(
                 settings.animation.notice_fade_ms.into(),
             )),
@@ -380,22 +386,46 @@ impl<'a> Screen<'a> {
         let text = &self.text;
         let time = now.duration_since(self.started).as_secs_f32();
         let notice: Vec<_> = self.notice.visible(now).collect();
+        let rows = field_rows(form, sessions);
         self.display.draw(
             focus,
             redraw_ui,
             time,
-            |size| {
+            |size, fonts| {
                 Layout::new(
                     size,
                     settings,
                     |id| text.get(&id).map_or("", |output| &output.text),
                     &notice,
+                    |entry, max_width| {
+                        let mut measure = |text: &str| {
+                            text.lines()
+                                .map(|line| {
+                                    let (_, ink) = fonts.measure(&safe(line), max_width);
+                                    ink.end - ink.start
+                                })
+                                .max()
+                                .unwrap_or(0)
+                        };
+                        match entry {
+                            Content::Text(text) => measure(text),
+                            Content::Notice(layers) => layers
+                                .iter()
+                                .map(|(text, _)| measure(text))
+                                .max()
+                                .unwrap_or(0),
+                            Content::Field(field) => {
+                                let (label, value) = &rows[field.row()];
+                                measure(label).max(measure(value))
+                            }
+                        }
+                    },
                 )
             },
             |out, layout, focus| {
                 let fields = self.alignment.entry((out.width, out.height)).or_default();
                 let mut alignment = AlignmentFrame { fields, now };
-                paint(out, settings, layout, focus, form, sessions, &mut alignment);
+                paint(out, settings, layout, focus, form, &rows, &mut alignment);
             },
         )?;
         if self.startup_time.is_none() && self.display.has_outputs() {
@@ -436,7 +466,14 @@ impl<'a> Screen<'a> {
             {
                 return Err("terminal disconnected".into());
             }
-            let text_frame = TextFrame::new(self.startup_time.as_deref());
+            let messages = crate::ui_log::take();
+            if !messages.is_empty() {
+                crate::ui_log::prepend(&mut self.log, &messages);
+                self.log_revision = self.log_revision.wrapping_add(1);
+            }
+            let mut text_frame = TextFrame::new(self.startup_time.as_deref());
+            text_frame.log = &self.log;
+            text_frame.log_revision = self.log_revision;
             for (panel, style) in self.settings.panel.iter().enumerate() {
                 for (entry, settings) in style.entry.iter().enumerate() {
                     if let Entry::Text(settings) = settings {
@@ -716,7 +753,7 @@ mod tests {
                 height,
                 fonts: &mut fonts,
             };
-            let rect = Layout::new((width, height), &settings, |_| "", &[])
+            let rect = Layout::new((width, height), &settings, |_| "", &[], |_, _| 0)
                 .focus(0.0)
                 .rect;
             let origin = canvas.field_text_origin(text, rect, i32::from(settings.panel[0].padding));
@@ -742,7 +779,7 @@ mod tests {
         render("Odd");
         render("Even");
         let span = render(&"W".repeat(50));
-        let [left, _, width, _] = Layout::new((width, height), &settings, |_| "", &[])
+        let [left, _, width, _] = Layout::new((width, height), &settings, |_| "", &[], |_, _| 0)
             .focus(0.0)
             .rect;
         assert!(span.start as f32 >= left);
@@ -791,15 +828,22 @@ mod tests {
                 &Layout::new(
                     (width, height),
                     &settings,
-                    |_| "Welcome back!\n2026-12-29 00:00",
+                    |tag| {
+                        if tag == 0x11 {
+                            "Welcome back!\n2026-12-29 00:00"
+                        } else {
+                            ""
+                        }
+                    },
                     &[(&form.notice, 255)],
+                    |_, _| 0,
                 ),
                 Shape {
                     rect: [0.0; 4],
                     radius: 0.0,
                 },
                 form,
-                &sessions,
+                &field_rows(form, &sessions),
                 &mut AlignmentFrame {
                     fields: &mut Default::default(),
                     now: Instant::now(),

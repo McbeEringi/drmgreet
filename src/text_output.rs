@@ -13,7 +13,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(5);
 pub(crate) struct TextOutput {
     pub(crate) text: String,
     last_run: Option<Instant>,
-    template_revision: Option<(libc::time_t, bool)>,
+    template_revision: Option<(libc::time_t, bool, u64)>,
     running: Option<Running>,
 }
 
@@ -167,6 +167,26 @@ mod tests {
         assert!(!timing.update(&startup, &first));
         assert!(timing.update(&startup, &next));
         assert_eq!(timing.text, "Startup: 25 ms");
+        Ok(())
+    }
+
+    #[test]
+    fn log_template_changes_without_a_clock_tick() -> crate::Result<()> {
+        use crate::text_template::Template;
+
+        let settings = TextSettings::Template(Template::parse("${log}".into())?);
+        let mut log = TextOutput::default();
+        let mut frame = TextFrame::at(0, None);
+        assert!(!log.update(&settings, &frame));
+        frame.log = "Shader did not compile";
+        frame.log_revision = 1;
+        assert!(log.update(&settings, &frame));
+        assert_eq!(log.text, frame.log);
+        assert!(!log.update(&settings, &frame));
+        frame.log = "";
+        frame.log_revision = 2;
+        assert!(log.update(&settings, &frame));
+        assert!(log.text.is_empty());
         Ok(())
     }
 

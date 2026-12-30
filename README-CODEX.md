@@ -164,7 +164,7 @@ Use a `panel` block for each panel and list its entries inside in display order.
 - `text template="${date:%F %R}"` formats local time using libc's `strftime`. Date templates are evaluated on second boundaries, and the UI is redrawn only when the resulting string changes. `${startup_time}` is the time to the first DRM frame in milliseconds.
 - `text cmd="hostname" update=0` executes a shell command and displays its stdout. `update` is accepted only with `cmd`, in seconds. It defaults to 1, and `0` runs the command once.
 
-`position` accepts CSS-style values such as `center`, `left top`, `75% 25%`, or `right 12px bottom 8px`. Use `width` for the maximum entry width, `padding` for the space inside entries, `gap` for the space between entries, `radius` for entry corner radius, and `margin` for the space from the entries to the panel edge. Sizes are in pixels. Panels shrink on narrow outputs.
+`position` accepts CSS-style values such as `center`, `left top`, `75% 25%`, or `right 12px bottom 8px`. Use `width` for the maximum entry width, `padding` for the space inside entries, `gap` for the space between entries, `radius` for entry corner radius, and `margin` for the space from the entries to the panel edge. Sizes are in pixels. Panels shrink on narrow outputs. Omit `width` or set `width=#null` to size the panel to its widest visible entry.
 
 ```kdl
 display-padding 16
@@ -180,9 +180,15 @@ panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
 panel position="bottom left" width=180 {
     text template="Startup: ${startup_time} ms"
 }
+
+panel position="bottom right" {
+    text template="${log}"
+}
 ```
 
 A `notice` entry reserves one line when empty. Message changes crossfade, including fading in from empty and fading out on Esc. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame as an integer number of milliseconds. The older `startup-time` entry is an alias for the `text` entry above.
+
+`${log}` shows recoverable diagnostics such as shader compilation and link failures or background image errors. An empty `text template="${log}"` takes no space, and its panel is hidden if it has no other visible entries.
 
 Animation durations are set in milliseconds. Use `0` to disable an individual animation.
 

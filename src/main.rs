@@ -14,6 +14,7 @@ mod state;
 mod text;
 mod text_output;
 mod text_template;
+mod ui_log;
 mod vt;
 
 use config::Settings;

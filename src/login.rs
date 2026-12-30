@@ -277,7 +277,7 @@ fn login_with_keys(
                             .sessions
                             .insert(state.last_user.clone(), session.id.clone());
                         if let Err(error) = state.save() {
-                            eprintln!("could not remember session: {error}");
+                            crate::ui_log::report(format!("could not remember session: {error}"));
                         }
                     }
                     return Ok(());
