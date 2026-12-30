@@ -131,7 +131,7 @@ Use `PREFIX` to change the binary installation prefix and `DATADIR` to change th
 
 `make config.kdl` takes the built-in settings printed by `--print-default-config` and saves a fully commented template as `config.kdl` at the repository root. The template includes an example for `session-dirs`.
 
-drmgreet reads `/etc/drmgreet/config.kdl`. If the file or any setting is omitted, drmgreet uses the defaults. To start from the installed template, run the following once.
+drmgreet reads `/etc/drmgreet/config.kdl`. If the file or any setting is omitted, drmgreet uses the defaults. If the file cannot be read or contains invalid settings, drmgreet reports the issue in `${log}` and starts with the built-in configuration. To start from the installed template, run the following once.
 
 ```sh
 sudo install -D -m 0644 /usr/share/drmgreet/config.kdl /etc/drmgreet/config.kdl

@@ -31,7 +31,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn run(preview_delay: Option<Duration>, started: Instant) -> Result<()> {
     let preview = preview_delay.is_some();
-    let settings = Settings::load()?;
+    let settings = Settings::load();
     let connection = Connection::open(preview_delay)?;
     let sessions = sessions::load(preview, settings.session_dirs.as_deref());
     if sessions.is_empty() {
@@ -60,8 +60,13 @@ fn main() {
             .and_then(|ms| run_preview(Duration::from_millis(ms.into()), started)),
         [arg] if arg == "--print-default-config" => Settings::default_config_kdl()
             .and_then(|config| Ok(io::stdout().lock().write_all(config.as_bytes())?)),
-        [arg, path] if arg == "--print-config-font" => Settings::read(std::path::Path::new(path))
-            .and_then(|settings| Ok(io::stdout().lock().write_all(settings.font.as_bytes())?)),
+        [arg, path] if arg == "--print-config-font" => {
+            let settings = Settings::load_from(std::path::Path::new(path));
+            io::stdout()
+                .lock()
+                .write_all(settings.font.as_bytes())
+                .map_err(Into::into)
+        }
         [arg] if arg == "--print-default-shader" => io::stdout()
             .lock()
             .write_all(DEFAULT_SHADER.as_bytes())

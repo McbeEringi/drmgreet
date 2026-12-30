@@ -508,19 +508,25 @@ impl Settings {
         Ok(settings)
     }
 
-    pub(crate) fn read(path: &Path) -> Result<Self> {
-        let contents =
-            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        Self::parse(&contents).map_err(|error| format!("{}: {error}", path.display()).into())
+    pub(crate) fn load() -> Self {
+        Self::load_from(Path::new(CONFIG_PATH))
     }
 
-    pub(crate) fn load() -> Result<Self> {
-        match fs::read_to_string(CONFIG_PATH) {
-            Ok(contents) => {
-                Self::parse(&contents).map_err(|error| format!("{CONFIG_PATH}: {error}").into())
+    pub(crate) fn load_from(path: &Path) -> Self {
+        let result = match fs::read_to_string(path) {
+            Ok(contents) => Self::parse(&contents),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::default(),
+            Err(error) => Err(error.into()),
+        };
+        match result {
+            Ok(settings) => settings,
+            Err(error) => {
+                crate::ui_log::report(format!(
+                    "drmgreet: config {}: {error}; using the built-in configuration",
+                    path.display()
+                ));
+                Self::default()
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(format!("{CONFIG_PATH}: {error}").into()),
         }
     }
 }
@@ -528,6 +534,28 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_config_is_reported_and_defaults_are_used() -> Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("drmgreet-config-{}", std::process::id()));
+        fs::create_dir(&directory)?;
+        let path = directory.join("config.kdl");
+        assert_eq!(Settings::load_from(&path), Settings::default());
+        assert!(crate::ui_log::take().is_empty());
+
+        fs::write(&path, "font \"custom\"\nunknown-setting 1\n")?;
+        let settings = Settings::load_from(&path);
+        fs::remove_file(&path)?;
+        fs::remove_dir(&directory)?;
+
+        assert_eq!(settings, Settings::default());
+        let log = crate::ui_log::take();
+        assert!(log.contains(path.to_str().unwrap()));
+        assert!(log.contains("unknown setting unknown-setting"));
+        assert!(log.contains("using the built-in configuration"));
+        Ok(())
+    }
 
     #[test]
     fn template_includes_optional_fields_and_keeps_other_defaults() -> Result<()> {

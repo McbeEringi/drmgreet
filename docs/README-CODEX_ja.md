@@ -131,7 +131,7 @@ sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf
 
 `make config.kdl` は、バイナリの `--print-default-config` が標準出力に出す既定設定を、リポジトリ直下の `config.kdl` に全項目をコメントアウトしたテンプレートとして保存します。`session-dirs` には指定例を出力します。
 
-drmgreet は `/etc/drmgreet/config.kdl` を読み込みます。ファイルや項目を省略すると既定値を使います。インストールしたテンプレートを基に設定するには、初回のみ以下を実行します。
+drmgreet は `/etc/drmgreet/config.kdl` を読み込みます。ファイルや項目を省略すると既定値を使います。ファイルを読み込めない場合や設定に不備がある場合は、`${log}` に警告を出し、組み込み設定で起動します。インストールしたテンプレートを基に設定するには、初回のみ以下を実行します。
 
 ```sh
 sudo install -D -m 0644 /usr/share/drmgreet/config.kdl /etc/drmgreet/config.kdl
