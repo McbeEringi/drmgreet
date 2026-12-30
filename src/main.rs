@@ -28,19 +28,13 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn run(preview: bool, started: Instant) -> Result<()> {
     let settings = Settings::load()?;
-    let mut connection = Connection::open(preview)?;
+    let connection = Connection::open(preview)?;
     let sessions = sessions::load(preview, settings.session_dirs.as_deref());
     if sessions.is_empty() {
         return Err("no Wayland sessions found".into());
     }
     let mut screen = Screen::open(&settings, preview, started)?;
-    login(
-        &mut screen,
-        &settings,
-        |message| connection.send(message),
-        &sessions,
-        preview,
-    )
+    login(&mut screen, &settings, connection, &sessions, preview)
 }
 
 fn main() {

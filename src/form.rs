@@ -56,7 +56,7 @@ pub(crate) struct Form {
     pub(crate) answer: String,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) notice: String,
-    pub(crate) retry: bool,
+    pub(crate) verifying: bool,
 }
 
 impl Form {
@@ -88,7 +88,6 @@ impl Form {
         }
         self.answer.clear();
         self.notice.clear();
-        self.retry = false;
         Ok(())
     }
 

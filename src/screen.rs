@@ -107,11 +107,12 @@ enum FieldContent {
     Placeholder,
     Choice(SelectionSlide),
     Input,
+    Verifying,
 }
 
 impl FieldContent {
     fn brightness(self) -> f32 {
-        if self == Self::Placeholder {
+        if matches!(self, Self::Placeholder | Self::Verifying) {
             PLACEHOLDER_BRIGHTNESS
         } else {
             VALUE_BRIGHTNESS
@@ -144,7 +145,10 @@ impl FieldAnimation {
         now: Instant,
         settings: &AnimationSettings,
     ) -> (f32, u8) {
-        if self.content != content {
+        if self.content != content
+            && self.content != FieldContent::Verifying
+            && content != FieldContent::Verifying
+        {
             let (from, duration) = match content {
                 FieldContent::Placeholder => (origin, 0),
                 FieldContent::Choice(slide) => {
@@ -155,7 +159,7 @@ impl FieldAnimation {
                     };
                     (origin + offset, settings.selection_ms)
                 }
-                FieldContent::Input => (origin, settings.alignment_ms),
+                FieldContent::Input | FieldContent::Verifying => (origin, settings.alignment_ms),
             };
             self.position = Animation::new(from, Duration::from_millis(duration.into()));
             let brightness = if content == FieldContent::Placeholder {
@@ -167,8 +171,8 @@ impl FieldAnimation {
                 brightness,
                 Duration::from_millis(settings.placeholder_fade_ms.into()),
             );
-            self.content = content;
         }
+        self.content = content;
         (
             self.position.update(origin, now).0,
             self.brightness.update(content.brightness(), now).0.round() as u8,
@@ -241,7 +245,6 @@ fn paint(
             (label, value)
         }
         Some(Prompt::Notice) => ("Response", "Press Enter to continue".into()),
-        None if form.retry => ("Password", "Press Enter to retry".into()),
         None => ("Password", "*".repeat(form.answer.chars().count())),
     };
     let rows = [
@@ -262,7 +265,9 @@ fn paint(
         if !(0..i32::from(height)).contains(&row) {
             continue;
         }
-        let content = if value.is_empty() {
+        let content = if field == Field::Password && form.verifying {
+            FieldContent::Verifying
+        } else if value.is_empty() {
             FieldContent::Placeholder
         } else {
             match field {
@@ -273,11 +278,7 @@ fn paint(
                 Field::User | Field::Password => FieldContent::Input,
             }
         };
-        let text = if content == FieldContent::Placeholder {
-            label
-        } else {
-            value
-        };
+        let text = if value.is_empty() { label } else { value };
         let element = match field {
             Field::Session => UiElement::Session,
             Field::User => UiElement::User,
@@ -434,7 +435,7 @@ impl<'a> Screen<'a> {
         form: &Form,
         sessions: &[Session],
         mut redraw: bool,
-    ) -> Result<KeyEvent> {
+    ) -> Result<Option<KeyEvent>> {
         loop {
             if self.stopping.load(Ordering::Relaxed) {
                 return Err("interrupted".into());
@@ -469,7 +470,10 @@ impl<'a> Screen<'a> {
                 self.clock_updated = Some(Instant::now());
             }
             if !self.display.update()? {
-                thread::sleep(Duration::from_millis(50));
+                thread::sleep(INPUT_TIMEOUT);
+                if form.verifying {
+                    return Ok(None);
+                }
                 continue;
             }
             let frame_start = Instant::now();
@@ -502,11 +506,14 @@ impl<'a> Screen<'a> {
                         if key.kind == KeyEventKind::Press
                             || (key.kind == KeyEventKind::Repeat && key.code != KeyCode::Enter) =>
                     {
-                        return Ok(key)
+                        return Ok(Some(key))
                     }
                     Event::Resize(..) => redraw = true,
                     _ => {}
                 }
+            }
+            if form.verifying && !redraw {
+                return Ok(None);
             }
         }
     }
@@ -642,6 +649,36 @@ mod tests {
     }
 
     #[test]
+    fn verification_animates_brightness_without_moving_the_text() {
+        use FieldContent::{Input, Verifying};
+
+        let now = Instant::now();
+        let settings = AnimationSettings {
+            placeholder_fade_ms: 80,
+            ..AnimationSettings::default()
+        };
+        let half = Duration::from_millis(40);
+        let mut field = FieldAnimation::new(Input, 110.0, &settings);
+        assert_eq!(field.update(Verifying, 110.0, now, &settings), (110.0, 255));
+        assert_eq!(
+            field.update(Verifying, 110.0, now + half, &settings),
+            (110.0, 192)
+        );
+        assert_eq!(
+            field.update(Verifying, 110.0, now + half * 2, &settings),
+            (110.0, 128)
+        );
+        assert_eq!(
+            field.update(Input, 110.0, now + half * 2, &settings),
+            (110.0, 128)
+        );
+        assert_eq!(
+            field.update(Input, 110.0, now + half * 4, &settings),
+            (110.0, 255)
+        );
+    }
+
+    #[test]
     #[ignore = "requires a system Fontconfig installation and a font"]
     fn centers_glyph_ink_and_clips_text_to_the_field() -> Result<()> {
         let width = 801u16;
@@ -706,7 +743,7 @@ mod tests {
             answer: "test".into(),
             prompt: None,
             notice: String::new(),
-            retry: false,
+            verifying: false,
         };
         let sessions = crate::sessions::load(true, None);
         let mut render = |form: &Form| {

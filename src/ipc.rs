@@ -21,6 +21,13 @@ impl Connection {
         }
     }
 
+    pub(crate) fn try_clone(&self) -> Result<Self> {
+        Ok(match self {
+            Self::Preview => Self::Preview,
+            Self::Greetd(socket) => Self::Greetd(socket.try_clone()?),
+        })
+    }
+
     pub(crate) fn send(&mut self, message: Value) -> Result<Value> {
         match self {
             Self::Preview => preview_reply(message),
