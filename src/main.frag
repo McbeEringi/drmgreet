@@ -25,7 +25,7 @@ float rounded_rect(vec2 pixel, vec4 rect, float radius) {
 }
 
 vec4 cover(vec2 pixel) {
-    if (image_resolution.x <= 0.) return vec3(0);
+    if (image_resolution.x <= 0.) return vec4(0);
     vec2 scale = resolution / image_resolution;
     vec2 extent = image_resolution * max(scale.x, scale.y);
     return texture(image, (pixel - resolution * .5) / extent + .5);
