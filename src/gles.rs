@@ -525,6 +525,8 @@ impl Painter {
     fn finish(&mut self, index: usize, focus_rect: [f32; 4]) {
         self.flush();
         let target = &self.targets[index];
+        let [x, top, width, height] = focus_rect;
+        let focus_rect = [x, f32::from(target.size.1) - top - height, width, height];
         unsafe {
             self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             self.gl.bind_texture(glow::TEXTURE_2D, Some(target.texture));

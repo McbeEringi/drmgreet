@@ -6,7 +6,7 @@ precision highp float;
 //      7 notice, 8 preview, 9 help, 10 startup time.
 uniform highp sampler2D ui_texture;
 uniform vec2 resolution;
-// Animated x, y, width, height in pixels, with the origin at the top left.
+// Animated x, y, width, height in pixels, with the origin at the bottom left.
 uniform vec4 focus_rect;
 out vec4 color;
 
@@ -21,7 +21,6 @@ float focus_shape(vec2 pixel) {
 
 void main() {
     float ink = texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).r;
-    vec2 pixel = vec2(gl_FragCoord.x, resolution.y - gl_FragCoord.y);
-    vec3 focus = vec3(0.14, 0.18, 0.24) * focus_shape(pixel);
+    vec3 focus = vec3(0.14, 0.18, 0.24) * focus_shape(gl_FragCoord.xy);
     color = vec4(mix(focus, vec3(1.0), ink), 1.0);
 }
