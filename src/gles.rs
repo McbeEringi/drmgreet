@@ -216,11 +216,11 @@ precision highp float;
 uniform sampler2D atlas;
 in vec2 v_uv;
 flat in float v_brightness;
-out float mask;
+out vec4 mask;
 void main() {
     float coverage = texture(atlas, v_uv).r * v_brightness;
     if (coverage == 0.0) discard;
-    mask = coverage;
+    mask = vec4(coverage, 0.0, 0.0, coverage);
 }
 ";
 
@@ -535,6 +535,8 @@ impl Painter {
             self.gl.clear(glow::COLOR_BUFFER_BIT);
             self.gl.color_mask(true, false, false, false);
             self.gl.use_program(Some(self.program));
+            self.gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+            self.gl.enable(glow::BLEND);
         }
     }
 
@@ -683,6 +685,7 @@ impl Painter {
             self.gl.clear_color(0., 0., 0., 1.);
             self.gl.clear(glow::COLOR_BUFFER_BIT);
             self.gl.use_program(Some(self.composite));
+            self.gl.disable(glow::BLEND);
             self.gl.uniform_2_f32(
                 self.resolution.as_ref(),
                 target.size.0.into(),
@@ -785,6 +788,10 @@ mod tests {
         painter.glyph('x', (8, 5), 2, &[255, 0, 0, 128], 128, None);
         painter.glyph('x', (12, 5), 2, &[255, 0, 0, 128], 0, None);
         painter.glyph('x', (17, 5), 2, &[255, 0, 0, 128], 255, None);
+        // Two half-opacity notice layers overlap without replacing each other's coverage.
+        painter.element_bounds(20..22, 5..7, 17);
+        painter.glyph('x', (20, 5), 2, &[255, 0, 0, 128], 128, None);
+        painter.glyph('x', (20, 5), 2, &[255, 0, 0, 128], 128, None);
         painter.flush();
 
         let read_frame = |painter: &Painter| {
@@ -814,6 +821,9 @@ mod tests {
         assert_eq!(&mask[pixel(9, 6)..][..2], &[64, 17]);
         assert_eq!(&mask[pixel(12, 5)..][..2], &[0, 33]);
         assert_eq!(&mask[pixel(17, 5)..][..2], &[255, 16]);
+
+        assert!((191..=192).contains(&mask[pixel(20, 5)]));
+        assert_eq!(mask[pixel(20, 5) + 1], 17);
 
         painter.finish(0, [0.0; 4], 6.0, 0.0);
         let rgba = read_frame(&painter);

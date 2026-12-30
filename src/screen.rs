@@ -99,30 +99,52 @@ impl Animation {
 }
 
 struct NoticeFade {
-    text: String,
-    brightness: u8,
+    target: String,
+    layers: Vec<(String, f32)>,
     animation: Animation,
 }
 
 impl NoticeFade {
     fn new(duration: Duration) -> Self {
         Self {
-            text: String::new(),
-            brightness: 0,
-            animation: Animation::new(0.0, duration),
+            target: String::new(),
+            layers: Vec::new(),
+            animation: Animation::new(1.0, duration),
         }
     }
 
+    fn opacity(&self, text: &str, from: f32, progress: f32) -> f32 {
+        let target = if text == self.target { 1.0 } else { 0.0 };
+        from + (target - from) * progress
+    }
+
+    fn visible(&self, now: Instant) -> impl Iterator<Item = (&str, u8)> {
+        let progress = self.animation.position(now);
+        self.layers.iter().filter_map(move |(text, from)| {
+            let opacity = (self.opacity(text, *from, progress) * 255.0).round() as u8;
+            // Keep the incoming text in the layout even at the start of its fade.
+            (opacity != 0 || *text == self.target).then_some((text.as_str(), opacity))
+        })
+    }
+
     fn update(&mut self, text: &str, now: Instant) -> bool {
-        let changed = self.text != text;
+        let changed = self.target != text;
         if changed {
-            self.text.clear();
-            self.text.push_str(text);
+            self.layers = self
+                .visible(now)
+                .filter(|(_, opacity)| *opacity != 0)
+                .map(|(text, opacity)| (text.to_owned(), f32::from(opacity) / 255.0))
+                .collect();
+            self.target = text.to_owned();
+            if !text.is_empty() && !self.layers.iter().any(|(layer, _)| layer == text) {
+                self.layers.push((text.to_owned(), 0.0));
+            }
             self.animation = Animation::new(0.0, self.animation.duration);
         }
-        let target = if text.is_empty() { 0.0 } else { 255.0 };
-        let (brightness, redraw) = self.animation.update(target, now);
-        self.brightness = brightness.round() as u8;
+        let (_, redraw) = self.animation.update(1.0, now);
+        if redraw && !self.animation.running() {
+            self.layers.retain(|(text, _)| *text == self.target);
+        }
         changed || redraw
     }
 }
@@ -269,22 +291,24 @@ fn paint(
             let [left, top, width, height] = rect.map(|value| value as i32);
             let baseline = top + panel.padding + 18;
             let available = (width - 2 * panel.padding).max(0);
+            let cell = CELL_HEIGHT as i32;
+            let lines = ((height - 2 * panel.padding) / cell).max(0) as usize;
+            let mut draw_text = |text: &str, brightness| {
+                if brightness == 0 {
+                    return;
+                }
+                for (row, line) in text.lines().take(lines).enumerate() {
+                    let safe = safe(line);
+                    let (line, ink) = out.measure(&safe, available);
+                    let x = left + (width - (ink.end - ink.start)) / 2 - ink.start;
+                    out.entry_text(x, baseline + row as i32 * cell, line, brightness, rect);
+                }
+            };
             match entry.content {
-                Content::Text(text) | Content::Notice(text, _) => {
-                    let brightness = match entry.content {
-                        Content::Notice(_, brightness) => brightness,
-                        _ => 255,
-                    };
-                    if brightness == 0 {
-                        continue;
-                    }
-                    let cell = CELL_HEIGHT as i32;
-                    let lines = ((height - 2 * panel.padding) / cell).max(0) as usize;
-                    for (row, line) in text.lines().take(lines).enumerate() {
-                        let safe = safe(line);
-                        let (line, ink) = out.measure(&safe, available);
-                        let x = left + (width - (ink.end - ink.start)) / 2 - ink.start;
-                        out.entry_text(x, baseline + row as i32 * cell, line, brightness, rect);
+                Content::Text(text) => draw_text(text, 255),
+                Content::Notice(layers) => {
+                    for &(text, brightness) in layers {
+                        draw_text(text, brightness);
                     }
                 }
                 Content::Field(field) => {
@@ -354,6 +378,7 @@ impl<'a> Screen<'a> {
         let settings = self.settings;
         let text = &self.text;
         let time = now.duration_since(self.started).as_secs_f32();
+        let notice: Vec<_> = self.notice.visible(now).collect();
         self.display.draw(
             focus,
             redraw_ui,
@@ -363,7 +388,7 @@ impl<'a> Screen<'a> {
                     size,
                     settings,
                     |id| text.get(&id).map_or("", |output| &output.text),
-                    (&self.notice.text, self.notice.brightness),
+                    &notice,
                 )
             },
             |out, layout, focus| {
@@ -489,20 +514,31 @@ mod tests {
     use crate::text::{Fonts, Target};
 
     #[test]
-    fn fades_new_notices_and_hides_immediately_on_clear() {
+    fn crossfades_notice_changes_and_preserves_an_interrupted_transition() {
         let now = Instant::now();
         let duration = Duration::from_millis(120);
         let mut notice = NoticeFade::new(duration);
-        assert!(notice.update("Preview mode", now));
-        assert_eq!(notice.brightness, 0);
-        assert!(notice.update("Preview mode", now + duration / 2));
-        assert_eq!(notice.brightness, 128);
-        assert!(notice.update("Incorrect password", now + duration));
-        assert_eq!(notice.brightness, 0);
-        assert!(notice.update("Incorrect password", now + duration * 2));
-        assert_eq!(notice.brightness, 255);
-        assert!(notice.update("", now + duration * 2));
-        assert_eq!(notice.brightness, 0);
+        let visible = |notice: &NoticeFade, now| {
+            notice
+                .visible(now)
+                .map(|(text, opacity)| (text.to_owned(), opacity))
+                .collect::<Vec<_>>()
+        };
+        assert!(notice.update("Preview", now));
+        let change = now + duration;
+        assert!(notice.update("Incorrect password", change));
+        let midway = change + duration / 2;
+        assert_eq!(
+            visible(&notice, midway),
+            [("Preview".into(), 128), ("Incorrect password".into(), 128)]
+        );
+        assert!(notice.update("", midway));
+        assert_eq!(
+            visible(&notice, midway + duration / 2),
+            [("Preview".into(), 64), ("Incorrect password".into(), 64)]
+        );
+        assert!(notice.update("", midway + duration));
+        assert!(visible(&notice, midway + duration).is_empty());
         assert!(!notice.animation.running());
     }
 
@@ -680,7 +716,7 @@ mod tests {
                 height,
                 fonts: &mut fonts,
             };
-            let rect = Layout::new((width, height), &settings, |_| "", ("", 0))
+            let rect = Layout::new((width, height), &settings, |_| "", &[])
                 .focus(0.0)
                 .rect;
             let origin = canvas.field_text_origin(text, rect, i32::from(settings.panel[0].padding));
@@ -706,7 +742,7 @@ mod tests {
         render("Odd");
         render("Even");
         let span = render(&"W".repeat(50));
-        let [left, _, width, _] = Layout::new((width, height), &settings, |_| "", ("", 0))
+        let [left, _, width, _] = Layout::new((width, height), &settings, |_| "", &[])
             .focus(0.0)
             .rect;
         assert!(span.start as f32 >= left);
@@ -756,7 +792,7 @@ mod tests {
                     (width, height),
                     &settings,
                     |_| "Welcome back!\n2026-12-29 00:00",
-                    (&form.notice, 255),
+                    &[(&form.notice, 255)],
                 ),
                 Shape {
                     rect: [0.0; 4],

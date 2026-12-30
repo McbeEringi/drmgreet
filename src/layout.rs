@@ -129,7 +129,7 @@ pub(crate) struct Shape {
 
 pub(crate) enum Content<'a> {
     Text(&'a str),
-    Notice(&'a str, u8),
+    Notice(&'a [(&'a str, u8)]),
     Field(Field),
 }
 
@@ -155,7 +155,7 @@ impl<'a> Layout<'a> {
         size: (u16, u16),
         settings: &Settings,
         text: impl Fn(u8) -> &'a str,
-        notice: (&'a str, u8),
+        notice: &'a [(&'a str, u8)],
     ) -> Self {
         let (width, height) = size;
         let inset =
@@ -168,7 +168,7 @@ impl<'a> Layout<'a> {
                 let id = tag(number, (index + 1) as u8);
                 let content = match entry {
                     Entry::Text(_) => Content::Text(text(id)),
-                    Entry::Notice => Content::Notice(notice.0, notice.1),
+                    Entry::Notice => Content::Notice(notice),
                     field => Content::Field(field.field().expect("field entry")),
                 };
                 (id, content)
@@ -252,14 +252,19 @@ impl<'a> Panel<'a> {
                     remaining -= entry_gap;
                     cell + 2 * padding
                 }
-                Content::Notice(text, _) => {
+                Content::Notice(layers) => {
                     reserved_left -= 1;
                     let extra_space = (remaining - entry_gap - gap * reserved_left).max(0);
-                    let extra_lines = text
-                        .lines()
-                        .skip(1)
-                        .take((extra_space / cell) as usize)
-                        .count() as i32;
+                    let extra_lines = layers
+                        .iter()
+                        .map(|(text, _)| {
+                            text.lines()
+                                .skip(1)
+                                .take((extra_space / cell) as usize)
+                                .count()
+                        })
+                        .max()
+                        .unwrap_or(0) as i32;
                     let extra_height = extra_lines * cell;
                     remaining -= extra_height + entry_gap;
                     cell + 2 * padding + extra_height
@@ -351,11 +356,11 @@ mod tests {
                 (800, 600),
                 &config,
                 |id| if id == 0x21 { startup } else { "Welcome" },
-                (notice, 255),
+                notice,
             )
         };
-        let blank = build("", "");
-        let with_notice = build("Preview mode", "Startup: 25 ms");
+        let blank = build(&[], "");
+        let with_notice = build(&[("Preview mode", 255)], "Startup: 25 ms");
         let empty_entry = blank.panels[0].entries.last().unwrap();
         let notice_entry = with_notice.panels[0].entries.last().unwrap();
         assert_eq!(empty_entry.tag, 0x15);
@@ -399,7 +404,7 @@ panel position="right bottom" width=300 margin=8 {
 "#,
         )?;
         let text = |id| if id == 0x11 { "first\nsecond" } else { "" };
-        let layout = Layout::new((800, 600), &config, text, ("Preview mode", 255));
+        let layout = Layout::new((800, 600), &config, text, &[("Preview mode", 255)]);
         let [first, second] = layout.panels.as_slice() else {
             panic!("expected two configured panels");
         };

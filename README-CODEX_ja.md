@@ -178,7 +178,7 @@ panel position="bottom left" width=180 {
 }
 ```
 
-`notice` は空でも1行分の領域を確保し、新しいメッセージをフェードインします。Esc で即座に非表示になります。各 `text` コマンドは最初の DRM 描画後に実行されます。環境変数 `STARTUP_TIME` はプロセス開始からその描画が完了するまでの時間を、単位を含まないミリ秒の整数で渡します。旧 `startup-time` は上の `text` と同じ動作です。
+`notice` は空でも1行分の領域を確保します。メッセージの切り替えはクロスフェードし、Esc で消すとフェードアウトします。各 `text` コマンドは最初の DRM 描画後に実行されます。環境変数 `STARTUP_TIME` はプロセス開始からその描画が完了するまでの時間を、単位を含まないミリ秒の整数で渡します。旧 `startup-time` は上の `text` と同じ動作です。
 
 アニメーションの時間はミリ秒で指定します。`0` にすると、その効果は即時に切り替わります。
 
@@ -192,7 +192,7 @@ animation {
 }
 ```
 
-`focus-ms` は座布団、`alignment-ms` は手入力の揃え位置、`selection-ms` は候補のスライド、`placeholder-fade-ms` は、入力を空にしたときのプレースホルダーと、パスワードの検証中にマスク文字の明るさを変える時間に適用します。 `notice-fade-ms` は新しい通知がフェードインする時間です。
+`focus-ms` は座布団、`alignment-ms` は手入力の揃え位置、`selection-ms` は候補のスライド、`placeholder-fade-ms` は、入力を空にしたときのプレースホルダーと、パスワードの検証中にマスク文字の明るさを変える時間に適用します。 `notice-fade-ms` は通知のクロスフェード時間です。
 
 `make main.frag` は `--print-default-shader` で組み込みの UI シェーダーを出力します。`make install` で `/usr/share/drmgreet/main.frag` に配置されます。外観を変更するには、このファイルをコピーして編集します。
 

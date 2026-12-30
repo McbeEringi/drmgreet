@@ -178,7 +178,7 @@ panel position="bottom left" width=180 {
 }
 ```
 
-A `notice` entry reserves one line when empty and fades in new messages. Esc clears it immediately. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame as an integer number of milliseconds. The older `startup-time` entry is an alias for the `text` entry above.
+A `notice` entry reserves one line when empty. Message changes crossfade, including fading in from empty and fading out on Esc. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame as an integer number of milliseconds. The older `startup-time` entry is an alias for the `text` entry above.
 
 Animation durations are set in milliseconds. Use `0` to disable an individual animation.
 
@@ -192,7 +192,7 @@ animation {
 }
 ```
 
-`focus-ms` controls the focus panel, `alignment-ms` controls typed text alignment, and `selection-ms` controls the slide for selected options. `placeholder-fade-ms` controls placeholder fade-in and the password brightness transition during verification. `notice-fade-ms` controls the fade-in duration for new notices.
+`focus-ms` controls the focus panel, `alignment-ms` controls typed text alignment, and `selection-ms` controls the slide for selected options. `placeholder-fade-ms` controls placeholder fade-in and the password brightness transition during verification. `notice-fade-ms` controls the notice crossfade duration.
 
 `make main.frag` exports the built-in UI shader using `--print-default-shader`. The install target places it at `/usr/share/drmgreet/main.frag`. Copy it to customize the UI.
 
