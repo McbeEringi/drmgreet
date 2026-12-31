@@ -12,6 +12,55 @@ pub(crate) struct Session {
     pub(crate) desktop: String,
 }
 
+// The editable command supports quoted arguments and backslash escapes.
+pub(crate) fn parse_command(command: &str) -> Option<Vec<String>> {
+    let mut args = Vec::new();
+    let mut word = None::<String>;
+    let mut quote = None;
+    let mut chars = command.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if quote != Some('\'') => word.get_or_insert_with(String::new).push(chars.next()?),
+            '\'' | '"' if quote.is_none() => {
+                quote = Some(ch);
+                word.get_or_insert_with(String::new);
+            }
+            ch if quote == Some(ch) => quote = None,
+            ch if ch.is_ascii_whitespace() && quote.is_none() => {
+                args.extend(word.take());
+            }
+            ch => word.get_or_insert_with(String::new).push(ch),
+        }
+    }
+    if quote.is_some() || command.contains('\0') {
+        return None;
+    }
+    args.extend(word);
+    if args.first().is_some_and(String::is_empty) {
+        return None;
+    }
+    Some(args)
+}
+
+pub(crate) fn quote_arg(arg: &str) -> String {
+    if !arg.is_empty()
+        && arg
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&byte))
+    {
+        arg.to_owned()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
+}
+
+pub(crate) fn display_command(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| quote_arg(arg))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 // Parse the common desktop-entry Exec syntax without invoking a shell.
 fn exec_args(command: &str, name: &str, path: &Path, icon: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();

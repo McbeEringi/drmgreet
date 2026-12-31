@@ -1,4 +1,7 @@
-use crate::Result;
+use crate::{
+    sessions::{parse_command, Session},
+    Result,
+};
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -52,7 +55,7 @@ impl SelectionSlide {
 pub(crate) struct Form {
     pub(crate) focus: Field,
     pub(crate) session: Option<usize>,
-    pub(crate) session_command: Option<String>,
+    pub(crate) session_command: Option<Vec<String>>,
     pub(crate) session_edit: Option<String>,
     pub(crate) session_picked: bool,
     pub(crate) session_slide: SelectionSlide,
@@ -79,13 +82,23 @@ impl Form {
         self.session.is_some() || self.session_command.is_some()
     }
 
-    pub(crate) fn commit_session_edit(&mut self) {
-        if let Some(draft) = self.session_edit.take() {
-            let path = draft.trim();
-            self.session = None;
-            self.session_command = (!path.is_empty()).then(|| path.to_owned());
+    pub(crate) fn commit_session_edit(&mut self, sessions: &[Session]) -> bool {
+        if let Some(draft) = &self.session_edit {
+            let Some(args) = parse_command(draft) else {
+                self.add_notice("Invalid session command. Check the executable and quoting.");
+                return false;
+            };
+            if self
+                .session
+                .is_some_and(|index| sessions[index].argv != args)
+            {
+                self.session = None;
+            }
+            self.session_edit = None;
+            self.session_command = (!args.is_empty()).then_some(args);
             self.session_picked = true;
         }
+        true
     }
 
     pub(crate) fn change_user(

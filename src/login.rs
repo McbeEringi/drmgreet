@@ -260,23 +260,26 @@ fn login_with_keys(
             if reply["type"] == "success" {
                 let session = form.session.map(|index| &sessions[index]);
                 let mut env = vec!["XDG_SESSION_TYPE=wayland".into()];
-                let cmd = if let Some(session) = session {
+                if let Some(session) = session {
                     env.push(format!("XDG_SESSION_DESKTOP={}", session.id));
                     if !session.desktop.is_empty() {
                         env.push(format!("XDG_CURRENT_DESKTOP={}", session.desktop));
                     }
-                    session.argv.clone()
-                } else {
-                    let path = form.session_command.as_deref().ok_or("missing session")?;
-                    // greetd joins cmd into a shell command before executing it.
-                    // Quote the input as one executable name, including shell metacharacters.
-                    let path = if path.starts_with('-') {
-                        format!("./{path}")
-                    } else {
-                        path.to_owned()
-                    };
-                    vec![format!("'{}'", path.replace('\'', "'\\''"))]
-                };
+                }
+                let args = form
+                    .session_command
+                    .as_deref()
+                    .or_else(|| session.map(|session| session.argv.as_slice()))
+                    .ok_or("missing session")?;
+                // greetd joins cmd into a shell command. Escape each argument
+                // separately and keep a leading hyphen away from exec's options.
+                let mut cmd: Vec<_> = args
+                    .iter()
+                    .map(|arg| crate::sessions::quote_arg(arg))
+                    .collect();
+                if args[0].starts_with('-') {
+                    cmd[0] = crate::sessions::quote_arg(&format!("./{}", args[0]));
+                }
                 reply = transport.send(json!({"type":"start_session","cmd":cmd,"env":env}))?;
                 if reply["type"] == "success" {
                     if !preview {
@@ -364,7 +367,9 @@ fn login_with_keys(
         };
         if let Some(target) = next {
             redraw_ui = form.user_edit.is_some() || form.session_edit.is_some();
-            form.commit_session_edit();
+            if !form.commit_session_edit(sessions) {
+                continue;
+            }
             if let Some(draft) = form.user_edit.take() {
                 let old_user = form.user.clone();
                 form.change_user(draft.trim().into(), &mut |message| transport.send(message))?;
@@ -386,7 +391,10 @@ fn login_with_keys(
             (Field::Session, KeyCode::Left | KeyCode::Right) => {
                 let left = key.code == KeyCode::Left;
                 if let Some(index) = cycle(form.session, sessions.len(), !left) {
-                    if form.session_edit.take().is_some() && form.session == Some(index) {
+                    if form.session_edit.take().is_some()
+                        && form.session == Some(index)
+                        && form.session_command.is_none()
+                    {
                         form.session_slide.advance(left);
                     }
                     form.select_session(Some(index), left);
@@ -394,19 +402,23 @@ fn login_with_keys(
                 }
             }
             (Field::Session, KeyCode::Backspace) => {
-                form.session_edit
-                    .get_or_insert_with(|| {
-                        form.session_command.clone().unwrap_or_else(|| {
-                            form.session
-                                .map_or_else(String::new, |index| sessions[index].argv[0].clone())
-                        })
-                    })
-                    .pop();
+                if let Some(draft) = &mut form.session_edit {
+                    draft.pop();
+                } else if let Some(args) = &form.session_command {
+                    let mut draft = crate::sessions::display_command(args);
+                    draft.pop();
+                    form.session_edit = Some(draft);
+                } else if let Some(index) = form.session {
+                    form.session_edit =
+                        Some(crate::sessions::display_command(&sessions[index].argv));
+                }
             }
             (Field::Session, KeyCode::Char(ch)) if !control && !ch.is_control() => {
-                let draft = form
-                    .session_edit
-                    .get_or_insert_with(|| form.session_command.clone().unwrap_or_default());
+                let draft = form.session_edit.get_or_insert_with(|| {
+                    form.session_command
+                        .as_deref()
+                        .map_or_else(String::new, crate::sessions::display_command)
+                });
                 if draft.len() + ch.len_utf8() <= 4096 {
                     draft.push(ch);
                 }
@@ -567,8 +579,60 @@ mod tests {
     }
 
     #[test]
-    fn starts_a_literal_session_path_after_authentication_without_desktop_entries() -> Result<()> {
-        let path = "/home/demo/my session";
+    fn expands_and_starts_a_desktop_session_with_all_arguments() -> Result<()> {
+        let mut sessions = crate::sessions::load(true, None);
+        sessions[0].argv = ["uwsm", "start", "--", "hyprland.desktop", "a'b", ""]
+            .map(str::to_owned)
+            .into();
+        let mut keys = [
+            KeyCode::Right,
+            KeyCode::Backspace,
+            KeyCode::Enter,
+            KeyCode::Enter,
+            KeyCode::Enter,
+        ]
+        .into_iter()
+        .chain("demo".chars().map(KeyCode::Char))
+        .chain([KeyCode::Enter]);
+        let mut preview = Connection::Preview(std::time::Duration::ZERO);
+        let mut started = false;
+        login_with_keys(
+            State {
+                last_user: "demo".into(),
+                ..State::default()
+            },
+            TestTransport::new(|message: Value| {
+                if message["type"] == "start_session" {
+                    assert_eq!(
+                        message["cmd"],
+                        json!(["uwsm", "start", "--", "hyprland.desktop", "'a'\\''b'", "''"])
+                    );
+                    assert_eq!(message["env"][1], "XDG_SESSION_DESKTOP=hyprland");
+                    started = true;
+                }
+                preview.send(message)
+            }),
+            &sessions,
+            true,
+            |form, _| {
+                let key = keys.next().expect("expected to start the session");
+                if key == KeyCode::Enter && form.focus == Field::Session {
+                    assert_eq!(
+                        form.session_edit.as_deref(),
+                        Some("uwsm start -- hyprland.desktop 'a'\\''b' ''")
+                    );
+                }
+                Ok(Some(KeyEvent::new(key, KeyModifiers::NONE)))
+            },
+        )?;
+        assert!(started);
+        Ok(())
+    }
+
+    #[test]
+    fn starts_a_quoted_session_command_after_authentication_without_desktop_entries() -> Result<()>
+    {
+        let path = "'/home/demo/my session' -- '$HOME'";
         let mut keys = path
             .chars()
             .map(KeyCode::Char)
@@ -597,7 +661,10 @@ mod tests {
         assert_eq!(requests[0]["type"], "create_session");
         assert_eq!(requests[1]["type"], "post_auth_message_response");
         assert_eq!(requests[2]["type"], "start_session");
-        assert_eq!(requests[2]["cmd"], json!(["'/home/demo/my session'"]));
+        assert_eq!(
+            requests[2]["cmd"],
+            json!(["'/home/demo/my session'", "--", "'$HOME'"])
+        );
         Ok(())
     }
 

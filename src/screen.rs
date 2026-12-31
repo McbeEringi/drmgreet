@@ -279,12 +279,13 @@ fn field_rows<'a>(form: &'a Form, sessions: &'a [Session]) -> [(&'a str, Cow<'a,
     [
         (
             "Session",
-            Cow::Borrowed(
-                form.session_edit
-                    .as_deref()
-                    .or(form.session_command.as_deref())
-                    .unwrap_or_else(|| form.session.map_or("", |index| &sessions[index].name)),
-            ),
+            if let Some(draft) = &form.session_edit {
+                Cow::Borrowed(draft)
+            } else if let Some(args) = &form.session_command {
+                Cow::Owned(crate::sessions::display_command(args))
+            } else {
+                Cow::Borrowed(form.session.map_or("", |index| &sessions[index].name))
+            },
         ),
         (
             "User",
