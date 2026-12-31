@@ -11,7 +11,7 @@ AUR_REMOTE ?= aur:greetd-drmgreet-git.git
 
 BINARY := target/release/drmgreet
 CPU_BINARY := target/cpu/release/drmgreet
-SOURCES := Cargo.toml Cargo.lock $(shell find src -type f \( -name '*.rs' -o -name '*.frag' -o -name '*.kdl' \))
+SOURCES := Cargo.toml Cargo.lock build.rs $(shell find src -type f \( -name '*.rs' -o -name '*.frag' -o -name '*.kdl' \))
 CONFIG_BINARY := $(if $(filter cpu,$(GREETER_QEMU_RENDERER)),$(CPU_BINARY),$(BINARY))
 QEMU_SHADER := $(if $(filter cpu,$(GREETER_QEMU_RENDERER)),,main.frag)
 

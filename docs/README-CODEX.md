@@ -182,6 +182,7 @@ Use a `panel` block for each panel and list its entries inside in display order.
 
 - `text "Welcome back!"` displays a literal string.
 - `text template="${date:%F %R}"` formats local time using libc's `strftime`. Date templates are evaluated on second boundaries, and the UI is redrawn only when the resulting string changes. `${startup_time}` is the time to the first DRM frame in milliseconds.
+- `text template="Built: ${build}"` shows the executable’s build time in UTC, for example `2026-12-31T08:05:09Z`. Cargo builds use `SOURCE_DATE_EPOCH` when it is set.
 - `text template="${keybind.shutdown} Shutdown  ${keybind.reboot} Reboot"` displays the effective keys for each action. Multiple keys are joined by ` / ` in configuration order. An unassigned action expands to an empty string.
 - `text cmd="hostname" update=0` executes a shell command and displays its stdout. `update` is accepted only with `cmd`, in seconds. It defaults to 1, and `0` runs the command once.
 

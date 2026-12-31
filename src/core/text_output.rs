@@ -147,6 +147,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn build_template_displays_a_fixed_utc_timestamp() -> crate::Result<()> {
+        use crate::core::text_template::Template;
+
+        let settings = TextSettings::Template(Template::parse("${build}")?);
+        let mut output = TextOutput::default();
+        assert!(output.update(&settings, &TextFrame::at(0, None)));
+        let bytes = output.text.as_bytes();
+        assert_eq!(bytes.len(), 20);
+        for (index, byte) in bytes.iter().copied().enumerate() {
+            match index {
+                4 | 7 => assert_eq!(byte, b'-'),
+                10 => assert_eq!(byte, b'T'),
+                13 | 16 => assert_eq!(byte, b':'),
+                19 => assert_eq!(byte, b'Z'),
+                _ => assert!(byte.is_ascii_digit()),
+            }
+        }
+        assert!(!output.update(&settings, &TextFrame::at(100, Some("1"))));
+        Ok(())
+    }
+
+    #[test]
     fn expands_template_objects_as_lines_of_available_properties() -> crate::Result<()> {
         use crate::core::{battery::Reading, config::Settings, text_template::Template};
 

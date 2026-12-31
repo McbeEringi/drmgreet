@@ -15,6 +15,7 @@ use std::{
 enum Part {
     Text(String),
     StartupTime,
+    Build,
     Log,
     Date(CString),
     Keybind(Action),
@@ -70,6 +71,8 @@ impl Template {
             if variable == "startup_time" {
                 needs_startup_time = true;
                 parts.push(Part::StartupTime);
+            } else if variable == "build" {
+                parts.push(Part::Build);
             } else if variable == "log" {
                 has_log = true;
                 parts.push(Part::Log);
@@ -132,6 +135,7 @@ impl Template {
             match part {
                 Part::Text(text) => output.push_str(text),
                 Part::StartupTime => output.push_str(frame.startup_time.unwrap_or_default()),
+                Part::Build => output.push_str(env!("DRMGREET_BUILD_TIME")),
                 Part::Log => output.push_str(frame.log),
                 Part::Keybind(action) => {
                     if let Some(bindings) = frame.keybinds {

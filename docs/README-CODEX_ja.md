@@ -182,6 +182,7 @@ F1 でシャットダウン、F2 で再起動を systemd に要求します。�
 
 - `text "Welcome back!"` は固定文字列を表示します。
 - `text template="${date:%F %R}"` は libc の `strftime` でローカル時刻を整形します。秒が変わったときに再評価し、結果が変わった場合だけ再描画します。`${startup_time}` は初回 DRM 描画までのミリ秒数です。
+- `text template="Build: ${build}"` はバイナリのビルド日時を UTC で表示します。書式は `2026-12-31T08:05:09Z` のように秒までです。Cargo ビルド時に `SOURCE_DATE_EPOCH` が設定されていれば、その値を使います。
 - `text template="${keybind.shutdown} シャットダウン  ${keybind.reboot} 再起動"` は各操作に現在割り当てられているキーを表示します。複数のキーは設定順に ` / ` で区切り、未割り当ての操作は空文字になります。
 - `text cmd="hostname" update=0` はシェルコマンドの標準出力を表示します。`update` は `cmd` 専用で、秒単位です。既定は1秒、`0` は一度だけ実行します。
 
