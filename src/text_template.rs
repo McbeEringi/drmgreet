@@ -1,4 +1,7 @@
-use crate::Result;
+use crate::{
+    keybinds::{Action, Keybinds},
+    Result,
+};
 use std::{cell::OnceCell, ffi::CString, mem::MaybeUninit, ptr};
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -7,6 +10,7 @@ enum Part {
     StartupTime,
     Log,
     Date(CString),
+    Keybind(Action),
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -37,6 +41,10 @@ impl Template {
             } else if variable == "log" {
                 has_log = true;
                 parts.push(Part::Log);
+            } else if let Some(name) = variable.strip_prefix("keybind:") {
+                let action = Action::named(name)
+                    .ok_or_else(|| format!("text template: unknown keybind action {name:?}"))?;
+                parts.push(Part::Keybind(action));
             } else if let Some(format) = variable.strip_prefix("date:") {
                 has_date = true;
                 // A literal prefix distinguishes an empty result from a full strftime buffer.
@@ -72,6 +80,18 @@ impl Template {
                 Part::Text(text) => output.push_str(text),
                 Part::StartupTime => output.push_str(frame.startup_time.unwrap_or_default()),
                 Part::Log => output.push_str(frame.log),
+                Part::Keybind(action) => {
+                    if let Some(bindings) = frame.keybinds {
+                        let mut labels = bindings.labels(*action);
+                        if let Some(first) = labels.next() {
+                            output.push_str(first);
+                            for label in labels {
+                                output.push_str(" / ");
+                                output.push_str(label);
+                            }
+                        }
+                    }
+                }
                 Part::Date(format) => {
                     if let Some(date) = frame.local_time() {
                         append_date(&mut output, date, format);
@@ -87,6 +107,7 @@ pub(crate) struct TextFrame<'a> {
     second: libc::time_t,
     pub(crate) startup_time: Option<&'a str>,
     pub(crate) log: &'a str,
+    pub(crate) keybinds: Option<&'a Keybinds>,
     pub(crate) log_revision: u64,
     local: OnceCell<Option<libc::tm>>,
 }
@@ -102,6 +123,7 @@ impl<'a> TextFrame<'a> {
             second,
             startup_time,
             log: "",
+            keybinds: None,
             log_revision: 0,
             local: OnceCell::new(),
         }

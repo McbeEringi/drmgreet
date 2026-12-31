@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Action {
@@ -115,14 +115,36 @@ impl Key {
 
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub(crate) struct Keybinds(pub(crate) HashMap<Key, Action>);
+pub(crate) struct Keybinds(Vec<(Key, Action, String)>);
 
 impl Keybinds {
+    pub(crate) fn replace(
+        &mut self,
+        actions: &HashSet<Action>,
+        overrides: Vec<(Key, Action, String)>,
+    ) -> crate::Result<()> {
+        self.0.retain(|(_, action, _)| !actions.contains(action));
+        for (key, action, label) in overrides {
+            if self.0.iter().any(|(bound, _, _)| *bound == key) {
+                return Err(format!("keybinds: conflicting key {label:?}").into());
+            }
+            self.0.push((key, action, label));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn labels(&self, action: Action) -> impl Iterator<Item = &str> {
+        self.0
+            .iter()
+            .filter_map(move |(_, bound, label)| (*bound == action).then_some(label.as_str()))
+    }
+
     pub(crate) fn action(&self, event: KeyEvent) -> Option<Action> {
         if event.kind == KeyEventKind::Release {
             return None;
         }
-        if let Some(&action) = self.0.get(&Key::new(event.code, event.modifiers)) {
+        let key = Key::new(event.code, event.modifiers);
+        if let Some(&(_, action, _)) = self.0.iter().find(|(bound, _, _)| *bound == key) {
             return (!matches!(action, Action::Confirm | Action::Shutdown | Action::Reboot)
                 || event.kind != KeyEventKind::Repeat)
                 .then_some(action);

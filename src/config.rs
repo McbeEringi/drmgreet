@@ -425,13 +425,7 @@ fn parse_keybinds(node: &KdlNode, bindings: &mut Keybinds) -> Result<()> {
             overrides.push((key, action, binding));
         }
     }
-    bindings.0.retain(|_, action| !actions.contains(action));
-    for (key, action, binding) in overrides {
-        if bindings.0.insert(key, action).is_some() {
-            return Err(format!("keybinds: conflicting key {binding:?}").into());
-        }
-    }
-    Ok(())
+    bindings.replace(&actions, overrides)
 }
 
 impl Settings {

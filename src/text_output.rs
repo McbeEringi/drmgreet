@@ -144,6 +144,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keybind_template_shows_effective_keys_in_configuration_order() -> crate::Result<()> {
+        use crate::{config::Settings, text_template::Template};
+
+        let text = TextSettings::Template(Template::parse(
+            "${keybind:reboot} reboot [${keybind:focus-session}] ${keybind:confirm}",
+        )?);
+        let settings = Settings::parse(r#"keybinds { reboot "F4" "Ctrl+r"; focus-session; }"#)?;
+        let mut frame = TextFrame::at(0, None);
+        frame.keybinds = Some(&settings.keybinds);
+        let mut output = TextOutput::default();
+        assert!(output.update(&text, &frame));
+        assert_eq!(output.text, "F4 / Ctrl+r reboot [] Enter");
+        assert!(Template::parse("${keybind:unknown}").is_err());
+        Ok(())
+    }
+
+    #[test]
     fn templates_refresh_per_second_but_redraw_only_when_text_changes() -> crate::Result<()> {
         use crate::text_template::Template;
 

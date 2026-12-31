@@ -487,6 +487,7 @@ impl<'a> Screen<'a> {
                 self.log_revision = self.log_revision.wrapping_add(1);
             }
             let mut text_frame = TextFrame::new(self.startup_time.as_deref());
+            text_frame.keybinds = Some(&self.settings.keybinds);
             text_frame.log = &self.log;
             text_frame.log_revision = self.log_revision;
             for (panel, style) in self.settings.panel.iter().enumerate() {
