@@ -553,7 +553,13 @@ mod tests {
         use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
         let settings = Settings::parse(
-            r#"keybinds { confirm "F2" "Alt+x"; focus-session; focus-next "Enter"; }"#,
+            r#"keybinds {
+                confirm "F2" "Alt+x"
+                focus-session
+                focus-user "Ctrl+u"
+                focus-password "Ctrl+p"
+                focus-next "Enter"
+            }"#,
         )
         .unwrap();
         let action = |code, modifiers| settings.keybinds.action(KeyEvent::new(code, modifiers));
@@ -563,6 +569,14 @@ mod tests {
         assert_eq!(action(KeyCode::Tab, none), None);
         assert_eq!(action(KeyCode::Down, none), None);
         assert_eq!(action(KeyCode::Char('s'), KeyModifiers::CONTROL), None);
+        assert_eq!(
+            action(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            Some(Action::FocusUser)
+        );
+        assert_eq!(
+            action(KeyCode::Char('p'), KeyModifiers::CONTROL),
+            Some(Action::FocusPassword)
+        );
         assert_eq!(action(KeyCode::BackTab, none), Some(Action::FocusPrev));
         assert_eq!(
             action(KeyCode::Tab, KeyModifiers::SHIFT),

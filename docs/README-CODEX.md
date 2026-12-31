@@ -167,6 +167,8 @@ Omitted actions keep their default keys. Listing keys replaces the action's enti
 keybinds {
     focus-next "Down" "Tab" "Ctrl+j"
     focus-session
+    focus-user "Ctrl+u"
+    focus-password "Ctrl+p"
     confirm "F2"
 }
 ```

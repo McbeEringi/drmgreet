@@ -12,6 +12,8 @@ keybinds {
     focus-next "Down" "Tab"
     focus-prev "Up" "Shift+Tab"
     focus-session "Ctrl+s"
+    focus-user
+    focus-password
     choice-prev "Left"
     choice-next "Right"
     confirm "Enter"

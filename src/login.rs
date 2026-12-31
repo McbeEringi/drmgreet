@@ -358,6 +358,8 @@ fn login_with_keys(
                 return Err("interrupted".into());
             }
             Action::FocusSession => Some(Field::Session),
+            Action::FocusUser => Some(Field::User),
+            Action::FocusPassword => Some(Field::Password),
             Action::Cancel => {
                 form.notice.clear();
                 if form.focus == Field::Password {

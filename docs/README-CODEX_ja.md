@@ -167,6 +167,8 @@ user = "greeter"
 keybinds {
     focus-next "Down" "Tab" "Ctrl+j"
     focus-session
+    focus-user "Ctrl+u"
+    focus-password "Ctrl+p"
     confirm "F2"
 }
 ```
