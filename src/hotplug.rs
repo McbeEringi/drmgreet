@@ -11,14 +11,12 @@ pub(crate) struct Monitor(OwnedFd);
 pub(crate) struct Changes {
     pub(crate) outputs: bool,
     pub(crate) power: bool,
-    pub(crate) usb_added: bool,
 }
 
 impl Changes {
     fn record(&mut self, message: &[u8], device: libc::dev_t) {
-        self.outputs |= is_hotplug(message, device);
+        self.outputs |= is_drm_change(message, device);
         self.power |= is_power_change(message);
-        self.usb_added |= is_usb_device_add(message);
     }
 }
 
@@ -136,7 +134,6 @@ impl Monitor {
 fn log_message(message: &[u8], port: u32, groups: u32, kernel: bool, device: libc::dev_t) {
     let fields: Vec<_> = message.split(|byte| *byte == 0).collect();
     if kernel
-        && !is_usb_device_add(message)
         && !fields
             .iter()
             .any(|field| matches!(*field, b"SUBSYSTEM=drm" | b"SUBSYSTEM=power_supply"))
@@ -149,7 +146,8 @@ fn log_message(message: &[u8], port: u32, groups: u32, kernel: bool, device: lib
         b"SUBSYSTEM=",
         b"DEVPATH=",
         b"DEVTYPE=",
-        b"PRODUCT=",
+        b"DEVNAME=",
+        b"SYNTH_ARG_LogindSeatEvent=",
         b"MAJOR=",
         b"MINOR=",
         b"HOTPLUG=",
@@ -167,22 +165,10 @@ fn log_message(message: &[u8], port: u32, groups: u32, kernel: bool, device: lib
     .collect::<Vec<_>>()
     .join(" ");
     event_log::log(format_args!(
-        "uevent port={port} groups={groups:#x} kernel={kernel} drm={} power={} usb_added={}: {details}",
-        kernel && is_hotplug(message, device),
-        kernel && is_power_change(message),
-        kernel && is_usb_device_add(message)
+        "uevent port={port} groups={groups:#x} kernel={kernel} drm={} power={}: {details}",
+        kernel && is_drm_change(message, device),
+        kernel && is_power_change(message)
     ));
-}
-
-fn is_usb_device_add(message: &[u8]) -> bool {
-    let fields = || message.split(|&byte| byte == 0);
-    [
-        b"ACTION=add".as_slice(),
-        b"SUBSYSTEM=usb",
-        b"DEVTYPE=usb_device",
-    ]
-    .iter()
-    .all(|required| fields().any(|field| field == *required))
 }
 
 fn is_power_change(message: &[u8]) -> bool {
@@ -192,14 +178,13 @@ fn is_power_change(message: &[u8]) -> bool {
             .any(|field| matches!(field, b"ACTION=add" | b"ACTION=change" | b"ACTION=remove"))
 }
 
-fn is_hotplug(message: &[u8], device: libc::dev_t) -> bool {
-    let (mut action, mut subsystem, mut hotplug) = (false, false, false);
+fn is_drm_change(message: &[u8], device: libc::dev_t) -> bool {
+    let (mut action, mut subsystem) = (false, false);
     let (mut major, mut minor) = (None, None);
     for field in message.split(|&byte| byte == 0) {
         match field {
             b"ACTION=change" => action = true,
             b"SUBSYSTEM=drm" => subsystem = true,
-            b"HOTPLUG=1" => hotplug = true,
             _ => {
                 if let Some(value) = field.strip_prefix(b"MAJOR=") {
                     major = Some(value);
@@ -211,27 +196,13 @@ fn is_hotplug(message: &[u8], device: libc::dev_t) -> bool {
     }
     action
         && subsystem
-        && hotplug
-        && major.is_none_or(|value| value == libc::major(device).to_string().as_bytes())
-        && minor.is_none_or(|value| value == libc::minor(device).to_string().as_bytes())
+        && major.is_some_and(|value| value == libc::major(device).to_string().as_bytes())
+        && minor.is_some_and(|value| value == libc::minor(device).to_string().as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn recognizes_only_usb_device_additions_as_display_probe_hints() {
-        let mut changes = Changes::default();
-        let card = libc::makedev(226, 1);
-        changes.record(b"ACTION=add\0SUBSYSTEM=usb\0DEVTYPE=usb_interface\0", card);
-        changes.record(b"ACTION=remove\0SUBSYSTEM=usb\0DEVTYPE=usb_device\0", card);
-        assert!(!changes.usb_added);
-
-        changes.record(b"ACTION=add\0SUBSYSTEM=usb\0DEVTYPE=usb_device\0", card);
-        assert!(changes.usb_added);
-        assert!(!changes.outputs);
-    }
 
     #[test]
     fn accumulates_power_and_drm_changes_in_the_same_batch() {
@@ -264,24 +235,31 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_drm_hotplug_changes_for_the_selected_card() {
+    fn recognizes_drm_changes_for_the_selected_card_without_hotplug() {
         let card = libc::makedev(226, 1);
-        assert!(is_hotplug(
+        assert!(is_drm_change(
             b"change@/devices/drm/card1\0ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0MAJOR=226\0MINOR=1\0",
             card,
         ));
-        assert!(!is_hotplug(
+        assert!(is_drm_change(
+            b"ACTION=change\0SUBSYSTEM=drm\0MAJOR=226\0MINOR=1\0SYNTH_ARG_LogindSeatEvent=1\0",
+            card,
+        ));
+        assert!(!is_drm_change(
             b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0MAJOR=226\0MINOR=0\0",
             card,
         ));
-        assert!(!is_hotplug(
+        assert!(!is_drm_change(
             b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=0\0",
             card
         ));
-        assert!(!is_hotplug(
-            b"ACTION=change\0SUBSYSTEM=usb\0HOTPLUG=1\0",
+        assert!(!is_drm_change(
+            b"ACTION=change\0SUBSYSTEM=usb\0MAJOR=226\0MINOR=1\0",
             card
         ));
-        assert!(!is_hotplug(b"ACTION=add\0SUBSYSTEM=drm\0HOTPLUG=1\0", card));
+        assert!(!is_drm_change(
+            b"ACTION=add\0SUBSYSTEM=drm\0MAJOR=226\0MINOR=1\0",
+            card
+        ));
     }
 }

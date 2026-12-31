@@ -31,8 +31,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USB_PROBE_DELAY: Duration = Duration::from_millis(350);
-
 struct Card(File);
 
 impl AsFd for Card {
@@ -52,12 +50,12 @@ struct Output {
 }
 
 impl Output {
-    fn find(card: &Card, force_probe: bool) -> io::Result<Vec<Self>> {
+    fn find(card: &Card) -> io::Result<Vec<Self>> {
         let resources = card.resource_handles()?;
         let mut connectors = Vec::new();
         let mut candidates = Vec::new();
         for &handle in resources.connectors() {
-            let info = match card.get_connector(handle, force_probe) {
+            let info = match card.get_connector(handle, true) {
                 Ok(info) => info,
                 // A dynamic connector can disappear after resource enumeration.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -69,7 +67,7 @@ impl Output {
                 Err(error) => return Err(error),
             };
             event_log::log(format_args!(
-                "DRM connector {handle:?} {:?}-{}: {:?}, {} modes, force_probe={force_probe}",
+                "DRM connector {handle:?} {:?}-{}: {:?}, {} modes, force_probe=true",
                 info.interface(),
                 info.interface_id(),
                 info.state(),
@@ -177,7 +175,7 @@ fn open_card() -> Result<(Card, Vec<Output>)> {
         let opened = (|| {
             let card = Card(File::options().read(true).write(true).open(&path)?);
             card.acquire_master_lock()?;
-            let outputs = Output::find(&card, false)?;
+            let outputs = Output::find(&card)?;
             if outputs.is_empty() {
                 return Err(io::Error::other(
                     "no connected DRM output with a usable display mode",
@@ -295,7 +293,6 @@ pub(crate) struct Display {
     active: bool,
     hotplug: Monitor,
     card_device: libc::dev_t,
-    usb_probe_at: Option<Instant>,
     needs_modeset: bool,
     // Restore the VT after releasing the DRM device.
     vt: Vt,
@@ -327,7 +324,6 @@ impl Display {
             active: true,
             hotplug,
             card_device,
-            usb_probe_at: None,
             needs_modeset: false,
             vt,
         };
@@ -385,28 +381,14 @@ impl Display {
             self.needs_modeset = !self.outputs.is_empty();
         }
         let changes = self.hotplug.changes(self.card_device)?;
-        let now = Instant::now();
-        if changes.usb_added {
-            self.usb_probe_at = Some(now + USB_PROBE_DELAY);
+        if changes.outputs || acquired {
             event_log::log(format_args!(
-                "USB device added; scheduled a one-shot DRM probe"
-            ));
-        }
-        let usb_probe = self.active && self.usb_probe_at.is_some_and(|deadline| now >= deadline);
-        if usb_probe {
-            self.usb_probe_at = None;
-        }
-        if changes.outputs || acquired || usb_probe {
-            event_log::log(format_args!(
-                "DRM rescan decision: hotplug={}, USB probe={usb_probe}, VT acquired={acquired}, VT active={}",
+                "DRM rescan decision: card change={}, VT acquired={acquired}, VT active={}",
                 changes.outputs, self.active
             ));
         }
-        if self.active && (acquired || changes.outputs || usb_probe) {
-            self.configure(Output::find(&self.card, changes.outputs || usb_probe)?)?;
-            // A reconnected display can have the same connector and mode while
-            // its previous link still needs to be brought back up.
-            self.needs_modeset |= changes.outputs && !self.outputs.is_empty();
+        if self.active && (acquired || changes.outputs) {
+            self.configure(Output::find(&self.card)?)?;
             event_log::log(format_args!(
                 "DRM rescan complete: {} outputs, modeset={}",
                 self.outputs.len(),
