@@ -226,19 +226,16 @@ mod tests {
         };
         assert_eq!(
             battery.render(&frame),
-            "[status : Full\ncapacity :\n  percentage : 100%\n  glyph : high]"
+            "[status : Full\ncapacity : 100\nglyph : high]"
         );
-        assert_eq!(
-            Template::parse("${battery.capacity.glyph}")?.render(&frame),
-            "high"
-        );
+        assert_eq!(Template::parse("${battery.glyph}")?.render(&frame), "high");
         Ok(())
     }
 
     #[test]
     fn visibility_template_refreshes_without_a_clock_tick() -> crate::Result<()> {
         let text = TextSettings::Template(Template::parse("Battery")?);
-        let condition = Template::parse("${battery.capacity.percentage}")?;
+        let condition = Template::parse("${battery.capacity}")?;
         let mut output = TextOutput::default();
         let mut frame = TextFrame::at(0, None);
         assert!(!output.update_entry(&text, Some(&condition), &frame));

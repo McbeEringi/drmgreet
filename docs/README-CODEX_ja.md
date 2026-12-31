@@ -198,7 +198,7 @@ battery {
 }
 
 // panel の中に配置
-text "${battery.status}${battery.capacity.glyph} ${battery.capacity.percentage}" visible-if="${battery.capacity.percentage}"
+text "${battery.status}${battery.glyph} ${battery.capacity}%" visible-if="${battery.capacity}"
 ```
 
 `visible-if` はテンプレートとして評価し、空文字なら項目全体を非表示にします。省略時は本文が空なら非表示です。`$${...}` は文字どおりの `${...}` を表示します。電池の状態は初回と電源デバイスのイベント受信時に取得します。詳細は [テンプレート仕様](TEMPLATE_ja.md) を参照してください。

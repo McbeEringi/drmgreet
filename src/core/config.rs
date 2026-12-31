@@ -623,7 +623,7 @@ panel {
     session
     user
     password
-    text "${battery.status}" visible-if="${battery.capacity.percentage}"
+    text "${battery.status}" visible-if="${battery.capacity}"
 }"#,
         )?;
         assert_eq!(settings.battery.device.as_deref(), Some("BAT1"));

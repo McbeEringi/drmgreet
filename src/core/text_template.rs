@@ -17,7 +17,6 @@ enum Part {
     KeybindObject,
     BatteryObject,
     BatteryCapacity,
-    BatteryPercentage,
     BatteryGlyph,
     BatteryStatus,
 }
@@ -72,10 +71,7 @@ impl Template {
             } else if variable == "battery.capacity" {
                 uses_battery = true;
                 parts.push(Part::BatteryCapacity);
-            } else if variable == "battery.capacity.percentage" {
-                uses_battery = true;
-                parts.push(Part::BatteryPercentage);
-            } else if variable == "battery.capacity.glyph" {
+            } else if variable == "battery.glyph" {
                 uses_battery = true;
                 parts.push(Part::BatteryGlyph);
             } else if variable == "battery.status" {
@@ -189,17 +185,6 @@ impl Part {
                     [
                         ("status", Self::BatteryStatus.value(frame)),
                         ("capacity", Self::BatteryCapacity.value(frame)),
-                    ]
-                    .into_iter()
-                    .filter_map(|(name, value)| Some((name, value?)))
-                    .collect(),
-                ));
-            }
-            Self::BatteryCapacity => {
-                frame.battery.capacity?;
-                return Some(Value::Map(
-                    [
-                        ("percentage", Self::BatteryPercentage.value(frame)),
                         ("glyph", Self::BatteryGlyph.value(frame)),
                     ]
                     .into_iter()
@@ -207,11 +192,10 @@ impl Part {
                     .collect(),
                 ));
             }
-            Self::BatteryPercentage => {
-                return Some(Value::String(Cow::Owned(format!(
-                    "{}%",
-                    frame.battery.capacity?
-                ))));
+            Self::BatteryCapacity => {
+                return Some(Value::String(Cow::Owned(
+                    frame.battery.capacity?.to_string(),
+                )));
             }
             Self::BatteryGlyph => frame.battery_settings?.glyph(frame.battery.capacity?)?,
             Self::BatteryStatus => {

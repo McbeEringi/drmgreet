@@ -198,7 +198,7 @@ battery {
 }
 
 // Place this entry inside a panel.
-text "${battery.status}${battery.capacity.glyph} ${battery.capacity.percentage}" visible-if="${battery.capacity.percentage}"
+text "${battery.status}${battery.glyph} ${battery.capacity}%" visible-if="${battery.capacity}"
 ```
 
 `visible-if` is a template. An empty result hides the entire entry. When omitted, an empty body hides the entry. Use `$${...}` to display literal template syntax. Battery readings are taken initially and updated on Linux power supply events. See the [template reference](TEMPLATE_ja.md).
