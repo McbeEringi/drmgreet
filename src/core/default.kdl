@@ -1,18 +1,22 @@
 // Copy this template to /etc/drmgreet/config.kdl.
 // Edit the settings you want to override. Uncomment optional settings to enable them.
 
-display-padding 16
 font monospace
+
+// If unset, session-dirs is discovered automatically. The value below is an example.
+// session-dirs "/usr/local/share/wayland-sessions" "/usr/share/wayland-sessions"
+
+// Use characters or ranges such as "●○◐-◓". An empty string hides typed characters.
+password-mask "*"
 
 battery {
     // If unset, the battery is detected automatically.
     // device "BAT1"
-    status charging="󱐋 "
-    // glyph "󰂎" "󰁺" "󰁼" "󰁾" "󰂀" "󰂂" "󰁹"
+    status charging="󱐋 " discharging="" full="󰚥 " not-charging="󰜺 " unknown="? "
+    // glyph "LOW" "MID" "HIGH" "FULL"
+    glyph pattern="󰂎󱊡-󱊣"
+    // glyph pettern="󰂎󰁺-󰂂󰁹"
 }
-
-// Use characters or ranges such as "●○◐-◓". An empty string hides typed characters.
-password-mask "*"
 
 // Override an action by listing its keys. An action with no keys is disabled.
 keybinds {
@@ -31,8 +35,7 @@ keybinds {
     reboot "F2"
 }
 
-// If unset, session-dirs is discovered automatically. The value below is an example.
-// session-dirs "/usr/local/share/wayland-sessions" "/usr/share/wayland-sessions"
+display-padding 16
 
 panel position=center align=center width=320 padding=4 gap=4 radius=6 margin=8 {
     notice placeholder="Welcome back!" verifying="..."
@@ -48,7 +51,7 @@ panel position="top left" align=left padding=4 gap=4 radius=6 margin=8 {
 }
 
 panel position="top right" align=right width=80 padding=4 gap=4 radius=6 margin=8 {
-    text "${battery.status}${battery.capacity.percentage}"
+    text "${battery.status}${battery.glyph}${battery.capacity.percentage}"
 }
 
 panel position="bottom left" align=left padding=4 gap=4 radius=6 margin=8 {
@@ -60,7 +63,7 @@ panel position="bottom left" align=left padding=4 gap=4 radius=6 margin=8 {
 
 panel position="bottom right" align=center padding=4 gap=4 radius=6 margin=8 {
     // text "Startup: ${startup_time} ms"
-    text "build: ${build}"
+    text "${preview}\nbuild: ${build}" visible-if="${preview}"
 }
 
 animation {
