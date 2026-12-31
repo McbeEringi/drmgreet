@@ -91,6 +91,7 @@ impl Key {
                 "delete" => KeyCode::Delete,
                 "insert" => KeyCode::Insert,
                 "print" => KeyCode::PrintScreen,
+                "pause" => KeyCode::Pause,
                 "home" => KeyCode::Home,
                 "end" => KeyCode::End,
                 "pageup" => KeyCode::PageUp,

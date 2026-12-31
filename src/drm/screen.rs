@@ -1,4 +1,4 @@
-use super::{kms::Display, text::Canvas};
+use super::{input::Input, kms::Display, text::Canvas};
 use crate::core::{
     battery::Battery,
     config::{AnimationSettings, Entry, Settings},
@@ -11,11 +11,7 @@ use crate::core::{
     text_template::TextFrame,
 };
 use crate::Result;
-use crossterm::{
-    event::{self, Event, KeyEvent, KeyEventKind},
-    terminal,
-};
-use rustix::event::{poll, PollFd, PollFlags};
+use crossterm::{event::KeyEvent, terminal};
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -35,6 +31,8 @@ fn safe(text: &str) -> String {
 pub(crate) struct Screen<'a> {
     settings: &'a Settings,
     display: Display,
+    input: Input,
+    resized: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
     text: HashMap<u8, TextOutput>,
     battery: Option<Battery>,
@@ -392,11 +390,16 @@ impl<'a> Screen<'a> {
         ] {
             signal_hook::flag::register(signal, stopping.clone())?;
         }
+        let resized = Arc::new(AtomicBool::new(false));
+        signal_hook::flag::register(libc::SIGWINCH, resized.clone())?;
         let display = Display::open(settings)?;
+        let input = Input::open()?;
         terminal::enable_raw_mode()?;
         Ok(Self {
             settings,
             display,
+            input,
+            resized,
             stopping,
             text: HashMap::new(),
             battery: settings.panel.iter().flat_map(|panel| &panel.entry).any(|entry| {
@@ -478,20 +481,7 @@ impl<'a> Screen<'a> {
             if self.stopping.load(Ordering::Relaxed) {
                 return Err("interrupted".into());
             }
-            // A PTY can hang up without sending SIGHUP to this process.
-            let stdin = io::stdin();
-            let mut input = [PollFd::new(&stdin, PollFlags::IN)];
-            match poll(&mut input, 0) {
-                Ok(_) => {}
-                Err(rustix::io::Errno::INTR) => continue,
-                Err(error) => return Err(error.into()),
-            }
-            if input[0]
-                .revents()
-                .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
-            {
-                return Err("terminal disconnected".into());
-            }
+            redraw |= self.resized.swap(false, Ordering::Relaxed);
             let messages = crate::core::ui_log::take();
             if !messages.is_empty() {
                 crate::core::ui_log::prepend(&mut self.log, &messages);
@@ -579,28 +569,23 @@ impl<'a> Screen<'a> {
             } else {
                 INPUT_TIMEOUT
             };
-            if event::poll(timeout)? {
-                match event::read()? {
-                    Event::Key(key)
-                        if self.settings.keybinds.action(key) == Some(Action::Capture) =>
-                    {
-                        let result = self
-                            .draw(form, sessions, focus, true, Instant::now(), true)?
-                            .ok_or_else(|| io::Error::other("no active display"))
-                            .and_then(|image| image.save(&self.settings.capture.path));
-                        let notice = match result {
-                            Ok(path) => self.settings.capture.notice.replace("{}", &path),
-                            Err(error) => format!("Capture failed: {error}"),
-                        };
-                        if !notice.is_empty() {
-                            form.new_notice_batch = true;
-                            form.add_notice(&notice);
-                            redraw = true;
-                        }
+            if let Some(key) = self.input.read(timeout)? {
+                if self.settings.keybinds.action(key) == Some(Action::Capture) {
+                    let result = self
+                        .draw(form, sessions, focus, true, Instant::now(), true)?
+                        .ok_or_else(|| io::Error::other("no active display"))
+                        .and_then(|image| image.save(&self.settings.capture.path));
+                    let notice = match result {
+                        Ok(path) => self.settings.capture.notice.replace("{}", &path),
+                        Err(error) => format!("Capture failed: {error}"),
+                    };
+                    if !notice.is_empty() {
+                        form.new_notice_batch = true;
+                        form.add_notice(&notice);
+                        redraw = true;
                     }
-                    Event::Key(key) if key.kind != KeyEventKind::Release => return Ok(Some(key)),
-                    Event::Resize(..) => redraw = true,
-                    _ => {}
+                } else {
+                    return Ok(Some(key));
                 }
             }
             if form.verifying && !redraw {

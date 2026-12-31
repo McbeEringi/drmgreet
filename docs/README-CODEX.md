@@ -179,7 +179,7 @@ Use `Ctrl+`, `Alt+`, and `Shift+` for modifiers. Letter bindings require Ctrl or
 
 F1 requests shutdown and F2 requests reboot through systemd. Power actions use the greeter account’s existing permissions. Failures appear in the notice area. Preview mode displays the request in the notice area.
 
-`Print` saves a PNG of the first active DRM output. In `path`, `{}` expands to the Unix timestamp in milliseconds. In `notice`, it expands to the saved path. Existing files are preserved. If the console does not deliver Print Screen as a key event, bind `capture` to a key such as `F12`.
+`Print` saves a PNG of the first active DRM output. In `path`, `{}` expands to the Unix timestamp in milliseconds. In `notice`, it expands to the saved path. Existing files are preserved. On the standard Linux console keymap, Print Screen sends the same input as Ctrl+Backslash and both trigger `Print`. With a custom keymap that sends a different sequence, bind `capture` to a key such as `F12`.
 
 ```kdl
 capture path="/tmp/drmgreet-{}.png" notice="{} captured!"

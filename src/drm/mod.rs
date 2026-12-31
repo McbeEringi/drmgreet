@@ -3,6 +3,7 @@ mod font_match;
 #[cfg(feature = "gles")]
 mod gles;
 mod hotplug;
+mod input;
 mod kms;
 mod screen;
 mod text;
