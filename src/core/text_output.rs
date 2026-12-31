@@ -1,6 +1,6 @@
 use super::{
     config::TextSettings,
-    text_template::{TemplateRevision, TextFrame},
+    text_template::{Template, TemplateRevision, TextFrame},
 };
 use std::{
     io::{self, Read},
@@ -14,7 +14,9 @@ const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub(crate) struct TextOutput {
-    pub(crate) text: String,
+    text: String,
+    condition_revision: Option<TemplateRevision>,
+    condition_visible: bool,
     last_run: Option<Instant>,
     template_revision: Option<TemplateRevision>,
     running: Option<Running>,
@@ -87,14 +89,37 @@ impl Running {
 }
 
 impl TextOutput {
-    pub(crate) fn update(&mut self, settings: &TextSettings, frame: &TextFrame) -> bool {
-        let next = match settings {
-            TextSettings::Literal(text) => {
-                if self.text == *text {
-                    return false;
-                }
-                text.clone()
+    pub(crate) fn displayed(&self) -> &str {
+        if self.condition_visible {
+            &self.text
+        } else {
+            ""
+        }
+    }
+
+    pub(crate) fn update_entry(
+        &mut self,
+        settings: &TextSettings,
+        condition: Option<&Template>,
+        frame: &TextFrame,
+    ) -> bool {
+        let was_visible = !self.displayed().is_empty();
+        if let Some(condition) = condition {
+            let revision = condition.revision(frame);
+            if self.condition_revision != Some(revision) {
+                self.condition_revision = Some(revision);
+                self.condition_visible = revision.1 && !condition.render(frame).is_empty();
             }
+        } else {
+            self.condition_visible = true;
+        }
+        let changed = self.update(settings, frame);
+        let visible = !self.displayed().is_empty();
+        was_visible != visible || (visible && changed)
+    }
+
+    fn update(&mut self, settings: &TextSettings, frame: &TextFrame) -> bool {
+        let next = match settings {
             TextSettings::Template(template) => {
                 let revision = template.revision(frame);
                 if !revision.1 || self.template_revision == Some(revision) {
@@ -170,59 +195,50 @@ mod tests {
 
     #[test]
     fn expands_template_objects_as_lines_of_available_properties() -> crate::Result<()> {
-        use crate::core::{battery::Reading, config::Settings, text_template::Template};
+        use crate::core::{
+            battery::{Reading, Status},
+            config::Settings,
+        };
 
+        let settings = Settings::parse(r#"battery { status full="Full"; glyph "low" "high"; }"#)?;
         let battery = Template::parse("[${battery}]")?;
         let mut frame = TextFrame::at(0, None);
+        frame.battery_settings = Some(&settings.battery);
         assert!(battery.uses_battery());
         assert_eq!(battery.render(&frame), "[]");
         frame.battery = Reading {
-            capacity: Some(0),
-            charging: Some(false),
+            capacity: Some(100),
+            status: Some(Status::Full),
         };
-        assert_eq!(battery.render(&frame), "[capacity : 0%\ncharging : 0%]");
-        frame.battery.charging = None;
-        assert_eq!(battery.render(&frame), "[capacity : 0%]");
-        let settings = Settings::parse(r#"keybinds { reboot "F4" "Ctrl+r"; focus-session; }"#)?;
-        frame.keybinds = Some(&settings.keybinds);
-        let keys = Template::parse("${keybind}")?.render(&frame);
-        assert!(keys.lines().any(|line| line == "reboot : F4 / Ctrl+r"));
-        assert!(keys.lines().any(|line| line == "shutdown : F1"));
-        assert!(!keys.contains("focus-session"));
-        assert!(!keys.ends_with('\n'));
+        assert_eq!(
+            battery.render(&frame),
+            "[status : Full\ncapacity :\n  percentage : 100%\n  glyph : high]"
+        );
+        assert_eq!(
+            Template::parse("${battery.capacity.glyph}")?.render(&frame),
+            "high"
+        );
         Ok(())
     }
 
     #[test]
-    fn battery_template_refreshes_without_a_clock_tick() -> crate::Result<()> {
-        use crate::core::{battery::Reading, text_template::Template};
-
-        let template = Template::parse(
-            r#"${battery.charging ? "charging: " : "off: "}${battery.capacity} [${battery.charging}]"#,
-        )?;
-        let settings = TextSettings::Template(template);
+    fn visibility_template_refreshes_without_a_clock_tick() -> crate::Result<()> {
+        let text = TextSettings::Template(Template::parse("Battery")?);
+        let condition = Template::parse("${battery.capacity.percentage}")?;
         let mut output = TextOutput::default();
         let mut frame = TextFrame::at(0, None);
-        assert!(output.update(&settings, &frame));
-        assert_eq!(output.text, " []");
-
-        frame.battery = Reading {
-            capacity: Some(29),
-            charging: Some(true),
-        };
-        assert!(output.update(&settings, &frame));
-        assert_eq!(output.text, "charging: 29% [100%]");
-        frame.battery.charging = Some(false);
-        assert!(output.update(&settings, &frame));
-        assert_eq!(output.text, "off: 29% [0%]");
-        frame.battery.charging = None;
-        assert!(output.update(&settings, &frame));
-        assert_eq!(output.text, "29% []");
-        assert!(!output.update(&settings, &frame));
-
-        assert!(Template::parse(r#"${battery.charging ? "}" : ""}"#).is_ok());
-        assert!(Template::parse(r#"${battery.charging ? "yes" : no}"#).is_err());
-        assert!(Template::parse("${keybind:reboot}").is_err());
+        assert!(!output.update_entry(&text, Some(&condition), &frame));
+        frame.battery.capacity = Some(0);
+        assert!(output.update_entry(&text, Some(&condition), &frame));
+        assert_eq!(output.displayed(), "Battery");
+        assert!(!output.update_entry(&text, Some(&condition), &frame));
+        frame.battery.capacity = None;
+        assert!(output.update_entry(&text, Some(&condition), &frame));
+        assert_eq!(output.displayed(), "");
+        assert_eq!(
+            Template::parse("$${literal} ${log}")?.render(&frame),
+            "${literal} "
+        );
         Ok(())
     }
 

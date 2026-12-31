@@ -157,7 +157,7 @@ user = "greeter"
 | --- | --- |
 | `display-padding` | Minimum inset between a panel and the edge of the display. Defaults to `16` px. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
-| `battery` | Power supply name, such as `"BAT1"`. If omitted, selects the first system battery with a readable capacity in name order. |
+| `battery` | Battery device and display settings. The device is detected automatically when omitted. |
 | `password-mask` | Mask for password and secret PAM input. Defaults to `"*"`. Mix characters with inclusive Unicode ranges such as `"●○◐-◓"` or `"a-zA-Z0-9"`. Put a literal hyphen first or last. One candidate is chosen per input character. With `""`, the placeholder disappears once you type and the input stays hidden. |
 | `keybinds` | Override an action by listing its keys. See the built-in template for the full list. |
 | `session-dirs` | A list of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
@@ -181,20 +181,27 @@ F1 requests shutdown and F2 requests reboot through systemd. Power actions use t
 Use a `panel` block for each panel and list its entries inside in display order. Configure `session`, `user`, and `password` exactly once each across all panels. You can add multiple `text` entries.
 
 - `text "Welcome back!"` displays a literal string.
-- `text template="${date:%F %R}"` formats local time using libc's `strftime`. Date templates are evaluated on second boundaries, and the UI is redrawn only when the resulting string changes. `${startup_time}` is the time to the first DRM frame in milliseconds.
-- `text template="Built: ${build}"` shows the executable’s build time in UTC, for example `2026-12-31T08:05:09Z`. Cargo builds use `SOURCE_DATE_EPOCH` when it is set.
-- `text template="${keybind.shutdown} Shutdown  ${keybind.reboot} Reboot"` displays the effective keys for each action. Multiple keys are joined by ` / ` in configuration order. An unassigned action expands to an empty string.
+- `text "${date:%F %R}"` formats local time using libc's `strftime`. Date templates are evaluated on second boundaries, and the UI is redrawn only when the resulting string changes. `${startup_time}` is the time to the first DRM frame in milliseconds.
+- `text "Built: ${build}"` shows the executable’s build time in UTC, for example `2026-12-31T08:05:09Z`. Cargo builds use `SOURCE_DATE_EPOCH` when it is set.
+- `text "${keybind.shutdown} Shutdown  ${keybind.reboot} Reboot"` displays the effective keys for each action. Multiple keys are joined by ` / ` in configuration order. An unassigned action expands to an empty string.
 - `text cmd="hostname" update=0` executes a shell command and displays its stdout. `update` is accepted only with `cmd`, in seconds. It defaults to 1, and `0` runs the command once.
 
 Use `${battery}` or `${keybind}` to list an entire object as one `key : value` pair per line. Unavailable values and unassigned actions are omitted.
 
-Template values are maps, strings, or normalized values from 0 to 1. Normalized values expand as percentages. For example, `${battery.capacity}` can display `86%`, and `${battery.charging}` expands to `100%` when charging and `0%` otherwise. Unavailable values expand to an empty string. A charging condition selects between two quoted strings and expands to an empty string if the state is unavailable.
+The `battery` block selects the device and configures its display. Available status keys are `charging`, `discharging`, `full`, `not-charging`, and `unknown`. Omitted status labels are empty. The `glyph` list runs from lowest to highest charge.
 
 ```kdl
-text template=#"${battery.charging ? "⚡ " : ""}${battery.capacity}"# visible-if="battery"
+battery {
+    device "BAT1"
+    status charging="⚡ " full="Full "
+    glyph "󰂎" "󰁺" "󰁼" "󰁾" "󰂀" "󰂂" "󰁹"
+}
+
+// Place this entry inside a panel.
+text "${battery.status}${battery.capacity.glyph} ${battery.capacity.percentage}" visible-if="${battery.capacity.percentage}"
 ```
 
-`visible-if="battery"` removes the text entry from the layout whenever capacity is unavailable. Battery readings are taken initially and updated on Linux power supply events.
+`visible-if` is a template. An empty result hides the entire entry. When omitted, an empty body hides the entry. Use `$${...}` to display literal template syntax. Battery readings are taken initially and updated on Linux power supply events. See the [template reference](TEMPLATE_ja.md).
 
 Use `drmgreet --debug-events` to trace DRM and power supply events, including event filtering, connector probes, modesets, and battery readings. The trace goes to standard error. With greetd, add the flag to the greeter command and capture the log with `journalctl -u greetd -b -o cat`. With preview, run `drmgreet --preview --debug-events 2> /tmp/drmgreet-events.log`.
 
@@ -209,7 +216,7 @@ display-padding 16
 
 panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
     notice placeholder="Welcome back!" verifying="..."
-    text template="${date:%F %R}"
+    text "${date:%F %R}"
     separator
     session
     user
@@ -217,17 +224,17 @@ panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
 }
 
 panel position="top left" align=left {
-    text template="${log}" wrap=#true
+    text "${log}" wrap=#true
 }
 
 // panel position="bottom left" width=180 {
-//     text template="Startup: ${startup_time} ms"
+//     text "Startup: ${startup_time} ms"
 // }
 ```
 
 A `notice` entry reserves one line when empty. Set `placeholder="Welcome back!"` to show a message while no notice is active. Set `verifying="..."` to show text while an authentication reply is pending and there is no notice from that attempt. If omitted, the placeholder is used. Notice changes crossfade, including the return to the placeholder on Esc. All `text` commands run after the first DRM frame. They receive `STARTUP_TIME`, the elapsed time from process start to that frame as an integer number of milliseconds. The older `startup-time` entry is an alias for the `text` entry above.
 
-`${log}` shows recoverable diagnostics such as shader compilation and link failures or background image errors. An empty `text template="${log}"` takes no space, and its panel is hidden if it has no other visible entries.
+`${log}` shows recoverable diagnostics such as shader compilation and link failures or background image errors. An empty `text "${log}"` takes no space, and its panel is hidden if it has no other visible entries.
 
 Use `wrap=#true` on a `text` entry to wrap its lines inside the resolved panel width. Wrapping prefers whitespace and falls back to character boundaries. The default is `wrap=#false`. With `width=#null` or no width, the panel sizes to its unwrapped contents up to the space available on screen. Final newlines count as blank lines.
 

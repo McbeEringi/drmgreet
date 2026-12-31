@@ -157,7 +157,7 @@ user = "greeter"
 | --- | --- |
 | `display-padding` | 画面端とパネルの間に確保する余白。既定は `16` px。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
-| `battery` | `"BAT1"` などの電源デバイス名。省略時は、名前順で最初に残量を読み取れたシステム電池を選びます。 |
+| `battery` | 電池の選択と表示設定。デバイス名を省略すると自動選択します。 |
 | `password-mask` | パスワードと PAM の秘密入力の伏せ字。既定は `"*"`。 `"●○◐-◓"` や `"a-zA-Z0-9"` のように文字と Unicode の範囲を併記できます。範囲は両端を含み、ハイフン自体は先頭か末尾に置きます。入力1文字ごとに候補を一度選びます。`""` では入力するとプレースホルダが消え、伏せ字も表示しません。 |
 | `keybinds` | 操作ごとに割り当てるキーを指定します。全操作と既定のキーは組み込みテンプレートで確認できます。 |
 | `session-dirs` | Wayland の `.desktop` を探すディレクトリの文字列引数の一覧。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
@@ -181,20 +181,27 @@ F1 でシャットダウン、F2 で再起動を systemd に要求します。�
 パネルごとに `panel` ブロックを書き、その中に表示順で要素を並べます。入力欄の `session`、`user`、`password` は構成全体に一つずつ必要です。`text` は複数配置できます。
 
 - `text "Welcome back!"` は固定文字列を表示します。
-- `text template="${date:%F %R}"` は libc の `strftime` でローカル時刻を整形します。秒が変わったときに再評価し、結果が変わった場合だけ再描画します。`${startup_time}` は初回 DRM 描画までのミリ秒数です。
-- `text template="Build: ${build}"` はバイナリのビルド日時を UTC で表示します。書式は `2026-12-31T08:05:09Z` のように秒までです。Cargo ビルド時に `SOURCE_DATE_EPOCH` が設定されていれば、その値を使います。
-- `text template="${keybind.shutdown} シャットダウン  ${keybind.reboot} 再起動"` は各操作に現在割り当てられているキーを表示します。複数のキーは設定順に ` / ` で区切り、未割り当ての操作は空文字になります。
+- `text "${date:%F %R}"` は libc の `strftime` でローカル時刻を整形します。秒が変わったときに再評価し、結果が変わった場合だけ再描画します。`${startup_time}` は初回 DRM 描画までのミリ秒数です。
+- `text "Build: ${build}"` はバイナリのビルド日時を UTC で表示します。書式は `2026-12-31T08:05:09Z` のように秒までです。Cargo ビルド時に `SOURCE_DATE_EPOCH` が設定されていれば、その値を使います。
+- `text "${keybind.shutdown} シャットダウン  ${keybind.reboot} 再起動"` は各操作に現在割り当てられているキーを表示します。複数のキーは設定順に ` / ` で区切り、未割り当ての操作は空文字になります。
 - `text cmd="hostname" update=0` はシェルコマンドの標準出力を表示します。`update` は `cmd` 専用で、秒単位です。既定は1秒、`0` は一度だけ実行します。
 
 `${battery}` や `${keybind}` と書くと、オブジェクト全体を1行ずつ `key : value` 形式で表示します。取得できない値や未割り当ての操作の行は省略します。
 
-テンプレートの値はマップ、文字列、0〜1 の正規化値の3種類です。正規化値は展開時に百分率になります。`${battery.capacity}` は `86%` のように展開し、`${battery.charging}` は充電中なら `100%`、それ以外は `0%` になります。取得できない値は空文字になります。充電状態の条件式では引用符で囲んだ文字列を選び、状態が不明なら式全体が空文字になります。
+`battery` ブロックで電池と表示文字列を設定します。状態名は `charging`、`discharging`、`full`、`not-charging`、`unknown` です。省略した状態は空文字になります。`glyph` は残量の低い順に並べます。
 
 ```kdl
-text template=#"${battery.charging ? "⚡ " : ""}${battery.capacity}"# visible-if="battery"
+battery {
+    device "BAT1"
+    status charging="⚡ " full="満充電 "
+    glyph "󰂎" "󰁺" "󰁼" "󰁾" "󰂀" "󰂂" "󰁹"
+}
+
+// panel の中に配置
+text "${battery.status}${battery.capacity.glyph} ${battery.capacity.percentage}" visible-if="${battery.capacity.percentage}"
 ```
 
-`visible-if="battery"` を指定すると、残量を取得できない場合に項目全体をレイアウトから外します。初回と電源デバイスのイベント受信時に残量を取得します。
+`visible-if` はテンプレートとして評価し、空文字なら項目全体を非表示にします。省略時は本文が空なら非表示です。`$${...}` は文字どおりの `${...}` を表示します。電池の状態は初回と電源デバイスのイベント受信時に取得します。詳細は [テンプレート仕様](TEMPLATE_ja.md) を参照してください。
 
 `drmgreet --debug-events` を指定すると、DRM と電源デバイスのイベント、受理・除外の判定、コネクタの再検出、映像出力の再設定、電池の取得値を標準エラー出力で確認できます。greetd では起動コマンドにオプションを追加し、`journalctl -u greetd -b -o cat` で確認します。プレビューでは `drmgreet --preview --debug-events 2> /tmp/drmgreet-events.log` で記録できます。
 
@@ -209,7 +216,7 @@ display-padding 16
 
 panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
     notice placeholder="Welcome back!" verifying="..."
-    text template="${date:%F %R}"
+    text "${date:%F %R}"
     separator
     session
     user
@@ -217,17 +224,17 @@ panel position="center" width=320 padding=4 gap=4 radius=6 margin=8 {
 }
 
 panel position="top left" align=left {
-    text template="${log}" wrap=#true
+    text "${log}" wrap=#true
 }
 
 // panel position="bottom left" width=180 {
-//     text template="Startup: ${startup_time} ms"
+//     text "Startup: ${startup_time} ms"
 // }
 ```
 
 `notice` は空でも1行分の領域を確保します。`placeholder="Welcome back!"` を指定すると、通知がないときにその文言を表示します。`verifying="..."` は認証応答を待っている間に、その試行の通知がまだなければ表示する文言です。省略時はプレースホルダーを使います。通知の切り替えと、Esc でプレースホルダーに戻るときはクロスフェードします。各 `text` コマンドは最初の DRM 描画後に実行されます。環境変数 `STARTUP_TIME` はプロセス開始からその描画が完了するまでの時間を、単位を含まないミリ秒の整数で渡します。旧 `startup-time` は上の `text` と同じ動作です。
 
-`${log}` はシェーダーのコンパイル・リンク失敗や背景画像の読み込み失敗など、動作を継続できる診断を表示します。`text template="${log}"` はログが空のときに領域を取らず、その entry だけのパネルも表示されません。
+`${log}` はシェーダーのコンパイル・リンク失敗や背景画像の読み込み失敗など、動作を継続できる診断を表示します。`text "${log}"` はログが空のときに領域を取らず、その entry だけのパネルも表示されません。
 
 `text` に `wrap=#true` を付けると、確定したパネル幅の内側で折り返します。空白を優先し、空白のない日本語や長い語は収まる文字位置で分割します。既定は `wrap=#false` です。`width=#null` または幅の省略時は、折り返す前の行幅からパネル幅を決め、画面に収まる幅を上限とします。 末尾の改行も空行として高さに反映します。
 

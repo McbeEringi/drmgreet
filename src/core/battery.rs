@@ -1,10 +1,48 @@
 use super::event_log;
 use std::{fs, path::Path};
 
+#[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct BatterySettings {
+    pub(crate) device: Option<String>,
+    pub(crate) status: [String; 5],
+    pub(crate) glyph: Vec<String>,
+}
+
+impl BatterySettings {
+    pub(crate) fn glyph(&self, capacity: u8) -> Option<&str> {
+        let last = self.glyph.len().checked_sub(1)?;
+        let index = (usize::from(capacity) * last + 50) / 100;
+        self.glyph.get(index).map(String::as_str)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Status {
+    Charging,
+    Discharging,
+    Full,
+    NotCharging,
+    Unknown,
+}
+
+impl Status {
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "charging" => Self::Charging,
+            "discharging" => Self::Discharging,
+            "full" => Self::Full,
+            "not-charging" => Self::NotCharging,
+            "unknown" => Self::Unknown,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reading {
     pub(crate) capacity: Option<u8>,
-    pub(crate) charging: Option<bool>,
+    pub(crate) status: Option<Status>,
 }
 
 #[derive(Default)]
@@ -52,16 +90,21 @@ fn read_device(path: &Path, auto: bool) -> Option<Reading> {
     let capacity = attr("capacity")
         .and_then(|value| value.trim().parse::<u8>().ok())
         .filter(|value| *value <= 100);
-    let charging = attr("status").and_then(|value| match value.trim() {
-        "Charging" => Some(true),
-        "Discharging" | "Not charging" | "Full" => Some(false),
-        _ => None,
-    });
+    let status = match attr("status").as_deref().map(str::trim) {
+        Some("Charging") => Status::Charging,
+        Some("Discharging") => Status::Discharging,
+        Some("Full") => Status::Full,
+        Some("Not charging") => Status::NotCharging,
+        _ => Status::Unknown,
+    };
     event_log::log(format_args!(
-        "battery device {}: capacity={capacity:?}, charging={charging:?}",
+        "battery device {}: capacity={capacity:?}, status={status:?}",
         path.display()
     ));
-    Some(Reading { capacity, charging })
+    Some(Reading {
+        capacity,
+        status: Some(status),
+    })
 }
 
 #[cfg(test)]
@@ -92,17 +135,23 @@ mod tests {
             automatic,
             Reading {
                 capacity: Some(0),
-                charging: Some(true)
+                status: Some(Status::Charging)
             }
         );
         assert_eq!(
             explicit,
             Reading {
                 capacity: Some(70),
-                charging: Some(false)
+                status: Some(Status::Discharging)
             }
         );
-        assert_eq!(invalid, Reading::default());
+        assert_eq!(
+            invalid,
+            Reading {
+                capacity: None,
+                status: Some(Status::Unknown)
+            }
+        );
         Ok(())
     }
 }

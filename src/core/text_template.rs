@@ -1,9 +1,9 @@
 use super::{
-    battery::Reading,
+    battery::{BatterySettings, Reading},
     keybinds::{Action, Keybinds},
 };
 use crate::Result;
-use std::{borrow::Cow, cell::OnceCell, ffi::CString, fmt::Write, mem::MaybeUninit, ptr};
+use std::{borrow::Cow, cell::OnceCell, ffi::CString, mem::MaybeUninit, ptr};
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
 enum Part {
@@ -16,7 +16,9 @@ enum Part {
     KeybindObject,
     BatteryObject,
     BatteryCapacity,
-    BatteryCharging(Option<[String; 2]>),
+    BatteryPercentage,
+    BatteryGlyph,
+    BatteryStatus,
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -37,27 +39,18 @@ impl Template {
         let mut needs_startup_time = false;
         let mut uses_battery = false;
         while let Some((literal, tail)) = rest.split_once("${") {
+            if let Some(literal) = literal.strip_suffix('$') {
+                if let Some((escaped, next)) = tail.split_once('}') {
+                    parts.push(Part::Text(format!("{literal}${{{escaped}}}")));
+                    rest = next;
+                } else {
+                    parts.push(Part::Text(format!("{literal}${{{tail}")));
+                    rest = "";
+                }
+                continue;
+            }
             if !literal.is_empty() {
                 parts.push(Part::Text(literal.into()));
-            }
-            if let Some(branches) = tail
-                .strip_prefix("battery.charging")
-                .map(str::trim_start)
-                .and_then(|suffix| suffix.strip_prefix('?'))
-            {
-                let (when_true, next) = branch_string(branches)?;
-                let next = next
-                    .trim_start()
-                    .strip_prefix(':')
-                    .ok_or("text template: expected : after the true branch")?;
-                let (when_false, next) = branch_string(next)?;
-                rest = next
-                    .trim_start()
-                    .strip_prefix('}')
-                    .ok_or("text template: expected } after the false branch")?;
-                uses_battery = true;
-                parts.push(Part::BatteryCharging(Some([when_false, when_true])));
-                continue;
             }
             let (variable, next) = tail
                 .split_once('}')
@@ -76,9 +69,15 @@ impl Template {
             } else if variable == "battery.capacity" {
                 uses_battery = true;
                 parts.push(Part::BatteryCapacity);
-            } else if variable == "battery.charging" {
+            } else if variable == "battery.capacity.percentage" {
                 uses_battery = true;
-                parts.push(Part::BatteryCharging(None));
+                parts.push(Part::BatteryPercentage);
+            } else if variable == "battery.capacity.glyph" {
+                uses_battery = true;
+                parts.push(Part::BatteryGlyph);
+            } else if variable == "battery.status" {
+                uses_battery = true;
+                parts.push(Part::BatteryStatus);
             } else if variable == "keybind" {
                 parts.push(Part::KeybindObject);
             } else if let Some(name) = variable.strip_prefix("keybind.") {
@@ -127,7 +126,7 @@ impl Template {
         let mut output = String::new();
         for part in &self.parts {
             if let Some(value) = part.value(frame) {
-                value.append(&mut output);
+                value.append(&mut output, 0);
             }
         }
         output
@@ -137,26 +136,28 @@ impl Template {
 enum Value<'a> {
     Map(Vec<(&'static str, Value<'a>)>),
     String(Cow<'a, str>),
-    Normalized(f64),
 }
 
 impl Value<'_> {
-    fn append(&self, output: &mut String) {
+    fn append(&self, output: &mut String, depth: usize) {
         match self {
             Self::Map(entries) => {
                 for (index, (key, value)) in entries.iter().enumerate() {
                     if index != 0 {
                         output.push('\n');
                     }
+                    for _ in 0..depth {
+                        output.push_str("  ");
+                    }
                     output.push_str(key);
-                    output.push_str(" : ");
-                    value.append(output);
+                    match value {
+                        Self::Map(_) => output.push_str(" :\n"),
+                        Self::String(_) => output.push_str(" : "),
+                    }
+                    value.append(output, depth + 1);
                 }
             }
             Self::String(text) => output.push_str(text),
-            Self::Normalized(value) => {
-                write!(output, "{:.0}%", value * 100.0).expect("writing to a String cannot fail");
-            }
         }
     }
 }
@@ -181,8 +182,8 @@ impl Part {
             Self::BatteryObject => {
                 return Some(Value::Map(
                     [
-                        ("capacity", battery_capacity(frame.battery)),
-                        ("charging", battery_charging(frame.battery)),
+                        ("status", Self::BatteryStatus.value(frame)),
+                        ("capacity", Self::BatteryCapacity.value(frame)),
                     ]
                     .into_iter()
                     .filter_map(|(name, value)| Some((name, value?)))
@@ -190,12 +191,31 @@ impl Part {
                 ));
             }
             Self::BatteryCapacity => {
-                return battery_capacity(frame.battery);
+                frame.battery.capacity?;
+                return Some(Value::Map(
+                    [
+                        ("percentage", Self::BatteryPercentage.value(frame)),
+                        ("glyph", Self::BatteryGlyph.value(frame)),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, value)| Some((name, value?)))
+                    .collect(),
+                ));
             }
-            Self::BatteryCharging(Some(branches)) => {
-                &branches[usize::from(frame.battery.charging?)]
+            Self::BatteryPercentage => {
+                return Some(Value::String(Cow::Owned(format!(
+                    "{}%",
+                    frame.battery.capacity?
+                ))));
             }
-            Self::BatteryCharging(None) => return battery_charging(frame.battery),
+            Self::BatteryGlyph => frame.battery_settings?.glyph(frame.battery.capacity?)?,
+            Self::BatteryStatus => {
+                let value = &frame.battery_settings?.status[frame.battery.status? as usize];
+                if value.is_empty() {
+                    return None;
+                }
+                value
+            }
             Self::Date(format) => {
                 let mut text = String::new();
                 append_date(&mut text, frame.local_time()?, format);
@@ -204,14 +224,6 @@ impl Part {
         };
         Some(Value::String(Cow::Borrowed(text)))
     }
-}
-
-fn battery_capacity(reading: Reading) -> Option<Value<'static>> {
-    Some(Value::Normalized(f64::from(reading.capacity?) / 100.0))
-}
-
-fn battery_charging(reading: Reading) -> Option<Value<'static>> {
-    Some(Value::Normalized(f64::from(u8::from(reading.charging?))))
 }
 
 fn keybind_value(bindings: &Keybinds, action: Action) -> Option<Value<'_>> {
@@ -228,29 +240,6 @@ fn keybind_value(bindings: &Keybinds, action: Action) -> Option<Value<'_>> {
     Some(Value::String(Cow::Owned(text)))
 }
 
-fn branch_string(source: &str) -> Result<(String, &str)> {
-    let source = source
-        .trim_start()
-        .strip_prefix('"')
-        .ok_or("text template: expected a quoted branch string")?;
-    let mut chars = source.chars();
-    let mut text = String::new();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' => return Ok((text, chars.as_str())),
-            '\\' => text.push(match chars.next() {
-                Some(ch @ ('"' | '\\')) => ch,
-                Some('n') => '\n',
-                Some('r') => '\r',
-                Some('t') => '\t',
-                _ => return Err("text template: invalid branch string escape".into()),
-            }),
-            ch => text.push(ch),
-        }
-    }
-    Err("text template: unterminated branch string".into())
-}
-
 pub(crate) type TemplateRevision = (libc::time_t, bool, u64, Reading);
 
 pub(crate) struct TextFrame<'a> {
@@ -260,6 +249,7 @@ pub(crate) struct TextFrame<'a> {
     pub(crate) keybinds: Option<&'a Keybinds>,
     pub(crate) log_revision: u64,
     pub(crate) battery: Reading,
+    pub(crate) battery_settings: Option<&'a BatterySettings>,
     local: OnceCell<Option<libc::tm>>,
 }
 
@@ -277,6 +267,7 @@ impl<'a> TextFrame<'a> {
             keybinds: None,
             log_revision: 0,
             battery: Reading::default(),
+            battery_settings: None,
             local: OnceCell::new(),
         }
     }

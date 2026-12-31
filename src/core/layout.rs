@@ -548,10 +548,10 @@ mod tests {
             r#"
 panel width=320 { session; user; password; }
 panel position="bottom right" width=#null {
-    text template="${log}"
+    text "${log}"
     text "Second line"
 }
-panel position="left" { text template="${log}"; }
+panel position="left" { text "${log}"; }
 "#,
         )?;
         let layout = Layout::new(

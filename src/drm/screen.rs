@@ -398,7 +398,7 @@ impl<'a> Screen<'a> {
             stopping,
             text: HashMap::new(),
             battery: settings.panel.iter().flat_map(|panel| &panel.entry).any(|entry| {
-                matches!(entry, Entry::Text(_, _, true))
+                matches!(entry, Entry::Text(_, _, Some(condition)) if condition.uses_battery())
                     || matches!(entry, Entry::Text(crate::core::config::TextSettings::Template(template), ..) if template.uses_battery())
             }).then(Battery::default),
             started,
@@ -434,7 +434,7 @@ impl<'a> Screen<'a> {
                 Layout::new(
                     size,
                     settings,
-                    |id| text.get(&id).map_or("", |output| &output.text),
+                    |id| text.get(&id).map_or("", TextOutput::displayed),
                     &notice,
                     std::array::from_fn(|index| (rows[index].0, rows[index].1.as_ref())),
                     |line, max_width| {
@@ -497,30 +497,26 @@ impl<'a> Screen<'a> {
             text_frame.keybinds = Some(&self.settings.keybinds);
             text_frame.log = &self.log;
             text_frame.log_revision = self.log_revision;
+            text_frame.battery_settings = Some(&self.settings.battery);
             let mut battery_redraw = false;
             if let Some(battery) = &mut self.battery {
                 text_frame.battery =
-                    battery.update(self.settings.battery.as_deref(), power_changed);
+                    battery.update(self.settings.battery.device.as_deref(), power_changed);
             }
             for (panel, style) in self.settings.panel.iter().enumerate() {
                 for (entry, settings) in style.entry.iter().enumerate() {
-                    if let Entry::Text(settings, _, visible_if_battery) = settings {
+                    if let Entry::Text(settings, _, visible_if) = settings {
                         let id = tag((panel + 1) as u8, (entry + 1) as u8);
-                        if *visible_if_battery && text_frame.battery.capacity.is_none() {
-                            battery_redraw |= self
-                                .text
-                                .remove(&id)
-                                .is_some_and(|output| !output.text.is_empty());
-                            continue;
-                        }
-                        let changed = self
-                            .text
-                            .entry(id)
-                            .or_default()
-                            .update(settings, &text_frame);
+                        let changed = self.text.entry(id).or_default().update_entry(
+                            settings,
+                            visible_if.as_ref(),
+                            &text_frame,
+                        );
                         redraw |= changed;
                         battery_redraw |= changed
-                            && (*visible_if_battery
+                            && (visible_if
+                                .as_ref()
+                                .is_some_and(crate::core::text_template::Template::uses_battery)
                                 || matches!(settings, crate::core::config::TextSettings::Template(template) if template.uses_battery()));
                     }
                 }

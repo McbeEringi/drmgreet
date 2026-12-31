@@ -4,8 +4,12 @@
 display-padding 16
 font monospace
 
-// If unset, the battery is detected automatically.
-// battery "BAT1"
+battery {
+    // If unset, the battery is detected automatically.
+    // device "BAT1"
+    status charging="󱐋 "
+    // glyph "󰂎" "󰁺" "󰁼" "󰁾" "󰂀" "󰂂" "󰁹"
+}
 
 // Use characters or ranges such as "●○◐-◓". An empty string hides typed characters.
 password-mask "*"
@@ -32,7 +36,7 @@ keybinds {
 
 panel position=center align=center width=320 padding=4 gap=4 radius=6 margin=8 {
     notice placeholder="Welcome back!" verifying="..."
-    text template="${date:%F %R}"
+    text "${date:%F %R}"
     separator
     session
     user
@@ -40,23 +44,23 @@ panel position=center align=center width=320 padding=4 gap=4 radius=6 margin=8 {
 }
 
 panel position="top left" align=left padding=4 gap=4 radius=6 margin=8 {
-    text template="${log}" wrap=#true
+    text "${log}" wrap=#true
 }
 
 panel position="top right" align=right width=80 padding=4 gap=4 radius=6 margin=8 {
-    text template=#"${battery.charging?"󱐋 ":""}${battery.capacity}"# visible-if="battery"
+    text "${battery.status}${battery.capacity.percentage}"
 }
 
 panel position="bottom left" align=left padding=4 gap=4 radius=6 margin=8 {
-    text template="""
+    text """
          ${keybind.shutdown}
          ${keybind.reboot}
     """
 }
 
 panel position="bottom right" align=center padding=4 gap=4 radius=6 margin=8 {
-    // text template="Startup: ${startup_time} ms"
-    text template="build: ${build}"
+    // text "Startup: ${startup_time} ms"
+    text "build: ${build}"
 }
 
 animation {

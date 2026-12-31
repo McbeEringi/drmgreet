@@ -1,3 +1,4 @@
+use super::battery::{BatterySettings, Status};
 use super::{
     keybinds::{Action, Key, Keybinds},
     text_template::Template,
@@ -21,7 +22,7 @@ pub(crate) struct Settings {
     pub(crate) display_padding: u16,
     pub(crate) font: String,
     pub(crate) password_mask: Vec<char>,
-    pub(crate) battery: Option<String>,
+    pub(crate) battery: BatterySettings,
     pub(crate) keybinds: Keybinds,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
     pub(crate) panel: Vec<PanelSettings>,
@@ -34,7 +35,7 @@ impl Default for Settings {
             display_padding: 16,
             font: "monospace".into(),
             password_mask: Vec::new(),
-            battery: None,
+            battery: BatterySettings::default(),
             keybinds: Keybinds::default(),
             session_dirs: None,
             panel: Vec::new(),
@@ -91,7 +92,7 @@ impl Default for PanelSettings {
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum Entry {
-    Text(TextSettings, bool, bool),
+    Text(TextSettings, bool, Option<Template>),
     Session,
     User,
     Password,
@@ -116,7 +117,6 @@ impl Entry {
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum TextSettings {
-    Literal(String),
     Template(Template),
     Command { cmd: String, update: u32 },
 }
@@ -130,7 +130,7 @@ impl TextSettings {
         Self::template("Startup: ${startup_time} ms")
     }
 
-    fn parse(node: &KdlNode) -> Result<(Self, bool, bool)> {
+    fn parse(node: &KdlNode) -> Result<(Self, bool, Option<Template>)> {
         if node.children().is_some() {
             return Err(invalid(node, "text without child nodes"));
         }
@@ -141,21 +141,14 @@ impl TextSettings {
             _ => (None, node.entries()),
         };
         let mut cmd = None;
-        let mut template = None;
         let mut update = None;
         let mut wrap = false;
-        let mut visible_if_battery = false;
+        let mut visible_if = None;
         for (key, value) in properties(node, entries)? {
             match key {
                 "cmd" => cmd = Some(string(node, value)?),
-                "template" => template = Some(string(node, value)?),
                 "update" => update = Some(unsigned(node, value)?),
-                "visible-if" => {
-                    if value.as_string() != Some("battery") {
-                        return Err(invalid(node, r#"visible-if="battery""#));
-                    }
-                    visible_if_battery = true;
-                }
+                "visible-if" => visible_if = Some(Template::parse(&string(node, value)?)?),
                 "wrap" => {
                     wrap = value
                         .as_bool()
@@ -164,22 +157,16 @@ impl TextSettings {
                 _ => return Err(format!("text: unknown property {key}").into()),
             }
         }
-        let text = match (literal, cmd, template, update) {
-            (Some(text), None, None, None) => Self::Literal(text),
-            (None, Some(cmd), None, update) => Self::Command {
+        let text = match (literal, cmd, update) {
+            (Some(text), None, None) => Self::Template(Template::parse(&text)?),
+            (None, Some(cmd), update) => Self::Command {
                 cmd,
                 update: update.unwrap_or(1),
             },
-            (None, None, Some(template), None) => Self::Template(Template::parse(&template)?),
-            (None, None, Some(_), Some(_)) => return Err("text: update requires cmd".into()),
-            _ => {
-                return Err(invalid(
-                    node,
-                    "exactly one string argument, template, or cmd",
-                ))
-            }
+            (Some(_), None, Some(_)) => return Err("text: update requires cmd".into()),
+            _ => return Err(invalid(node, "exactly one string argument or cmd")),
         };
-        Ok((text, wrap, visible_if_battery))
+        Ok((text, wrap, visible_if))
     }
 }
 
@@ -257,9 +244,8 @@ fn properties<'a>(node: &KdlNode, entries: &'a [KdlEntry]) -> Result<Vec<(&'a st
 impl Entry {
     fn parse(node: &KdlNode) -> Result<Self> {
         if node.name().value() == "text" {
-            return TextSettings::parse(node).map(|(text, wrap, visible_if_battery)| {
-                Self::Text(text, wrap, visible_if_battery)
-            });
+            return TextSettings::parse(node)
+                .map(|(text, wrap, visible_if)| Self::Text(text, wrap, visible_if));
         }
         if node.name().value() == "notice" {
             if node.children().is_some() {
@@ -302,7 +288,7 @@ impl Entry {
             "session" => Self::Session,
             "user" => Self::User,
             "password" => Self::Password,
-            "startup-time" => Self::Text(TextSettings::startup_time(), false, false),
+            "startup-time" => Self::Text(TextSettings::startup_time(), false, None),
             name => return Err(format!("panel: unknown entry {name}").into()),
         })
     }
@@ -439,6 +425,49 @@ fn parse_keybinds(node: &KdlNode, bindings: &mut Keybinds) -> Result<()> {
     bindings.replace(&actions, overrides)
 }
 
+fn parse_battery(node: &KdlNode) -> Result<BatterySettings> {
+    let children = node
+        .children()
+        .filter(|_| node.entries().is_empty())
+        .ok_or_else(|| invalid(node, "a battery block"))?;
+    let mut settings = BatterySettings::default();
+    let mut seen = HashSet::new();
+    for child in children.nodes() {
+        let key = child.name().value();
+        if !seen.insert(key) {
+            return Err(format!("battery: duplicate setting {key}").into());
+        }
+        match key {
+            "device" => {
+                let name = string(child, argument(child)?)?;
+                if !matches!(
+                    Path::new(&name).components().next(),
+                    Some(std::path::Component::Normal(_))
+                ) || name.contains('/')
+                    || name.contains('\0')
+                {
+                    return Err(invalid(child, "a power supply name such as BAT1"));
+                }
+                settings.device = Some(name);
+            }
+            "status" if child.children().is_none() => {
+                for (name, value) in properties(child, child.entries())? {
+                    let status = Status::named(name)
+                        .ok_or_else(|| format!("battery: unknown status {name}"))?;
+                    settings.status[status as usize] = string(child, value)?;
+                }
+            }
+            "glyph" => {
+                settings.glyph = args(child)?
+                    .map(|value| string(child, value))
+                    .collect::<Result<_>>()?;
+            }
+            _ => return Err(format!("battery: invalid setting {key}").into()),
+        }
+    }
+    Ok(settings)
+}
+
 impl Settings {
     pub(crate) fn parse(contents: &str) -> Result<Self> {
         Self::parse_over(contents, Self::default())
@@ -480,18 +509,7 @@ impl Settings {
                 "password-mask" => {
                     settings.password_mask = password_mask(&string(node, argument(node)?)?)?;
                 }
-                "battery" => {
-                    let name = string(node, argument(node)?)?;
-                    if !matches!(
-                        Path::new(&name).components().next(),
-                        Some(std::path::Component::Normal(_))
-                    ) || name.contains('/')
-                        || name.contains('\0')
-                    {
-                        return Err(invalid(node, "a power supply name such as BAT1"));
-                    }
-                    settings.battery = Some(name);
-                }
+                "battery" => settings.battery = parse_battery(node)?,
                 "keybinds" => parse_keybinds(node, &mut settings.keybinds)?,
                 "session-dirs" => {
                     settings.session_dirs = Some(
@@ -568,20 +586,23 @@ mod tests {
     #[test]
     fn battery_config_accepts_a_device_name_and_a_conditional_entry() -> Result<()> {
         let settings = Settings::parse(
-            r##"battery "BAT1"
+            r#"battery { device "BAT1"; status charging="on" full="full"; glyph "low" "high"; }
 panel {
     session
     user
     password
-    text template=#"${battery.charging ? "⚡" : ""}${battery.capacity}"# visible-if="battery"
-}"##,
+    text "${battery.status}" visible-if="${battery.capacity.percentage}"
+}"#,
         )?;
-        assert_eq!(settings.battery.as_deref(), Some("BAT1"));
+        assert_eq!(settings.battery.device.as_deref(), Some("BAT1"));
+        assert_eq!(settings.battery.status[Status::Full as usize], "full");
+        assert_eq!(settings.battery.glyph(50), Some("high"));
         assert!(matches!(
             &settings.panel[0].entry[3],
-            Entry::Text(TextSettings::Template(template), false, true) if template.uses_battery()
+            Entry::Text(TextSettings::Template(template), false, Some(condition))
+                if template.uses_battery() && condition.uses_battery()
         ));
-        assert!(Settings::parse(r#"battery "../BAT1""#).is_err());
+        assert!(Settings::parse(r#"battery { device "../BAT1"; }"#).is_err());
         Ok(())
     }
 
@@ -755,7 +776,7 @@ animation {
         };
         assert_eq!(
             parse(r#"text "$HOME""#)?,
-            (TextSettings::Literal("$HOME".into()), false, false)
+            (TextSettings::template("$HOME"), false, None)
         );
         assert_eq!(
             parse(r#"text cmd="hostname" update=0"#)?,
@@ -765,23 +786,26 @@ animation {
                     update: 0
                 },
                 false,
-                false
+                None
             ),
         );
         assert_eq!(
             parse(r#"text "fixed" wrap=#true"#)?,
-            (TextSettings::Literal("fixed".into()), true, false)
+            (TextSettings::template("fixed"), true, None)
         );
-        assert!(parse(r#"text template="${log}" wrap=#true"#)?.1);
+        assert!(parse(r#"text "${log}" wrap=#true"#)?.1);
         assert!(parse(r#"text cmd="hostname" wrap=#true"#)?.1);
-        assert!(parse(r#"text "Battery" visible-if="battery""#)?.2);
+        assert!(parse(r#"text "Battery" visible-if="${battery.status}""#)?
+            .2
+            .is_some());
         for invalid in [
-            r#"text "fixed" visible-if="unknown""#,
+            r#"text template="removed""#,
+            r#"text "fixed" visible-if="${unknown}""#,
             r#"text "fixed" wrap="true""#,
             r#"text "fixed" update=1"#,
-            r#"text template="${date:%F}" update=1"#,
-            r#"text template="${startup_time}" cmd="hostname""#,
-            r#"text template="${unknown}""#,
+            r#"text "${date:%F}" update=1"#,
+            r#"text "${startup_time}" cmd="hostname""#,
+            r#"text "${unknown}""#,
         ] {
             assert!(parse(invalid).is_err());
         }

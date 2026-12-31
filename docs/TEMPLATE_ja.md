@@ -1,18 +1,19 @@
-# テンプレートの型と演算
+# テンプレートの型と操作
 
-`text template` の評価結果は表示用の文字列です。
+`text "…"` と `visible-if="…"` の評価結果は文字列です。
 
 | 型 | 参照例 | 文字列への展開 |
 | --- | --- | --- |
-| マップ | `${battery}`、`${keybind}` | 各項目を `key : value` 形式で1行ずつ表示。欠損した項目は省略 |
-| 文字列 | `${build}`、`${startup_time}`、`${log}`、`${date:%F %R}`、`${keybind.reboot}` | 文字列を挿入。キーが複数ある場合は ` / ` で連結 |
-| 正規化値 | `${battery.capacity}`、`${battery.charging}` | 0〜1 の値を整数の百分率に変換。例は `86%`。充電状態は `0%` または `100%` |
+| マップ | `${battery}`、`${battery.capacity}`、`${keybind}` | 各項目を `key : value` 形式で1行ずつ表示。入れ子は字下げし、欠損した項目は省略 |
+| 文字列 | `${build}`、`${startup_time}`、`${log}`、`${date:%F %R}`、`${keybind.reboot}` | 文字列を挿入。複数のキーは ` / ` で連結 |
+| 文字列 | `${battery.status}`、`${battery.capacity.percentage}`、`${battery.capacity.glyph}` | 設定した状態ラベル、`86%` のような残量、残量に対応するグリフを表示 |
 
-| 操作 | 構文例 | 対象と挙動 |
+| 操作 | 構文例 | 挙動 |
 | --- | --- | --- |
-| プロパティ参照 | `${battery.capacity}` | マップの定義済みプロパティを参照。既知のプロパティの値が欠損していれば空文字 |
-| 条件式 | `${battery.charging ? "充電中" : ""}` | 条件は `battery.charging`、分岐先は引用符で囲んだ固定文字列。充電状態が不明なら空文字 |
-| 連結 | `残量 ${battery.capacity} / 起動 ${startup_time} ms` | 固定文字列と参照を並べて連結 |
+| プロパティ参照 | `${battery.capacity.percentage}` | 定義済みプロパティを参照。値が欠損していれば空文字 |
+| 連結 | `残量 ${battery.capacity.percentage}` | 固定文字列と参照を並べて連結 |
 | 日時の書式指定 | `${date:%F %R}` | 現在のローカル時刻を `strftime` の書式で展開 |
+| エスケープ | `$${build}` | `${build}` という文字列を表示 |
+| 表示判定 | `visible-if="${battery.capacity.percentage}"` | 展開結果が空文字なら非表示。省略時は本文の展開結果で判定。空白や `0%` は空文字と区別 |
 
-四則演算、比較、論理演算、条件式の入れ子は未対応です。`${startup_time}` は単位なしのミリ秒を表す文字列で、値が確定するまでテンプレートの評価を待ちます。
+`${startup_time}` は単位なしのミリ秒を表し、値が確定するまで評価を待ちます。
