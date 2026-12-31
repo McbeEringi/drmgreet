@@ -367,7 +367,7 @@ fn login_with_keys(
         };
         if let Some(target) = next {
             redraw_ui = form.user_edit.is_some() || form.session_edit.is_some();
-            if !form.commit_session_edit(sessions) {
+            if !form.commit_session_edit() {
                 continue;
             }
             if let Some(draft) = form.user_edit.take() {
@@ -408,9 +408,11 @@ fn login_with_keys(
                     let mut draft = crate::sessions::display_command(args);
                     draft.pop();
                     form.session_edit = Some(draft);
-                } else if let Some(index) = form.session {
-                    form.session_edit =
-                        Some(crate::sessions::display_command(&sessions[index].argv));
+                } else if let Some(index) = form.session.take() {
+                    let args = sessions[index].argv.clone();
+                    form.session_edit = Some(crate::sessions::display_command(&args));
+                    form.session_command = Some(args);
+                    form.session_picked = true;
                 }
             }
             (Field::Session, KeyCode::Char(ch)) if !control && !ch.is_control() => {
@@ -607,7 +609,7 @@ mod tests {
                         message["cmd"],
                         json!(["uwsm", "start", "--", "hyprland.desktop", "'a'\\''b'", "''"])
                     );
-                    assert_eq!(message["env"][1], "XDG_SESSION_DESKTOP=hyprland");
+                    assert_eq!(message["env"], json!(["XDG_SESSION_TYPE=wayland"]));
                     started = true;
                 }
                 preview.send(message)
@@ -617,6 +619,8 @@ mod tests {
             |form, _| {
                 let key = keys.next().expect("expected to start the session");
                 if key == KeyCode::Enter && form.focus == Field::Session {
+                    assert!(form.session.is_none());
+                    assert!(form.session_command.is_some());
                     assert_eq!(
                         form.session_edit.as_deref(),
                         Some("uwsm start -- hyprland.desktop 'a'\\''b' ''")

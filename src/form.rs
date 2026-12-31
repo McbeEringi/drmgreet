@@ -1,7 +1,4 @@
-use crate::{
-    sessions::{parse_command, Session},
-    Result,
-};
+use crate::{sessions::parse_command, Result};
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -82,18 +79,13 @@ impl Form {
         self.session.is_some() || self.session_command.is_some()
     }
 
-    pub(crate) fn commit_session_edit(&mut self, sessions: &[Session]) -> bool {
+    pub(crate) fn commit_session_edit(&mut self) -> bool {
         if let Some(draft) = &self.session_edit {
             let Some(args) = parse_command(draft) else {
                 self.add_notice("Invalid session command. Check the executable and quoting.");
                 return false;
             };
-            if self
-                .session
-                .is_some_and(|index| sessions[index].argv != args)
-            {
-                self.session = None;
-            }
+            self.session = None;
             self.session_edit = None;
             self.session_command = (!args.is_empty()).then_some(args);
             self.session_picked = true;
