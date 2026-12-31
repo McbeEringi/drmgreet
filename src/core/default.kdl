@@ -12,7 +12,7 @@ password-mask "*"
 battery {
     // If unset, the battery is detected automatically.
     // device "BAT1"
-    status charging="󱐋 " discharging="" full="󰚥 " not-charging="󰜺 " unknown="? "
+    status charging="󱐋" discharging="" full="󰚥" not-charging="󰜺" unknown="?"
     // glyph "LOW" "MID" "HIGH" "FULL"
     glyph pattern="󰂎󱊡-󱊣"
     // glyph pettern="󰂎󰁺-󰂂󰁹"
@@ -51,7 +51,7 @@ panel position="top left" align=left padding=4 gap=4 radius=6 margin=8 {
 }
 
 panel position="top right" align=right width=80 padding=4 gap=4 radius=6 margin=8 {
-    text "${battery.status}${battery.capacity.glyph}${battery.capacity.percentage}"
+    text "${battery.status}${battery.capacity.glyph} ${battery.capacity.percentage}" visible-if="${battery.capacity.percentage}"
 }
 
 panel position="bottom left" align=left padding=4 gap=4 radius=6 margin=8 {
