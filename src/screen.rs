@@ -10,7 +10,7 @@ use crate::{
     Result,
 };
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
+    event::{self, Event, KeyEvent, KeyEventKind},
     terminal,
 };
 use rustix::event::{poll, PollFd, PollFlags};
@@ -548,12 +548,7 @@ impl<'a> Screen<'a> {
             };
             if event::poll(timeout)? {
                 match event::read()? {
-                    Event::Key(key)
-                        if key.kind == KeyEventKind::Press
-                            || (key.kind == KeyEventKind::Repeat && key.code != KeyCode::Enter) =>
-                    {
-                        return Ok(Some(key))
-                    }
+                    Event::Key(key) if key.kind != KeyEventKind::Release => return Ok(Some(key)),
                     Event::Resize(..) => redraw = true,
                     _ => {}
                 }

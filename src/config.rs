@@ -1,4 +1,8 @@
-use crate::{text_template::Template, Result};
+use crate::{
+    keybinds::{Action, Key, Keybinds},
+    text_template::Template,
+    Result,
+};
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 use std::{
     collections::HashSet,
@@ -17,6 +21,7 @@ pub(crate) struct Settings {
     pub(crate) display_padding: u16,
     pub(crate) font: String,
     pub(crate) password_mask: Vec<char>,
+    pub(crate) keybinds: Keybinds,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
     pub(crate) panel: Vec<PanelSettings>,
     pub(crate) animation: AnimationSettings,
@@ -28,6 +33,7 @@ impl Default for Settings {
             display_padding: 16,
             font: "monospace".into(),
             password_mask: Vec::new(),
+            keybinds: Keybinds::default(),
             session_dirs: None,
             panel: Vec::new(),
             animation: AnimationSettings::default(),
@@ -398,6 +404,36 @@ fn password_mask(pattern: &str) -> Result<Vec<char>> {
     Ok(candidates)
 }
 
+fn parse_keybinds(node: &KdlNode, bindings: &mut Keybinds) -> Result<()> {
+    let children = node
+        .children()
+        .filter(|_| node.entries().is_empty())
+        .ok_or_else(|| invalid(node, "a keybinds block"))?;
+    let mut actions = HashSet::new();
+    let mut overrides = Vec::new();
+    for child in children.nodes() {
+        let name = child.name().value();
+        let action =
+            Action::named(name).ok_or_else(|| format!("keybinds: unknown action {name}"))?;
+        if !actions.insert(action) {
+            return Err(format!("keybinds: duplicate action {name}").into());
+        }
+        for value in args(child)? {
+            let binding = string(child, value)?;
+            let key = Key::parse(&binding)
+                .ok_or_else(|| format!("keybinds: invalid key {binding:?} for {name}"))?;
+            overrides.push((key, action, binding));
+        }
+    }
+    bindings.0.retain(|_, action| !actions.contains(action));
+    for (key, action, binding) in overrides {
+        if bindings.0.insert(key, action).is_some() {
+            return Err(format!("keybinds: conflicting key {binding:?}").into());
+        }
+    }
+    Ok(())
+}
+
 impl Settings {
     pub(crate) fn parse(contents: &str) -> Result<Self> {
         Self::parse_over(contents, Self::default())
@@ -439,6 +475,7 @@ impl Settings {
                 "password-mask" => {
                     settings.password_mask = password_mask(&string(node, argument(node)?)?)?;
                 }
+                "keybinds" => parse_keybinds(node, &mut settings.keybinds)?,
                 "session-dirs" => {
                     settings.session_dirs = Some(
                         args(node)?
@@ -510,6 +547,57 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keybinds_override_actions_and_suppress_confirm_repeats() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+        let settings = Settings::parse(
+            r#"keybinds { confirm "F2" "Alt+x"; focus-session; focus-next "Enter"; }"#,
+        )
+        .unwrap();
+        let action = |code, modifiers| settings.keybinds.action(KeyEvent::new(code, modifiers));
+        let none = KeyModifiers::NONE;
+        assert_eq!(action(KeyCode::F(2), none), Some(Action::Confirm));
+        assert_eq!(action(KeyCode::Enter, none), Some(Action::FocusNext));
+        assert_eq!(action(KeyCode::Tab, none), None);
+        assert_eq!(action(KeyCode::Down, none), None);
+        assert_eq!(action(KeyCode::Char('s'), KeyModifiers::CONTROL), None);
+        assert_eq!(action(KeyCode::BackTab, none), Some(Action::FocusPrev));
+        assert_eq!(
+            action(KeyCode::Tab, KeyModifiers::SHIFT),
+            Some(Action::FocusPrev)
+        );
+        assert_eq!(action(KeyCode::Char('X'), none), Some(Action::Insert('X')));
+        assert_eq!(
+            action(KeyCode::Char('x'), KeyModifiers::ALT),
+            Some(Action::Confirm)
+        );
+
+        for (key, modifiers, expected) in [
+            (KeyCode::F(2), none, None),
+            (KeyCode::Char('x'), KeyModifiers::ALT, None),
+            (KeyCode::Enter, none, Some(Action::FocusNext)),
+        ] {
+            let event = KeyEvent::new_with_kind(key, modifiers, KeyEventKind::Repeat);
+            assert_eq!(settings.keybinds.action(event), expected);
+        }
+
+        for invalid in [
+            r#"confirm "NoSuchKey";"#,
+            r#"confirm "a";"#,
+            r#"confirm "Shift+a";"#,
+            r#"confirm "Shift+Tab";"#,
+            r#"focus-prev "Shift+Tab" "BackTab";"#,
+            r#"confirm "F2"; confirm "F3";"#,
+            r#"other "F3";"#,
+        ] {
+            assert!(
+                Settings::parse(&format!("keybinds {{ {invalid} }}")).is_err(),
+                "{invalid}"
+            );
+        }
+    }
 
     #[test]
     fn password_mask_expands_ranges_and_deduplicates_candidates() {

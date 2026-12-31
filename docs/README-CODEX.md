@@ -158,7 +158,20 @@ user = "greeter"
 | `display-padding` | Minimum inset between a panel and the edge of the display. Defaults to `16` px. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
 | `password-mask` | Mask for password and secret PAM input. Defaults to `"*"`. Mix characters with inclusive Unicode ranges such as `"●○◐-◓"` or `"a-zA-Z0-9"`. Put a literal hyphen first or last. One candidate is chosen per input character. With `""`, the placeholder disappears once you type and the input stays hidden. |
+| `keybinds` | Override an action by listing its keys. See the built-in template for the full list. |
 | `session-dirs` | A list of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
+
+Omitted actions keep their default keys. Listing keys replaces the action's entire list. An action with no keys is disabled. For example:
+
+```kdl
+keybinds {
+    focus-next "Down" "Tab" "Ctrl+j"
+    focus-session
+    confirm "F2"
+}
+```
+
+Use `Ctrl+`, `Alt+`, and `Shift+` for modifiers. Letter bindings require Ctrl or Alt. Conflicting keys are configuration errors, and `BackTab` is equivalent to `Shift+Tab`. Events reported by the terminal as key repeats cannot trigger `confirm`.
 
 Use a `panel` block for each panel and list its entries inside in display order. Configure `session`, `user`, and `password` exactly once each across all panels. You can add multiple `text` entries.
 

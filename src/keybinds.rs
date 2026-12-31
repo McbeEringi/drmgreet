@@ -1,0 +1,128 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Action {
+    FocusNext,
+    FocusPrev,
+    FocusSession,
+    ChoicePrev,
+    ChoiceNext,
+    Confirm,
+    Backspace,
+    Cancel,
+    Quit,
+    Insert(char),
+}
+
+impl Action {
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "focus-next" => Self::FocusNext,
+            "focus-prev" => Self::FocusPrev,
+            "focus-session" => Self::FocusSession,
+            "choice-prev" => Self::ChoicePrev,
+            "choice-next" => Self::ChoiceNext,
+            "confirm" => Self::Confirm,
+            "backspace" => Self::Backspace,
+            "cancel" => Self::Cancel,
+            "quit" => Self::Quit,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Key(KeyCode, KeyModifiers);
+
+impl Key {
+    fn new(mut code: KeyCode, mut modifiers: KeyModifiers) -> Self {
+        if code == KeyCode::BackTab {
+            code = KeyCode::Tab;
+            modifiers.insert(KeyModifiers::SHIFT);
+        }
+        if let KeyCode::Char(ch) = code {
+            code = KeyCode::Char(ch.to_ascii_lowercase());
+        }
+        Self(code, modifiers)
+    }
+
+    pub(crate) fn parse(binding: &str) -> Option<Self> {
+        let mut parts = binding.split('+').peekable();
+        let mut modifiers = KeyModifiers::NONE;
+        while let Some(part) = parts.next() {
+            if parts.peek().is_some() {
+                let modifier = match part.to_ascii_lowercase().as_str() {
+                    "ctrl" => KeyModifiers::CONTROL,
+                    "alt" => KeyModifiers::ALT,
+                    "shift" => KeyModifiers::SHIFT,
+                    _ => return None,
+                };
+                if modifiers.contains(modifier) {
+                    return None;
+                }
+                modifiers.insert(modifier);
+                continue;
+            }
+            let name = part.to_ascii_lowercase();
+            let code = match name.as_str() {
+                "up" => KeyCode::Up,
+                "down" => KeyCode::Down,
+                "left" => KeyCode::Left,
+                "right" => KeyCode::Right,
+                "tab" => KeyCode::Tab,
+                "backtab" => KeyCode::BackTab,
+                "enter" => KeyCode::Enter,
+                "esc" => KeyCode::Esc,
+                "backspace" => KeyCode::Backspace,
+                "delete" => KeyCode::Delete,
+                "insert" => KeyCode::Insert,
+                "home" => KeyCode::Home,
+                "end" => KeyCode::End,
+                "pageup" => KeyCode::PageUp,
+                "pagedown" => KeyCode::PageDown,
+                "space" => KeyCode::Char(' '),
+                "plus" => KeyCode::Char('+'),
+                name if name.len() == 1 => KeyCode::Char(name.chars().next()?),
+                name => {
+                    let number = name.strip_prefix('f')?.parse().ok()?;
+                    if !(1..=24).contains(&number) {
+                        return None;
+                    }
+                    KeyCode::F(number)
+                }
+            };
+            if let KeyCode::Char(ch) = code {
+                if ch.is_ascii_control()
+                    || !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                {
+                    return None;
+                }
+            }
+            return Some(Self::new(code, modifiers));
+        }
+        None
+    }
+}
+
+#[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct Keybinds(pub(crate) HashMap<Key, Action>);
+
+impl Keybinds {
+    pub(crate) fn action(&self, event: KeyEvent) -> Option<Action> {
+        if event.kind == KeyEventKind::Release {
+            return None;
+        }
+        if let Some(&action) = self.0.get(&Key::new(event.code, event.modifiers)) {
+            return (action != Action::Confirm || event.kind != KeyEventKind::Repeat)
+                .then_some(action);
+        }
+        if let KeyCode::Char(ch) = event.code {
+            if !event.modifiers.contains(KeyModifiers::CONTROL) && !ch.is_control() {
+                return Some(Action::Insert(ch));
+            }
+        }
+        None
+    }
+}

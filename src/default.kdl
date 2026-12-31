@@ -7,6 +7,19 @@ font monospace
 // Use characters or ranges such as "●○◐-◓". An empty string hides typed characters.
 password-mask "*"
 
+// Override an action by listing its keys. An action with no keys is disabled.
+keybinds {
+    focus-next "Down" "Tab"
+    focus-prev "Up" "Shift+Tab"
+    focus-session "Ctrl+s"
+    choice-prev "Left"
+    choice-next "Right"
+    confirm "Enter"
+    backspace "Backspace"
+    cancel "Esc"
+    quit "Ctrl+c"
+}
+
 // If unset, session-dirs is discovered automatically. The value below is an example.
 // session-dirs "/usr/local/share/wayland-sessions" "/usr/share/wayland-sessions"
 

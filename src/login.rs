@@ -1,12 +1,14 @@
 use crate::{
+    config::Settings,
     form::{prompt_parts, Field, Form, Prompt},
     ipc::Connection,
+    keybinds::Action,
     screen::Screen,
     sessions::Session,
     state::State,
     Result,
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use serde_json::{json, Value};
 use std::{
     ffi::CStr,
@@ -175,7 +177,7 @@ pub(crate) fn login(
     connection: Connection,
     sessions: &[Session],
     preview: bool,
-    password_mask: &[char],
+    settings: &Settings,
 ) -> Result<()> {
     let transport = BackgroundTransport {
         connection,
@@ -191,7 +193,7 @@ pub(crate) fn login(
         transport,
         sessions,
         preview,
-        password_mask,
+        settings,
         |form, redraw| screen.key(form, sessions, redraw),
     )
 }
@@ -201,7 +203,7 @@ fn login_with_keys(
     mut transport: impl LoginTransport,
     sessions: &[Session],
     preview: bool,
-    password_mask: &[char],
+    settings: &Settings,
     mut read_key: impl FnMut(&Form, bool) -> Result<Option<KeyEvent>>,
 ) -> Result<()> {
     let accounts = if preview {
@@ -343,17 +345,20 @@ fn login_with_keys(
                 return Err(error);
             }
         };
+        let Some(action) = settings.keybinds.action(key) else {
+            redraw_ui = false;
+            continue;
+        };
         redraw_ui = true;
-        let control = key.modifiers.contains(KeyModifiers::CONTROL);
-        let next = match key.code {
-            KeyCode::Char('c') if control => {
+        let next = match action {
+            Action::Quit => {
                 if !form.verifying {
                     form.cancel(&mut |message| transport.send(message))?;
                 }
                 return Err("interrupted".into());
             }
-            KeyCode::Char('s') if control => Some(Field::Session),
-            KeyCode::Esc => {
+            Action::FocusSession => Some(Field::Session),
+            Action::Cancel => {
                 form.notice.clear();
                 if form.focus == Field::Password {
                     answer_edited |= !form.answer.is_empty();
@@ -363,14 +368,11 @@ fn login_with_keys(
                 form.user_edit = None;
                 continue;
             }
-            KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => {
-                Some(form.focus.step(false))
-            }
-            KeyCode::Up | KeyCode::BackTab => Some(form.focus.step(false)),
-            KeyCode::Down | KeyCode::Tab => Some(form.focus.step(true)),
-            KeyCode::Enter if form.focus != Field::Password => Some(form.focus.step(true)),
-            KeyCode::Enter if !form.has_session() => Some(Field::Session),
-            KeyCode::Enter if form.user.is_empty() => Some(Field::User),
+            Action::FocusPrev => Some(form.focus.step(false)),
+            Action::FocusNext => Some(form.focus.step(true)),
+            Action::Confirm if form.focus != Field::Password => Some(form.focus.step(true)),
+            Action::Confirm if !form.has_session() => Some(Field::Session),
+            Action::Confirm if form.user.is_empty() => Some(Field::User),
             _ => None,
         };
         if let Some(target) = next {
@@ -395,9 +397,9 @@ fn login_with_keys(
             continue;
         }
 
-        match (form.focus, key.code) {
-            (Field::Session, KeyCode::Left | KeyCode::Right) => {
-                let left = key.code == KeyCode::Left;
+        match (form.focus, action) {
+            (Field::Session, Action::ChoicePrev | Action::ChoiceNext) => {
+                let left = action == Action::ChoicePrev;
                 if let Some(index) = cycle(form.session, sessions.len(), !left) {
                     if form.session_edit.take().is_some()
                         && form.session == Some(index)
@@ -409,7 +411,7 @@ fn login_with_keys(
                     form.session_picked = true;
                 }
             }
-            (Field::Session, KeyCode::Backspace) => {
+            (Field::Session, Action::Backspace) => {
                 if let Some(draft) = &mut form.session_edit {
                     draft.pop();
                 } else if let Some(args) = &form.session_command {
@@ -421,7 +423,7 @@ fn login_with_keys(
                         Some(crate::sessions::display_command(&sessions[index].argv));
                 }
             }
-            (Field::Session, KeyCode::Char(ch)) if !control && !ch.is_control() => {
+            (Field::Session, Action::Insert(ch)) => {
                 let draft = form.session_edit.get_or_insert_with(|| {
                     form.session_command
                         .as_deref()
@@ -431,8 +433,8 @@ fn login_with_keys(
                     draft.push(ch);
                 }
             }
-            (Field::User, KeyCode::Left | KeyCode::Right) => {
-                let left = key.code == KeyCode::Left;
+            (Field::User, Action::ChoicePrev | Action::ChoiceNext) => {
+                let left = action == Action::ChoicePrev;
                 let was_editing = form.user_edit.take().is_some();
                 let index = accounts.iter().position(|user| user == &form.user);
                 if let Some(index) = cycle(index, accounts.len(), !left) {
@@ -448,33 +450,30 @@ fn login_with_keys(
                     }
                 }
             }
-            (Field::User, KeyCode::Backspace) => {
+            (Field::User, Action::Backspace) => {
                 form.user_edit
                     .get_or_insert_with(|| form.user.clone())
                     .pop();
             }
-            (Field::User, KeyCode::Char(ch)) if !control && !ch.is_control() => {
+            (Field::User, Action::Insert(ch)) => {
                 let draft = form.user_edit.get_or_insert_with(String::new);
                 if draft.len() < 4096 {
                     draft.push(ch);
                 }
             }
-            (Field::Password, KeyCode::Enter) if !form.verifying => {
+            (Field::Password, Action::Confirm) if !form.verifying => {
                 form.new_notice_batch |= form.prompt.is_none();
                 transport.verify(Submission::new(&form))?;
                 form.verifying = true;
                 answer_edited = false;
             }
-            (Field::Password, KeyCode::Backspace) => {
+            (Field::Password, Action::Backspace) => {
                 answer_edited |= form.pop_answer();
             }
-            (Field::Password, KeyCode::Char(ch))
-                if !control
-                    && !ch.is_control()
-                    && form.answer.len() < 4096
-                    && !matches!(form.prompt, Some(Prompt::Notice)) =>
+            (Field::Password, Action::Insert(ch))
+                if form.answer.len() < 4096 && !matches!(form.prompt, Some(Prompt::Notice)) =>
             {
-                form.push_answer(ch, password_mask);
+                form.push_answer(ch, &settings.password_mask);
                 answer_edited = true;
             }
             _ => {}
@@ -486,6 +485,7 @@ fn login_with_keys(
 mod tests {
     use super::*;
     use crate::ipc::Connection;
+    use crossterm::event::{KeyCode, KeyModifiers};
     use std::{
         cell::{Cell, RefCell},
         collections::VecDeque,
@@ -569,7 +569,7 @@ mod tests {
                 TestTransport::new(|_| panic!("should not send a request")),
                 &sessions,
                 true,
-                &['*'],
+                &Settings::default(),
                 |form, _| {
                     assert_eq!(form.session, expected);
                     assert!(
@@ -626,7 +626,7 @@ mod tests {
             }),
             &sessions,
             true,
-            &['*'],
+            &Settings::default(),
             |form, _| {
                 let key = keys.next().expect("expected to start the session");
                 if key == KeyCode::Backspace {
@@ -667,7 +667,7 @@ mod tests {
             }),
             &[],
             true,
-            &['*'],
+            &Settings::default(),
             |_, _| {
                 assert!(requests.borrow().is_empty());
                 Ok(Some(KeyEvent::new(
@@ -716,7 +716,7 @@ mod tests {
             }),
             &crate::sessions::load(true, None),
             true,
-            &['*'],
+            &Settings::default(),
             |_, _| {
                 assert!(requests.borrow().is_empty());
                 Ok(Some(KeyEvent::new(
@@ -776,7 +776,7 @@ mod tests {
             }),
             &crate::sessions::load(true, None),
             true,
-            &['*'],
+            &Settings::default(),
             |form, _| {
                 let code = keys.next().expect("login should finish");
                 if requests.get() > 0 {
@@ -860,7 +860,7 @@ mod tests {
             transport,
             &crate::sessions::load(true, None),
             true,
-            &['*'],
+            &Settings::default(),
             |form, _| {
                 if step == 0 {
                     step += 1;
@@ -924,7 +924,7 @@ mod tests {
                 transport,
                 &crate::sessions::load(true, None),
                 true,
-                &['*'],
+                &Settings::default(),
                 |form, _| {
                     if step == 0 {
                         step += 1;
@@ -1010,7 +1010,7 @@ mod tests {
             transport,
             &crate::sessions::load(true, None),
             true,
-            &['*'],
+            &Settings::default(),
             |form, _| {
                 if form.verifying {
                     notices.push(form.notice.clone());
