@@ -1,19 +1,18 @@
-use crate::{
-    battery::Battery,
-    config::{AnimationSettings, Entry, Settings},
-    display::Display,
-    event_log,
-    form::{Field, Form, Prompt, SelectionSlide},
-    layout::{tag, Content, Layout, Shape, CELL_HEIGHT},
-    sessions::Session,
-    text::{Canvas, CELL_WIDTH},
-    text_output::TextOutput,
-    text_template::TextFrame,
-    Result,
-};
+use crate::{display::Display, text::Canvas};
 use crossterm::{
     event::{self, Event, KeyEvent, KeyEventKind},
     terminal,
+};
+use drmgreet_core::{
+    battery::Battery,
+    config::{AnimationSettings, Entry, Settings},
+    event_log,
+    form::{Field, Form, Prompt, SelectionSlide},
+    layout::{tag, Content, Layout, Shape, CELL_HEIGHT, CELL_WIDTH},
+    sessions::Session,
+    text_output::TextOutput,
+    text_template::TextFrame,
+    Result,
 };
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
@@ -32,7 +31,7 @@ fn safe(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
-pub(crate) struct Screen<'a> {
+pub struct Screen<'a> {
     settings: &'a Settings,
     display: Display,
     stopping: Arc<AtomicBool>,
@@ -285,7 +284,7 @@ fn field_rows<'a>(form: &'a Form, sessions: &'a [Session]) -> [(&'a str, Cow<'a,
             if let Some(draft) = &form.session_edit {
                 Cow::Borrowed(draft)
             } else if let Some(args) = &form.session_command {
-                Cow::Owned(crate::sessions::display_command(args))
+                Cow::Owned(drmgreet_core::sessions::display_command(args))
             } else {
                 Cow::Borrowed(form.session.map_or("", |index| &sessions[index].name))
             },
@@ -382,7 +381,7 @@ fn paint(
 }
 
 impl<'a> Screen<'a> {
-    pub(crate) fn open(settings: &'a Settings, started: Instant) -> Result<Self> {
+    pub fn open(settings: &'a Settings, started: Instant) -> Result<Self> {
         let stopping = Arc::new(AtomicBool::new(false));
         for signal in [
             signal_hook::consts::SIGTERM,
@@ -400,7 +399,7 @@ impl<'a> Screen<'a> {
             text: HashMap::new(),
             battery: settings.panel.iter().flat_map(|panel| &panel.entry).any(|entry| {
                 matches!(entry, Entry::Text(_, _, true))
-                    || matches!(entry, Entry::Text(crate::config::TextSettings::Template(template), ..) if template.uses_battery())
+                    || matches!(entry, Entry::Text(drmgreet_core::config::TextSettings::Template(template), ..) if template.uses_battery())
             }).then(Battery::default),
             started,
             startup_time: None,
@@ -464,7 +463,7 @@ impl<'a> Screen<'a> {
             .any(FieldAnimation::running)
     }
 
-    pub(crate) fn key(
+    pub fn key(
         &mut self,
         form: &Form,
         sessions: &[Session],
@@ -488,9 +487,9 @@ impl<'a> Screen<'a> {
             {
                 return Err("terminal disconnected".into());
             }
-            let messages = crate::ui_log::take();
+            let messages = drmgreet_core::ui_log::take();
             if !messages.is_empty() {
-                crate::ui_log::prepend(&mut self.log, &messages);
+                drmgreet_core::ui_log::prepend(&mut self.log, &messages);
                 self.log_revision = self.log_revision.wrapping_add(1);
             }
             let (display_active, power_changed) = self.display.update()?;
@@ -522,7 +521,7 @@ impl<'a> Screen<'a> {
                         redraw |= changed;
                         battery_redraw |= changed
                             && (*visible_if_battery
-                                || matches!(settings, crate::config::TextSettings::Template(template) if template.uses_battery()));
+                                || matches!(settings, drmgreet_core::config::TextSettings::Template(template) if template.uses_battery()));
                     }
                 }
             }
@@ -920,7 +919,7 @@ mod tests {
             new_notice_batch: false,
             verifying: false,
         };
-        let sessions = crate::sessions::load(true, None);
+        let sessions = drmgreet_core::sessions::load(true, None);
         let mut render = |form: &Form| {
             pixels.fill(0);
             paint(

@@ -13,8 +13,8 @@ const OUTPUT_LIMIT: usize = 16 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
-pub(crate) struct TextOutput {
-    pub(crate) text: String,
+pub struct TextOutput {
+    pub text: String,
     last_run: Option<Instant>,
     template_revision: Option<TemplateRevision>,
     running: Option<Running>,
@@ -87,7 +87,7 @@ impl Running {
 }
 
 impl TextOutput {
-    pub(crate) fn update(&mut self, settings: &TextSettings, frame: &TextFrame) -> bool {
+    pub fn update(&mut self, settings: &TextSettings, frame: &TextFrame) -> bool {
         let next = match settings {
             TextSettings::Literal(text) => {
                 if self.text == *text {

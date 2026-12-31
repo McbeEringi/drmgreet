@@ -5,11 +5,11 @@ use std::{
 };
 
 #[derive(PartialEq)]
-pub(crate) struct Session {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) argv: Vec<String>,
-    pub(crate) desktop: String,
+pub struct Session {
+    pub id: String,
+    pub name: String,
+    pub argv: Vec<String>,
+    pub desktop: String,
 }
 
 // The editable command supports quoted arguments and backslash escapes.
@@ -42,7 +42,7 @@ pub(crate) fn parse_command(command: &str) -> Option<Vec<String>> {
     Some(args)
 }
 
-pub(crate) fn quote_arg(arg: &str) -> String {
+pub fn quote_arg(arg: &str) -> String {
     if !arg.is_empty()
         && arg
             .bytes()
@@ -54,7 +54,7 @@ pub(crate) fn quote_arg(arg: &str) -> String {
     }
 }
 
-pub(crate) fn display_command(args: &[String]) -> String {
+pub fn display_command(args: &[String]) -> String {
     args.iter()
         .map(|arg| quote_arg(arg))
         .collect::<Vec<_>>()
@@ -200,7 +200,7 @@ fn discover(dirs: &[PathBuf]) -> Vec<Session> {
     sessions
 }
 
-pub(crate) fn load(preview: bool, dirs: Option<&[PathBuf]>) -> Vec<Session> {
+pub fn load(preview: bool, dirs: Option<&[PathBuf]>) -> Vec<Session> {
     if preview {
         [("hyprland", "Hyprland"), ("sway", "Sway")]
             .into_iter()

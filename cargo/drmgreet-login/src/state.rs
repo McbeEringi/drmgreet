@@ -1,4 +1,4 @@
-use crate::Result;
+use drmgreet_core::Result;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, os::unix::fs::OpenOptionsExt, path::Path};
 

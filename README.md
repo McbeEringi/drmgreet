@@ -45,6 +45,13 @@ Fast simple and customizable greeter for greetd
 	systemctl enable greetd
 	```
 
+## Cargo workspace
+
+- [`cargo/drmgreet`](cargo/drmgreet) contains the CLI and wires the greeter together.
+- [`cargo/drmgreet-core`](cargo/drmgreet-core) contains configuration, templates, keybindings, form state, and layout.
+- [`cargo/drmgreet-login`](cargo/drmgreet-login) handles authentication, greetd IPC, and login history.
+- [`cargo/drmgreet-drm`](cargo/drmgreet-drm) handles VT and DRM/KMS, display events, and GLES or CPU rendering.
+
 ## Documentation
 
 - [English guide](docs/README-CODEX.md)

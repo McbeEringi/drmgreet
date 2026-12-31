@@ -1,4 +1,4 @@
-use crate::Result;
+use drmgreet_core::Result;
 use fontconfig::{Fontconfig, Pattern, UnicodeCoverage, FC_CHARSET, FC_FAMILY};
 use fontconfig_sys::{
     FcCharSet, FcCharSetCopy, FcCharSetDestroy, FcCharSetHasChar, FcNameParse, FcPatternDestroy,

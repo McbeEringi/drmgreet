@@ -1,4 +1,5 @@
-use crate::{Result, DEFAULT_SHADER};
+use crate::DEFAULT_SHADER;
+use drmgreet_core::Result;
 use gbm::{AsRaw, BufferObject, BufferObjectFlags, Device, Format, Surface};
 use glow::HasContext;
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbaImage};
@@ -315,7 +316,7 @@ fn load_background(directory: &Path, max_size: u32) -> Option<RgbaImage> {
     match decode_background(&path, max_size) {
         Ok(image) => Some(image),
         Err(error) => {
-            crate::ui_log::report(format!(
+            drmgreet_core::ui_log::report(format!(
                 "drmgreet: background image {}: {error}",
                 path.display()
             ));
@@ -391,7 +392,7 @@ fn composite_program(gl: &glow::Context, shader: Option<&Path>) -> Result<glow::
         match custom {
             Ok(Some(program)) => return Ok(program),
             Ok(None) => {}
-            Err(error) => crate::ui_log::report(format!(
+            Err(error) => drmgreet_core::ui_log::report(format!(
                 "drmgreet: UI shader {}: {error}; using the built-in shader",
                 path.display(),
             )),
@@ -786,7 +787,7 @@ mod tests {
         );
         fs::remove_file(custom_shader)?;
         let mut painter = painter?;
-        let diagnostics = crate::ui_log::take();
+        let diagnostics = drmgreet_core::ui_log::take();
         assert!(diagnostics.contains("UI shader"));
         assert!(diagnostics.contains("using the built-in shader"));
         assert!(

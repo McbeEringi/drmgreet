@@ -1,14 +1,12 @@
-use crate::{
+use crate::{ipc::Connection, state::State};
+use crossterm::event::KeyEvent;
+use drmgreet_core::{
     config::Settings,
     form::{prompt_parts, Field, Form, Prompt},
-    ipc::Connection,
     keybinds::Action,
-    screen::Screen,
-    sessions::Session,
-    state::State,
-    Result,
+    sessions::{self, Session},
+    ui_log, Result,
 };
-use crossterm::event::KeyEvent;
 use serde_json::{json, Value};
 use std::{
     ffi::CStr,
@@ -188,12 +186,12 @@ fn request_power_change(command: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn login(
-    screen: &mut Screen,
+pub fn login(
     connection: Connection,
     sessions: &[Session],
     preview: bool,
     settings: &Settings,
+    read_key: impl FnMut(&Form, bool) -> Result<Option<KeyEvent>>,
 ) -> Result<()> {
     let transport = BackgroundTransport {
         connection,
@@ -204,14 +202,7 @@ pub(crate) fn login(
     } else {
         State::load()
     };
-    login_with_keys(
-        state,
-        transport,
-        sessions,
-        preview,
-        settings,
-        |form, redraw| screen.key(form, sessions, redraw),
-    )
+    login_with_keys(state, transport, sessions, preview, settings, read_key)
 }
 
 fn login_with_keys(
@@ -299,12 +290,9 @@ fn login_with_keys(
                     .ok_or("missing session")?;
                 // greetd joins cmd into a shell command. Escape each argument
                 // separately and keep a leading hyphen away from exec's options.
-                let mut cmd: Vec<_> = args
-                    .iter()
-                    .map(|arg| crate::sessions::quote_arg(arg))
-                    .collect();
+                let mut cmd: Vec<_> = args.iter().map(|arg| sessions::quote_arg(arg)).collect();
                 if args[0].starts_with('-') {
-                    cmd[0] = crate::sessions::quote_arg(&format!("./{}", args[0]));
+                    cmd[0] = sessions::quote_arg(&format!("./{}", args[0]));
                 }
                 reply = transport.send(json!({"type":"start_session","cmd":cmd,"env":env}))?;
                 if reply["type"] == "success" {
@@ -316,7 +304,7 @@ fn login_with_keys(
                                 .insert(state.last_user.clone(), session.id.clone());
                         }
                         if let Err(error) = state.save() {
-                            crate::ui_log::report(format!("could not remember session: {error}"));
+                            ui_log::report(format!("could not remember session: {error}"));
                         }
                     }
                     return Ok(());
@@ -449,19 +437,18 @@ fn login_with_keys(
                 if let Some(draft) = &mut form.session_edit {
                     draft.pop();
                 } else if let Some(args) = &form.session_command {
-                    let mut draft = crate::sessions::display_command(args);
+                    let mut draft = sessions::display_command(args);
                     draft.pop();
                     form.session_edit = Some(draft);
                 } else if let Some(index) = form.session {
-                    form.session_edit =
-                        Some(crate::sessions::display_command(&sessions[index].argv));
+                    form.session_edit = Some(sessions::display_command(&sessions[index].argv));
                 }
             }
             (Field::Session, Action::Insert(ch)) => {
                 let draft = form.session_edit.get_or_insert_with(|| {
                     form.session_command
                         .as_deref()
-                        .map_or_else(String::new, crate::sessions::display_command)
+                        .map_or_else(String::new, sessions::display_command)
                 });
                 if draft.len() + ch.len_utf8() <= 4096 {
                     draft.push(ch);
@@ -621,7 +608,7 @@ mod tests {
 
     #[test]
     fn initial_session_is_blank_without_a_matching_history_entry() {
-        let sessions = crate::sessions::load(true, None);
+        let sessions = sessions::load(true, None);
         for (user, remembered, expected) in [
             ("", None, None),
             ("demo", None, None),
@@ -664,7 +651,7 @@ mod tests {
 
     #[test]
     fn expands_and_starts_a_desktop_session_with_all_arguments() -> Result<()> {
-        let mut sessions = crate::sessions::load(true, None);
+        let mut sessions = sessions::load(true, None);
         sessions[0].argv = ["uwsm", "start", "--", "hyprland.desktop", "a'b", ""]
             .map(str::to_owned)
             .into();
@@ -789,7 +776,7 @@ mod tests {
                     .push(message["type"].as_str().unwrap().to_owned());
                 preview.send(message)
             }),
-            &crate::sessions::load(true, None),
+            &sessions::load(true, None),
             true,
             &Settings::default(),
             |_, _| {
@@ -849,7 +836,7 @@ mod tests {
                     _ => panic!("unexpected request"),
                 })
             }),
-            &crate::sessions::load(true, None),
+            &sessions::load(true, None),
             true,
             &Settings::default(),
             |form, _| {
@@ -933,7 +920,7 @@ mod tests {
         login_with_keys(
             demo_history(),
             transport,
-            &crate::sessions::load(true, None),
+            &sessions::load(true, None),
             true,
             &Settings::default(),
             |form, _| {
@@ -997,7 +984,7 @@ mod tests {
             let result = login_with_keys(
                 demo_history(),
                 transport,
-                &crate::sessions::load(true, None),
+                &sessions::load(true, None),
                 true,
                 &Settings::default(),
                 |form, _| {
@@ -1083,7 +1070,7 @@ mod tests {
         login_with_keys(
             demo_history(),
             transport,
-            &crate::sessions::load(true, None),
+            &sessions::load(true, None),
             true,
             &Settings::default(),
             |form, _| {

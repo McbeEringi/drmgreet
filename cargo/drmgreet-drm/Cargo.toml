@@ -1,0 +1,23 @@
+[package]
+name = "drmgreet-drm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+drmgreet-core.workspace = true
+crossterm.workspace = true
+libc.workspace = true
+rustix = { version = "0.38", features = ["event"] }
+signal-hook = "0.3"
+drm = "0.12"
+ab_glyph = "0.2"
+unicode-width = "0.2"
+fontconfig = "0.11"
+yeslogic-fontconfig-sys = "6"
+gbm = { version = "0.15", default-features = false, features = ["drm-support"], optional = true }
+glow = { version = "0.17", optional = true }
+khronos-egl = { version = "6", features = ["static"], optional = true }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
+
+[features]
+gles = ["dep:gbm", "dep:glow", "dep:khronos-egl", "dep:image"]

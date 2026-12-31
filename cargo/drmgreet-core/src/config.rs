@@ -12,20 +12,20 @@ use std::{
 };
 use unicode_width::UnicodeWidthChar;
 
-pub(crate) const DEFAULT_CONFIG: &str = include_str!("default.kdl");
+pub const DEFAULT_CONFIG: &str = include_str!("default.kdl");
 
 const CONFIG_PATH: &str = "/etc/drmgreet/config.kdl";
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub(crate) struct Settings {
-    pub(crate) display_padding: u16,
-    pub(crate) font: String,
-    pub(crate) password_mask: Vec<char>,
-    pub(crate) battery: Option<String>,
-    pub(crate) keybinds: Keybinds,
-    pub(crate) session_dirs: Option<Vec<PathBuf>>,
-    pub(crate) panel: Vec<PanelSettings>,
-    pub(crate) animation: AnimationSettings,
+pub struct Settings {
+    pub display_padding: u16,
+    pub font: String,
+    pub password_mask: Vec<char>,
+    pub battery: Option<String>,
+    pub keybinds: Keybinds,
+    pub session_dirs: Option<Vec<PathBuf>>,
+    pub panel: Vec<PanelSettings>,
+    pub animation: AnimationSettings,
 }
 
 impl Default for Settings {
@@ -46,14 +46,14 @@ impl Default for Settings {
 
 #[derive(Clone, Copy)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub(crate) enum Align {
+pub enum Align {
     Left,
     Center,
     Right,
 }
 
 impl Align {
-    pub(crate) fn offset(self, free: i32) -> i32 {
+    pub fn offset(self, free: i32) -> i32 {
         match self {
             Self::Left => 0,
             Self::Center => free / 2,
@@ -63,15 +63,15 @@ impl Align {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub(crate) struct PanelSettings {
+pub struct PanelSettings {
     pub(crate) position: String,
-    pub(crate) align: Align,
+    pub align: Align,
     pub(crate) width: Option<NonZeroU16>,
-    pub(crate) padding: u16,
+    pub padding: u16,
     pub(crate) gap: u16,
     pub(crate) radius: u16,
     pub(crate) margin: u16,
-    pub(crate) entry: Vec<Entry>,
+    pub entry: Vec<Entry>,
 }
 
 impl Default for PanelSettings {
@@ -90,7 +90,7 @@ impl Default for PanelSettings {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub(crate) enum Entry {
+pub enum Entry {
     Text(TextSettings, bool, bool),
     Session,
     User,
@@ -115,7 +115,7 @@ impl Entry {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub(crate) enum TextSettings {
+pub enum TextSettings {
     Literal(String),
     Template(Template),
     Command { cmd: String, update: u32 },
@@ -184,12 +184,12 @@ impl TextSettings {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub(crate) struct AnimationSettings {
-    pub(crate) focus_ms: u32,
-    pub(crate) alignment_ms: u32,
-    pub(crate) selection_ms: u32,
-    pub(crate) placeholder_fade_ms: u32,
-    pub(crate) notice_fade_ms: u32,
+pub struct AnimationSettings {
+    pub focus_ms: u32,
+    pub alignment_ms: u32,
+    pub selection_ms: u32,
+    pub placeholder_fade_ms: u32,
+    pub notice_fade_ms: u32,
 }
 
 impl Default for AnimationSettings {
@@ -440,7 +440,7 @@ fn parse_keybinds(node: &KdlNode, bindings: &mut Keybinds) -> Result<()> {
 }
 
 impl Settings {
-    pub(crate) fn parse(contents: &str) -> Result<Self> {
+    pub fn parse(contents: &str) -> Result<Self> {
         Self::parse_over(contents, Self::default())
     }
 
@@ -538,11 +538,11 @@ impl Settings {
         Ok(settings)
     }
 
-    pub(crate) fn load() -> Self {
+    pub fn load() -> Self {
         Self::load_from(Path::new(CONFIG_PATH))
     }
 
-    pub(crate) fn load_from(path: &Path) -> Self {
+    pub fn load_from(path: &Path) -> Self {
         let result = match fs::read_to_string(path) {
             Ok(contents) => Self::parse(&contents),
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::default(),

@@ -1,12 +1,10 @@
-use crate::{
-    font_match::{self, Face},
-    Result,
-};
+use crate::font_match::{self, Face};
 use ab_glyph::{point, Font, FontVec};
+use drmgreet_core::layout::CELL_WIDTH;
+use drmgreet_core::Result;
 use std::{collections::HashMap, fs, ops::Range};
 
 const FONT_SIZE: f32 = 18.0;
-pub(crate) const CELL_WIDTH: usize = 11;
 
 #[derive(Default)]
 struct Glyph {
@@ -213,7 +211,7 @@ pub(crate) struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
-    pub(crate) fn region(&mut self, shape: crate::layout::Shape, tag: u8) {
+    pub(crate) fn region(&mut self, shape: drmgreet_core::layout::Shape, tag: u8) {
         #[cfg(feature = "gles")]
         match &mut self.target {
             Target::Gles(painter) => {
@@ -227,10 +225,10 @@ impl Canvas<'_> {
         let _ = (shape, tag);
     }
 
-    pub(crate) fn separator(&mut self, shape: crate::layout::Shape, tag: u8) {
+    pub(crate) fn separator(&mut self, shape: drmgreet_core::layout::Shape, tag: u8) {
         #[cfg(feature = "gles")]
         self.region(
-            crate::layout::Shape {
+            drmgreet_core::layout::Shape {
                 radius: 0.0,
                 ..shape
             },
@@ -241,8 +239,8 @@ impl Canvas<'_> {
 
     pub(crate) fn paint_pixel_background(
         &mut self,
-        layout: &crate::layout::Layout,
-        focus: crate::layout::Shape,
+        layout: &drmgreet_core::layout::Layout,
+        focus: drmgreet_core::layout::Shape,
     ) {
         #[cfg(any(not(feature = "gles"), test))]
         if matches!(self.target, Target::Pixels { .. }) {
@@ -255,8 +253,14 @@ impl Canvas<'_> {
         let _ = (layout, focus);
     }
 
-    fn fill_shape(&mut self, shape: crate::layout::Shape, _tag: u8, _ink: u8, _color: [u8; 4]) {
-        crate::layout::rounded_rows(
+    fn fill_shape(
+        &mut self,
+        shape: drmgreet_core::layout::Shape,
+        _tag: u8,
+        _ink: u8,
+        _color: [u8; 4],
+    ) {
+        drmgreet_core::layout::rounded_rows(
             shape.rect,
             shape.radius,
             self.width,
@@ -286,7 +290,7 @@ impl Canvas<'_> {
         text: &str,
         rect: [f32; 4],
         padding: i32,
-        align: crate::config::Align,
+        align: drmgreet_core::config::Align,
     ) -> i32 {
         let [left, _, width, _] = rect.map(|value| value as i32);
         let (_, ink) = self.measure(text, i32::MAX);

@@ -25,7 +25,7 @@ enum Part {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub(crate) struct Template {
+pub struct Template {
     parts: Vec<Part>,
     has_date: bool,
     has_log: bool,
@@ -109,7 +109,7 @@ impl Template {
         })
     }
 
-    pub(crate) fn uses_battery(&self) -> bool {
+    pub fn uses_battery(&self) -> bool {
         self.uses_battery
     }
 
@@ -223,18 +223,18 @@ fn branch_string(source: &str) -> Result<(String, &str)> {
 
 pub(crate) type TemplateRevision = (libc::time_t, bool, u64, Reading);
 
-pub(crate) struct TextFrame<'a> {
+pub struct TextFrame<'a> {
     second: libc::time_t,
     pub(crate) startup_time: Option<&'a str>,
-    pub(crate) log: &'a str,
-    pub(crate) keybinds: Option<&'a Keybinds>,
-    pub(crate) log_revision: u64,
-    pub(crate) battery: Reading,
+    pub log: &'a str,
+    pub keybinds: Option<&'a Keybinds>,
+    pub log_revision: u64,
+    pub battery: Reading,
     local: OnceCell<Option<libc::tm>>,
 }
 
 impl<'a> TextFrame<'a> {
-    pub(crate) fn new(startup_time: Option<&'a str>) -> Self {
+    pub fn new(startup_time: Option<&'a str>) -> Self {
         // SAFETY: A null pointer requests the time without storing it through a pointer.
         Self::at(unsafe { libc::time(ptr::null_mut()) }, startup_time)
     }

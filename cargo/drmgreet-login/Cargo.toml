@@ -1,0 +1,11 @@
+[package]
+name = "drmgreet-login"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+drmgreet-core.workspace = true
+crossterm.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+serde = { version = "1", features = ["derive"] }

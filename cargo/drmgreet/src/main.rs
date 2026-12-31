@@ -1,36 +1,14 @@
-mod battery;
-mod config;
-mod display;
-mod event_log;
-mod font_match;
-mod form;
-#[cfg(feature = "gles")]
-mod gles;
-mod hotplug;
-mod ipc;
-mod keybinds;
-mod layout;
-mod login;
-mod screen;
-mod sessions;
-mod state;
-mod text;
-mod text_output;
-mod text_template;
-mod ui_log;
-mod vt;
-
-use config::Settings;
-use ipc::Connection;
-use login::login;
-use screen::Screen;
+use drmgreet_core::{
+    config::{Settings, DEFAULT_CONFIG},
+    event_log, sessions, Result,
+};
+use drmgreet_drm::{Screen, DEFAULT_SHADER};
+use drmgreet_login::{login, Connection};
 use std::{
     env,
     io::{self, Write},
     time::{Duration, Instant},
 };
-
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn run(preview_delay: Option<Duration>, started: Instant) -> Result<()> {
     let preview = preview_delay.is_some();
@@ -38,7 +16,9 @@ fn run(preview_delay: Option<Duration>, started: Instant) -> Result<()> {
     let connection = Connection::open(preview_delay)?;
     let sessions = sessions::load(preview, settings.session_dirs.as_deref());
     let mut screen = Screen::open(&settings, started)?;
-    login(&mut screen, connection, &sessions, preview, &settings)
+    login(connection, &sessions, preview, &settings, |form, redraw| {
+        screen.key(form, &sessions, redraw)
+    })
 }
 
 fn run_preview(delay: Duration, started: Instant) -> Result<()> {
@@ -64,7 +44,7 @@ fn main() {
             .and_then(|ms| run_preview(Duration::from_millis(ms.into()), started)),
         [arg] if arg == "--print-default-config" => io::stdout()
             .lock()
-            .write_all(config::DEFAULT_CONFIG.as_bytes())
+            .write_all(DEFAULT_CONFIG.as_bytes())
             .map_err(Into::into),
         [arg, path] if arg == "--print-config-font" => {
             let settings = Settings::load_from(std::path::Path::new(path));
@@ -89,5 +69,3 @@ fn main() {
         std::process::exit(1);
     }
 }
-
-const DEFAULT_SHADER: &str = include_str!("main.frag");
