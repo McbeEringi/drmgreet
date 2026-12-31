@@ -343,6 +343,45 @@ impl Display {
         {
             return Ok(());
         }
+        // Disable retired scanouts before removing their framebuffers. RMFB
+        // alone may leave the CRTC and its DisplayPort link active.
+        for state in &self.outputs {
+            let old = state.output;
+            if outputs
+                .iter()
+                .any(|output| output.crtc == old.crtc && output.connector == old.connector)
+            {
+                continue;
+            }
+            event_log::log(format_args!(
+                "DRM disabling CRTC {:?} for removed connector {:?}",
+                old.crtc, old.connector
+            ));
+            if let Err(error) = self.card.set_crtc(old.crtc, None, (0, 0), &[], None) {
+                event_log::log(format_args!(
+                    "DRM disabling CRTC {:?} failed: {error}",
+                    old.crtc
+                ));
+                return Err(error);
+            }
+            event_log::log(format_args!(
+                "DRM disabled CRTC {:?}: SETCRTC succeeded",
+                old.crtc
+            ));
+            if event_log::enabled() {
+                match self.card.get_crtc(old.crtc) {
+                    Ok(info) => event_log::log(format_args!(
+                        "DRM CRTC {:?} after disable: mode_valid={}",
+                        old.crtc,
+                        info.mode().is_some()
+                    )),
+                    Err(error) => event_log::log(format_args!(
+                        "DRM CRTC {:?} readback failed: {error}",
+                        old.crtc
+                    )),
+                }
+            }
+        }
         self.clear_outputs();
         #[cfg(feature = "gles")]
         if !outputs.is_empty() {

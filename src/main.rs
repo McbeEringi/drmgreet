@@ -39,6 +39,7 @@ fn main() {
     if let Some(index) = args.iter().position(|arg| arg == "--debug-events") {
         args.remove(index);
         event_log::enable(started);
+        event_log::log(format_args!("build time: {}", env!("DRMGREET_BUILD_TIME")));
     }
     let result = match args.as_slice() {
         [] => run(None, started),
