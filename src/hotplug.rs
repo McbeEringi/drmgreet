@@ -1,3 +1,4 @@
+use crate::event_log;
 use std::{
     io,
     mem::{size_of, zeroed},
@@ -44,6 +45,27 @@ impl Monitor {
             {
                 return Err(io::Error::last_os_error());
             }
+            if event_log::enabled() {
+                let mut length = size_of::<libc::sockaddr_nl>() as libc::socklen_t;
+                if libc::getsockname(
+                    fd.as_raw_fd(),
+                    (&mut address as *mut libc::sockaddr_nl).cast(),
+                    &mut length,
+                ) == 0
+                {
+                    event_log::log(format_args!(
+                        "subscribed to kernel uevents: fd={}, port={}, groups={:#x}",
+                        fd.as_raw_fd(),
+                        address.nl_pid,
+                        address.nl_groups
+                    ));
+                } else {
+                    event_log::log(format_args!(
+                        "subscribed to kernel uevents, but getsockname failed: {}",
+                        io::Error::last_os_error()
+                    ));
+                }
+            }
             Ok(Self(fd))
         }
     }
@@ -72,6 +94,9 @@ impl Monitor {
                     Some(libc::EINTR) => continue,
                     // Devices may have changed while events were lost.
                     Some(libc::ENOBUFS) => {
+                        event_log::log(format_args!(
+                            "kernel uevent queue overflow; refreshing DRM and battery"
+                        ));
                         changes.outputs = true;
                         changes.power = true;
                         continue;
@@ -79,9 +104,23 @@ impl Monitor {
                     _ => return Err(error),
                 }
             }
-            if sender_len as usize == size_of::<libc::sockaddr_nl>() && sender.nl_pid == 0 {
-                let length = length as usize;
+            let length = length as usize;
+            let kernel =
+                sender_len as usize == size_of::<libc::sockaddr_nl>() && sender.nl_pid == 0;
+            if event_log::enabled() {
+                log_message(
+                    &buffer[..length.min(buffer.len())],
+                    sender.nl_pid,
+                    sender.nl_groups,
+                    kernel,
+                    device,
+                );
+            }
+            if kernel {
                 if length > buffer.len() {
+                    event_log::log(format_args!(
+                        "truncated kernel uevent ({length} bytes); refreshing DRM and battery"
+                    ));
                     changes.outputs = true;
                     changes.power = true;
                 } else {
@@ -90,6 +129,43 @@ impl Monitor {
             }
         }
     }
+}
+
+fn log_message(message: &[u8], port: u32, groups: u32, kernel: bool, device: libc::dev_t) {
+    let fields: Vec<_> = message.split(|byte| *byte == 0).collect();
+    if kernel
+        && !fields
+            .iter()
+            .any(|field| matches!(*field, b"SUBSYSTEM=drm" | b"SUBSYSTEM=power_supply"))
+    {
+        return;
+    }
+    let details = [
+        b"SEQNUM=".as_slice(),
+        b"ACTION=",
+        b"SUBSYSTEM=",
+        b"DEVPATH=",
+        b"MAJOR=",
+        b"MINOR=",
+        b"HOTPLUG=",
+        b"CONNECTOR=",
+        b"PROPERTY=",
+        b"POWER_SUPPLY_NAME=",
+        b"POWER_SUPPLY_TYPE=",
+        b"POWER_SUPPLY_ONLINE=",
+        b"POWER_SUPPLY_STATUS=",
+        b"POWER_SUPPLY_CAPACITY=",
+    ]
+    .iter()
+    .filter_map(|prefix| fields.iter().find(|field| field.starts_with(prefix)))
+    .map(|field| String::from_utf8_lossy(field))
+    .collect::<Vec<_>>()
+    .join(" ");
+    event_log::log(format_args!(
+        "uevent port={port} groups={groups:#x} kernel={kernel} drm={} power={}: {details}",
+        kernel && is_hotplug(message, device),
+        kernel && is_power_change(message)
+    ));
 }
 
 fn is_power_change(message: &[u8]) -> bool {

@@ -1,10 +1,5 @@
-use std::{
-    fs,
-    path::Path,
-    time::{Duration, Instant},
-};
-
-const INTERVAL: Duration = Duration::from_secs(1);
+use crate::event_log;
+use std::{fs, path::Path};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reading {
@@ -14,18 +9,20 @@ pub(crate) struct Reading {
 
 #[derive(Default)]
 pub(crate) struct Battery {
-    sampled_at: Option<Instant>,
-    reading: Reading,
+    reading: Option<Reading>,
 }
 
 impl Battery {
     pub(crate) fn update(&mut self, name: Option<&str>, changed: bool) -> Reading {
-        let now = Instant::now();
-        if changed || self.sampled_at.is_none_or(|last| now - last >= INTERVAL) {
-            self.sampled_at = Some(now);
-            self.reading = read(Path::new("/sys/class/power_supply"), name);
+        if changed || self.reading.is_none() {
+            let reading = read(Path::new("/sys/class/power_supply"), name);
+            event_log::log(format_args!(
+                "battery sample: event={changed}, selected by config={name:?}, previous={:?}, current={reading:?}",
+                self.reading
+            ));
+            self.reading = Some(reading);
         }
-        self.reading
+        self.reading.unwrap_or_default()
     }
 }
 
@@ -60,6 +57,10 @@ fn read_device(path: &Path, auto: bool) -> Option<Reading> {
         "Discharging" | "Not charging" | "Full" => Some(false),
         _ => None,
     });
+    event_log::log(format_args!(
+        "battery device {}: capacity={capacity:?}, charging={charging:?}",
+        path.display()
+    ));
     Some(Reading { capacity, charging })
 }
 

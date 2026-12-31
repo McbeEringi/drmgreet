@@ -1,6 +1,7 @@
 mod battery;
 mod config;
 mod display;
+mod event_log;
 mod font_match;
 mod form;
 #[cfg(feature = "gles")]
@@ -48,7 +49,11 @@ fn run_preview(delay: Duration, started: Instant) -> Result<()> {
 
 fn main() {
     let started = Instant::now();
-    let args: Vec<_> = env::args_os().skip(1).collect();
+    let mut args: Vec<_> = env::args_os().skip(1).collect();
+    if let Some(index) = args.iter().position(|arg| arg == "--debug-events") {
+        args.remove(index);
+        event_log::enable(started);
+    }
     let result = match args.as_slice() {
         [] => run(None, started),
         [arg] if arg == "--preview" => run_preview(Duration::ZERO, started),
@@ -74,7 +79,7 @@ fn main() {
             .map_err(Into::into),
         _ => {
             eprintln!(
-                "Usage: drmgreet [--preview [--auth-delay-ms MS] | --print-default-config | --print-config-font PATH | --print-default-shader]"
+                "Usage: drmgreet [--debug-events] [--preview [--auth-delay-ms MS] | --print-default-config | --print-config-font PATH | --print-default-shader]"
             );
             std::process::exit(2);
         }

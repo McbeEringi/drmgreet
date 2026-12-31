@@ -2,6 +2,7 @@ use crate::{
     battery::Battery,
     config::{AnimationSettings, Entry, Settings},
     display::Display,
+    event_log,
     form::{Field, Form, Prompt, SelectionSlide},
     layout::{tag, Content, Layout, Shape, CELL_HEIGHT},
     sessions::Session,
@@ -497,6 +498,7 @@ impl<'a> Screen<'a> {
             text_frame.keybinds = Some(&self.settings.keybinds);
             text_frame.log = &self.log;
             text_frame.log_revision = self.log_revision;
+            let mut battery_redraw = false;
             if let Some(battery) = &mut self.battery {
                 text_frame.battery =
                     battery.update(self.settings.battery.as_deref(), power_changed);
@@ -506,19 +508,30 @@ impl<'a> Screen<'a> {
                     if let Entry::Text(settings, _, visible_if_battery) = settings {
                         let id = tag((panel + 1) as u8, (entry + 1) as u8);
                         if *visible_if_battery && text_frame.battery.capacity.is_none() {
-                            redraw |= self
+                            battery_redraw |= self
                                 .text
                                 .remove(&id)
                                 .is_some_and(|output| !output.text.is_empty());
                             continue;
                         }
-                        redraw |= self
+                        let changed = self
                             .text
                             .entry(id)
                             .or_default()
                             .update(settings, &text_frame);
+                        redraw |= changed;
+                        battery_redraw |= changed
+                            && (*visible_if_battery
+                                || matches!(settings, crate::config::TextSettings::Template(template) if template.uses_battery()));
                     }
                 }
+            }
+            redraw |= battery_redraw;
+            if power_changed {
+                event_log::log(format_args!(
+                    "power notification applied: battery monitoring={}, battery text changed={battery_redraw}, VT active={display_active}",
+                    self.battery.is_some()
+                ));
             }
             if !display_active {
                 thread::sleep(INPUT_TIMEOUT);

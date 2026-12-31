@@ -2,6 +2,7 @@
 use crate::gles::Renderer;
 use crate::{
     config::Settings,
+    event_log,
     hotplug::Monitor,
     layout::{Layout, Shape},
     text::{Canvas, Fonts, Target},
@@ -30,8 +31,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const OUTPUT_CHECK_INTERVAL: Duration = Duration::from_secs(1);
-
 struct Card(File);
 
 impl AsFd for Card {
@@ -59,9 +58,21 @@ impl Output {
             let info = match card.get_connector(handle, force_probe) {
                 Ok(info) => info,
                 // A dynamic connector can disappear after resource enumeration.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    event_log::log(format_args!(
+                        "DRM connector {handle:?} disappeared during scan"
+                    ));
+                    continue;
+                }
                 Err(error) => return Err(error),
             };
+            event_log::log(format_args!(
+                "DRM connector {handle:?} {:?}-{}: {:?}, {} modes, force_probe={force_probe}",
+                info.interface(),
+                info.interface_id(),
+                info.state(),
+                info.modes().len()
+            ));
             if info.state() != connector::State::Connected || info.modes().is_empty() {
                 continue;
             }
@@ -283,7 +294,6 @@ pub(crate) struct Display {
     hotplug: Monitor,
     card_device: libc::dev_t,
     needs_modeset: bool,
-    last_output_check: Instant,
     // Restore the VT after releasing the DRM device.
     vt: Vt,
 }
@@ -300,6 +310,11 @@ impl Display {
         let hotplug = Monitor::open()?;
         let (card, outputs) = open_card()?;
         let card_device = card.0.metadata()?.rdev();
+        event_log::log(format_args!(
+            "selected DRM card {}:{}",
+            libc::major(card_device),
+            libc::minor(card_device)
+        ));
         let mut display = Self {
             card,
             outputs: Vec::new(),
@@ -310,7 +325,6 @@ impl Display {
             hotplug,
             card_device,
             needs_modeset: false,
-            last_output_check: Instant::now(),
             vt,
         };
         display.configure(outputs)?;
@@ -367,16 +381,22 @@ impl Display {
             self.needs_modeset = !self.outputs.is_empty();
         }
         let changes = self.hotplug.changes(self.card_device)?;
-        if self.active
-            && (acquired
-                || changes.outputs
-                || self.last_output_check.elapsed() >= OUTPUT_CHECK_INTERVAL)
-        {
+        if changes.outputs || acquired {
+            event_log::log(format_args!(
+                "DRM rescan decision: hotplug={}, VT acquired={acquired}, VT active={}",
+                changes.outputs, self.active
+            ));
+        }
+        if self.active && (acquired || changes.outputs) {
             self.configure(Output::find(&self.card, changes.outputs)?)?;
-            self.last_output_check = Instant::now();
             // A reconnected display can have the same connector and mode while
             // its previous link still needs to be brought back up.
             self.needs_modeset |= changes.outputs && !self.outputs.is_empty();
+            event_log::log(format_args!(
+                "DRM rescan complete: {} outputs, modeset={}",
+                self.outputs.len(),
+                self.needs_modeset
+            ));
         }
         Ok((self.active, changes.power))
     }
@@ -409,6 +429,12 @@ impl Display {
         mut paint: impl FnMut(&mut Canvas, &Layout<'ui>, Shape),
     ) -> io::Result<()> {
         let mut flips = Vec::new();
+        if self.needs_modeset {
+            event_log::log(format_args!(
+                "applying DRM modeset for {} outputs",
+                self.outputs.len()
+            ));
+        }
         for (index, state) in self.outputs.iter_mut().enumerate() {
             let (width, height) = state.output.mode.size();
             let layout = layout((width, height), &mut self.fonts);
