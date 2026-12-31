@@ -191,7 +191,7 @@ impl<'a> Layout<'a> {
             let entries = style.entry.iter().enumerate().map(|(index, entry)| {
                 let id = tag(number, (index + 1) as u8);
                 let content = match entry {
-                    Entry::Text(_, wrap) => Content::Text(text(id), *wrap),
+                    Entry::Text(_, wrap, _) => Content::Text(text(id), *wrap),
                     Entry::Notice {
                         placeholder,
                         verifying,

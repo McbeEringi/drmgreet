@@ -157,6 +157,7 @@ user = "greeter"
 | --- | --- |
 | `display-padding` | 画面端とパネルの間に確保する余白。既定は `16` px。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
+| `battery` | `"BAT1"` などの電源デバイス名。省略時は、名前順で最初に残量を読み取れたシステム電池を選びます。 |
 | `password-mask` | パスワードと PAM の秘密入力の伏せ字。既定は `"*"`。 `"●○◐-◓"` や `"a-zA-Z0-9"` のように文字と Unicode の範囲を併記できます。範囲は両端を含み、ハイフン自体は先頭か末尾に置きます。入力1文字ごとに候補を一度選びます。`""` では入力するとプレースホルダが消え、伏せ字も表示しません。 |
 | `keybinds` | 操作ごとに割り当てるキーを指定します。全操作と既定のキーは組み込みテンプレートで確認できます。 |
 | `session-dirs` | Wayland の `.desktop` を探すディレクトリの文字列引数の一覧。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
@@ -181,8 +182,16 @@ F1 でシャットダウン、F2 で再起動を systemd に要求します。�
 
 - `text "Welcome back!"` は固定文字列を表示します。
 - `text template="${date:%F %R}"` は libc の `strftime` でローカル時刻を整形します。秒が変わったときに再評価し、結果が変わった場合だけ再描画します。`${startup_time}` は初回 DRM 描画までのミリ秒数です。
-- `text template="${keybind:shutdown} シャットダウン  ${keybind:reboot} 再起動"` は各操作に現在割り当てられているキーを表示します。複数のキーは設定順に ` / ` で区切り、未割り当ての操作は空文字になります。
+- `text template="${keybind.shutdown} シャットダウン  ${keybind.reboot} 再起動"` は各操作に現在割り当てられているキーを表示します。複数のキーは設定順に ` / ` で区切り、未割り当ての操作は空文字になります。
 - `text cmd="hostname" update=0` はシェルコマンドの標準出力を表示します。`update` は `cmd` 専用で、秒単位です。既定は1秒、`0` は一度だけ実行します。
+
+`${battery.capacity}` は 0〜100 の数値、`${battery.charging}` は `true` または `false` を展開します。取得できない値は空文字になります。条件式の分岐先は引用符で囲んだ文字列です。条件の値が取得できないときは、条件式全体が空文字になります。
+
+```kdl
+text template=#"${battery.charging ? "⚡ " : ""}${battery.capacity}%"# visible-if="battery"
+```
+
+`visible-if="battery"` を指定すると、残量を取得できない場合に項目全体をレイアウトから外します。電源デバイスのイベントで取得し直し、イベントを取りこぼした場合に備えて30秒ごとにも確認します。
 
 `position` は `center`、`left top`、`75% 25%`、`right 12px bottom 8px` などの指定を受け付けます。`width` は entry の最大幅、`padding` は entry 内の余白、`gap` は entry 同士の間隔、`radius` は entry の角丸半径、`margin` は entry の外側からパネル端までの余白です。いずれもピクセル単位です。画面が狭い場合はパネル幅を縮めます。 `width` を省略するか `width=#null` にすると、表示される entry のうち最も幅の広いものに合わせます。 `align` はパネル内の文字揃えを指定します。`left`、`center`（既定）、`right` が使えます。
 

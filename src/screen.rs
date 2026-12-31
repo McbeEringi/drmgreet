@@ -1,4 +1,5 @@
 use crate::{
+    battery::Battery,
     config::{AnimationSettings, Entry, Settings},
     display::Display,
     form::{Field, Form, Prompt, SelectionSlide},
@@ -35,6 +36,7 @@ pub(crate) struct Screen<'a> {
     display: Display,
     stopping: Arc<AtomicBool>,
     text: HashMap<u8, TextOutput>,
+    battery: Option<Battery>,
     started: Instant,
     startup_time: Option<String>,
     log: String,
@@ -395,6 +397,10 @@ impl<'a> Screen<'a> {
             display,
             stopping,
             text: HashMap::new(),
+            battery: settings.panel.iter().flat_map(|panel| &panel.entry).any(|entry| {
+                matches!(entry, Entry::Text(_, _, true))
+                    || matches!(entry, Entry::Text(crate::config::TextSettings::Template(template), ..) if template.uses_battery())
+            }).then(Battery::new),
             started,
             startup_time: None,
             log: String::new(),
@@ -490,10 +496,20 @@ impl<'a> Screen<'a> {
             text_frame.keybinds = Some(&self.settings.keybinds);
             text_frame.log = &self.log;
             text_frame.log_revision = self.log_revision;
+            if let Some(battery) = &mut self.battery {
+                text_frame.battery = battery.update(self.settings.battery.as_deref());
+            }
             for (panel, style) in self.settings.panel.iter().enumerate() {
                 for (entry, settings) in style.entry.iter().enumerate() {
-                    if let Entry::Text(settings, _) = settings {
+                    if let Entry::Text(settings, _, visible_if_battery) = settings {
                         let id = tag((panel + 1) as u8, (entry + 1) as u8);
+                        if *visible_if_battery && text_frame.battery.capacity.is_none() {
+                            redraw |= self
+                                .text
+                                .remove(&id)
+                                .is_some_and(|output| !output.text.is_empty());
+                            continue;
+                        }
                         redraw |= self
                             .text
                             .entry(id)

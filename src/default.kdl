@@ -4,6 +4,9 @@
 display-padding 16
 font monospace
 
+// If unset, the battery is detected automatically.
+// battery "BAT1"
+
 // Use characters or ranges such as "●○◐-◓". An empty string hides typed characters.
 password-mask "*"
 
@@ -42,8 +45,8 @@ panel position="top left" align=left padding=4 gap=4 radius=6 margin=8 {
 
 panel position="bottom left" align=left padding=4 gap=4 radius=6 margin=8 {
     text template="""
-         ${keybind:shutdown}
-         ${keybind:reboot}
+         ${keybind.shutdown}
+         ${keybind.reboot}
     """
 }
 

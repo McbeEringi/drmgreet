@@ -1,3 +1,4 @@
+mod battery;
 mod config;
 mod display;
 mod font_match;

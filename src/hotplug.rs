@@ -8,7 +8,7 @@ pub(crate) struct Monitor(OwnedFd);
 
 impl Monitor {
     pub(crate) fn open() -> io::Result<Self> {
-        // Subscribe to the kernel multicast group before enumerating DRM outputs.
+        // Subscribe to the kernel multicast group before the initial device scan.
         // SAFETY: The socket address is initialized and the owned fd is transferred once.
         unsafe {
             let fd = libc::socket(
@@ -36,6 +36,14 @@ impl Monitor {
     }
 
     pub(crate) fn changed(&self, device: libc::dev_t) -> io::Result<bool> {
+        self.receive(|message| is_hotplug(message, device))
+    }
+
+    pub(crate) fn power_changed(&self) -> io::Result<bool> {
+        self.receive(is_power_change)
+    }
+
+    fn receive(&self, matches: impl Fn(&[u8]) -> bool) -> io::Result<bool> {
         let mut changed = false;
         let mut buffer = [0; 8192];
         loop {
@@ -57,7 +65,7 @@ impl Monitor {
                 match error.raw_os_error() {
                     Some(libc::EAGAIN) => return Ok(changed),
                     Some(libc::EINTR) => continue,
-                    // The topology may have changed while events were lost.
+                    // Devices may have changed while events were lost.
                     Some(libc::ENOBUFS) => {
                         changed = true;
                         continue;
@@ -67,10 +75,17 @@ impl Monitor {
             }
             if sender_len as usize == size_of::<libc::sockaddr_nl>() && sender.nl_pid == 0 {
                 let length = length as usize;
-                changed |= length > buffer.len() || is_hotplug(&buffer[..length], device);
+                changed |= length > buffer.len() || matches(&buffer[..length]);
             }
         }
     }
+}
+
+fn is_power_change(message: &[u8]) -> bool {
+    let fields = || message.split(|&byte| byte == 0);
+    fields().any(|field| field == b"SUBSYSTEM=power_supply")
+        && fields()
+            .any(|field| matches!(field, b"ACTION=add" | b"ACTION=change" | b"ACTION=remove"))
 }
 
 fn is_hotplug(message: &[u8], device: libc::dev_t) -> bool {
@@ -100,6 +115,18 @@ fn is_hotplug(message: &[u8], device: libc::dev_t) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_power_supply_events() {
+        for action in ["add", "change", "remove"] {
+            let event = format!("ACTION={action}\0SUBSYSTEM=power_supply\0");
+            assert!(is_power_change(event.as_bytes()));
+        }
+        assert!(!is_power_change(
+            b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0"
+        ));
+        assert!(!is_power_change(b"ACTION=bind\0SUBSYSTEM=power_supply\0"));
+    }
 
     #[test]
     fn recognizes_drm_hotplug_changes_for_the_selected_card() {

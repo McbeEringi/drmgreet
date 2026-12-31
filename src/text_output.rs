@@ -1,4 +1,7 @@
-use crate::{config::TextSettings, text_template::TextFrame};
+use crate::{
+    config::TextSettings,
+    text_template::{TemplateRevision, TextFrame},
+};
 use std::{
     io::{self, Read},
     os::{fd::AsRawFd, unix::process::CommandExt},
@@ -13,7 +16,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(5);
 pub(crate) struct TextOutput {
     pub(crate) text: String,
     last_run: Option<Instant>,
-    template_revision: Option<(libc::time_t, bool, u64)>,
+    template_revision: Option<TemplateRevision>,
     running: Option<Running>,
 }
 
@@ -144,11 +147,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn battery_template_refreshes_without_a_clock_tick() -> crate::Result<()> {
+        use crate::{battery::Reading, text_template::Template};
+
+        let template = Template::parse(
+            r#"${battery.charging ? "charging: " : "off: "}${battery.capacity}% [${battery.charging}]"#,
+        )?;
+        let settings = TextSettings::Template(template);
+        let mut output = TextOutput::default();
+        let mut frame = TextFrame::at(0, None);
+        assert!(output.update(&settings, &frame));
+        assert_eq!(output.text, "% []");
+
+        frame.battery = Reading {
+            capacity: Some(0),
+            charging: Some(true),
+        };
+        assert!(output.update(&settings, &frame));
+        assert_eq!(output.text, "charging: 0% [true]");
+        frame.battery.charging = Some(false);
+        assert!(output.update(&settings, &frame));
+        assert_eq!(output.text, "off: 0% [false]");
+        frame.battery.charging = None;
+        assert!(output.update(&settings, &frame));
+        assert_eq!(output.text, "0% []");
+        assert!(!output.update(&settings, &frame));
+
+        assert!(Template::parse(r#"${battery.charging ? "}" : ""}"#).is_ok());
+        assert!(Template::parse(r#"${battery.charging ? "yes" : no}"#).is_err());
+        assert!(Template::parse("${keybind:reboot}").is_err());
+        Ok(())
+    }
+
+    #[test]
     fn keybind_template_shows_effective_keys_in_configuration_order() -> crate::Result<()> {
         use crate::{config::Settings, text_template::Template};
 
         let text = TextSettings::Template(Template::parse(
-            "${keybind:reboot} reboot [${keybind:focus-session}] ${keybind:confirm}",
+            "${keybind.reboot} reboot [${keybind.focus-session}] ${keybind.confirm}",
         )?);
         let settings = Settings::parse(r#"keybinds { reboot "F4" "Ctrl+r"; focus-session; }"#)?;
         let mut frame = TextFrame::at(0, None);
@@ -156,7 +192,7 @@ mod tests {
         let mut output = TextOutput::default();
         assert!(output.update(&text, &frame));
         assert_eq!(output.text, "F4 / Ctrl+r reboot [] Enter");
-        assert!(Template::parse("${keybind:unknown}").is_err());
+        assert!(Template::parse("${keybind.unknown}").is_err());
         Ok(())
     }
 

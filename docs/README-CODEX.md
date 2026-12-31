@@ -157,6 +157,7 @@ user = "greeter"
 | --- | --- |
 | `display-padding` | Minimum inset between a panel and the edge of the display. Defaults to `16` px. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
+| `battery` | Power supply name, such as `"BAT1"`. If omitted, selects the first system battery with a readable capacity in name order. |
 | `password-mask` | Mask for password and secret PAM input. Defaults to `"*"`. Mix characters with inclusive Unicode ranges such as `"●○◐-◓"` or `"a-zA-Z0-9"`. Put a literal hyphen first or last. One candidate is chosen per input character. With `""`, the placeholder disappears once you type and the input stays hidden. |
 | `keybinds` | Override an action by listing its keys. See the built-in template for the full list. |
 | `session-dirs` | A list of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
@@ -181,8 +182,16 @@ Use a `panel` block for each panel and list its entries inside in display order.
 
 - `text "Welcome back!"` displays a literal string.
 - `text template="${date:%F %R}"` formats local time using libc's `strftime`. Date templates are evaluated on second boundaries, and the UI is redrawn only when the resulting string changes. `${startup_time}` is the time to the first DRM frame in milliseconds.
-- `text template="${keybind:shutdown} Shutdown  ${keybind:reboot} Reboot"` displays the effective keys for each action. Multiple keys are joined by ` / ` in configuration order. An unassigned action expands to an empty string.
+- `text template="${keybind.shutdown} Shutdown  ${keybind.reboot} Reboot"` displays the effective keys for each action. Multiple keys are joined by ` / ` in configuration order. An unassigned action expands to an empty string.
 - `text cmd="hostname" update=0` executes a shell command and displays its stdout. `update` is accepted only with `cmd`, in seconds. It defaults to 1, and `0` runs the command once.
+
+Battery templates use `${battery.capacity}` for the number from 0 to 100 and `${battery.charging}` for `true` or `false`. An unknown value expands to an empty string. A conditional expression selects between two quoted strings. With an unknown condition it expands to an empty string.
+
+```kdl
+text template=#"${battery.charging ? "⚡ " : ""}${battery.capacity}%"# visible-if="battery"
+```
+
+`visible-if="battery"` removes the text entry from the layout whenever capacity is unavailable. Battery readings update on Linux power supply events and are refreshed every 30 seconds as a fallback.
 
 `position` accepts CSS-style values such as `center`, `left top`, `75% 25%`, or `right 12px bottom 8px`. Use `width` for the maximum entry width, `padding` for the space inside entries, `gap` for the space between entries, `radius` for entry corner radius, and `margin` for the space from the entries to the panel edge. Sizes are in pixels. Panels shrink on narrow outputs. Omit `width` or set `width=#null` to size the panel to its widest visible entry. Set `align` to `left`, `center` (the default), or `right` to align text inside the panel.
 

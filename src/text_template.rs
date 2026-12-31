@@ -1,4 +1,5 @@
 use crate::{
+    battery::Reading,
     keybinds::{Action, Keybinds},
     Result,
 };
@@ -11,6 +12,8 @@ enum Part {
     Log,
     Date(CString),
     Keybind(Action),
+    BatteryCapacity,
+    BatteryCharging(Option<[String; 2]>),
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -19,6 +22,7 @@ pub(crate) struct Template {
     has_date: bool,
     has_log: bool,
     needs_startup_time: bool,
+    uses_battery: bool,
 }
 
 impl Template {
@@ -28,9 +32,29 @@ impl Template {
         let mut has_date = false;
         let mut has_log = false;
         let mut needs_startup_time = false;
+        let mut uses_battery = false;
         while let Some((literal, tail)) = rest.split_once("${") {
             if !literal.is_empty() {
                 parts.push(Part::Text(literal.into()));
+            }
+            if let Some(branches) = tail
+                .strip_prefix("battery.charging")
+                .map(str::trim_start)
+                .and_then(|suffix| suffix.strip_prefix('?'))
+            {
+                let (when_true, next) = branch_string(branches)?;
+                let next = next
+                    .trim_start()
+                    .strip_prefix(':')
+                    .ok_or("text template: expected : after the true branch")?;
+                let (when_false, next) = branch_string(next)?;
+                rest = next
+                    .trim_start()
+                    .strip_prefix('}')
+                    .ok_or("text template: expected } after the false branch")?;
+                uses_battery = true;
+                parts.push(Part::BatteryCharging(Some([when_false, when_true])));
+                continue;
             }
             let (variable, next) = tail
                 .split_once('}')
@@ -41,7 +65,13 @@ impl Template {
             } else if variable == "log" {
                 has_log = true;
                 parts.push(Part::Log);
-            } else if let Some(name) = variable.strip_prefix("keybind:") {
+            } else if variable == "battery.capacity" {
+                uses_battery = true;
+                parts.push(Part::BatteryCapacity);
+            } else if variable == "battery.charging" {
+                uses_battery = true;
+                parts.push(Part::BatteryCharging(None));
+            } else if let Some(name) = variable.strip_prefix("keybind.") {
                 let action = Action::named(name)
                     .ok_or_else(|| format!("text template: unknown keybind action {name:?}"))?;
                 parts.push(Part::Keybind(action));
@@ -62,14 +92,24 @@ impl Template {
             has_date,
             has_log,
             needs_startup_time,
+            uses_battery,
         })
     }
 
-    pub(crate) fn revision(&self, frame: &TextFrame) -> (libc::time_t, bool, u64) {
+    pub(crate) fn uses_battery(&self) -> bool {
+        self.uses_battery
+    }
+
+    pub(crate) fn revision(&self, frame: &TextFrame) -> TemplateRevision {
         (
             if self.has_date { frame.second } else { 0 },
             !self.needs_startup_time || frame.startup_time.is_some(),
             if self.has_log { frame.log_revision } else { 0 },
+            if self.uses_battery {
+                frame.battery
+            } else {
+                Reading::default()
+            },
         )
     }
 
@@ -92,6 +132,21 @@ impl Template {
                         }
                     }
                 }
+                Part::BatteryCapacity => {
+                    if let Some(capacity) = frame.battery.capacity {
+                        output.push_str(&capacity.to_string());
+                    }
+                }
+                Part::BatteryCharging(branches) => {
+                    if let Some(charging) = frame.battery.charging {
+                        let text = match branches {
+                            Some(branches) => &branches[usize::from(charging)],
+                            None if charging => "true",
+                            None => "false",
+                        };
+                        output.push_str(text);
+                    }
+                }
                 Part::Date(format) => {
                     if let Some(date) = frame.local_time() {
                         append_date(&mut output, date, format);
@@ -103,12 +158,38 @@ impl Template {
     }
 }
 
+fn branch_string(source: &str) -> Result<(String, &str)> {
+    let source = source
+        .trim_start()
+        .strip_prefix('"')
+        .ok_or("text template: expected a quoted branch string")?;
+    let mut chars = source.chars();
+    let mut text = String::new();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return Ok((text, chars.as_str())),
+            '\\' => text.push(match chars.next() {
+                Some(ch @ ('"' | '\\')) => ch,
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some('t') => '\t',
+                _ => return Err("text template: invalid branch string escape".into()),
+            }),
+            ch => text.push(ch),
+        }
+    }
+    Err("text template: unterminated branch string".into())
+}
+
+pub(crate) type TemplateRevision = (libc::time_t, bool, u64, Reading);
+
 pub(crate) struct TextFrame<'a> {
     second: libc::time_t,
     pub(crate) startup_time: Option<&'a str>,
     pub(crate) log: &'a str,
     pub(crate) keybinds: Option<&'a Keybinds>,
     pub(crate) log_revision: u64,
+    pub(crate) battery: Reading,
     local: OnceCell<Option<libc::tm>>,
 }
 
@@ -125,6 +206,7 @@ impl<'a> TextFrame<'a> {
             log: "",
             keybinds: None,
             log_revision: 0,
+            battery: Reading::default(),
             local: OnceCell::new(),
         }
     }
