@@ -12,7 +12,7 @@ password-mask "*"
 battery {
     // If unset, the battery is detected automatically.
     // device "BAT1"
-    status charging="󱐋" discharging="" full="󰚥" not-charging="󰜺 " unknown="?"
+    status charging="󱐋" discharging="" full="󰚥" not-charging="…" unknown="?"
     // glyph "LOW" "MID" "HIGH" "FULL"
     glyph pattern="󰂎󱊡-󱊣"
     // glyph pettern="󰂎󰁺-󰂂󰁹"
