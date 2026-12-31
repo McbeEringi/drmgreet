@@ -554,7 +554,7 @@ mod tests {
 
         let settings = Settings::parse(
             r#"keybinds {
-                confirm "F2" "Alt+x"
+                confirm "F3" "Alt+x"
                 focus-session
                 focus-user "Ctrl+u"
                 focus-password "Ctrl+p"
@@ -564,7 +564,7 @@ mod tests {
         .unwrap();
         let action = |code, modifiers| settings.keybinds.action(KeyEvent::new(code, modifiers));
         let none = KeyModifiers::NONE;
-        assert_eq!(action(KeyCode::F(2), none), Some(Action::Confirm));
+        assert_eq!(action(KeyCode::F(3), none), Some(Action::Confirm));
         assert_eq!(action(KeyCode::Enter, none), Some(Action::FocusNext));
         assert_eq!(action(KeyCode::Tab, none), None);
         assert_eq!(action(KeyCode::Down, none), None);
@@ -589,7 +589,7 @@ mod tests {
         );
 
         for (key, modifiers, expected) in [
-            (KeyCode::F(2), none, None),
+            (KeyCode::F(3), none, None),
             (KeyCode::Char('x'), KeyModifiers::ALT, None),
             (KeyCode::Enter, none, Some(Action::FocusNext)),
         ] {
@@ -603,7 +603,7 @@ mod tests {
             r#"confirm "Shift+a";"#,
             r#"confirm "Shift+Tab";"#,
             r#"focus-prev "Shift+Tab" "BackTab";"#,
-            r#"confirm "F2"; confirm "F3";"#,
+            r#"confirm "F3"; confirm "F4";"#,
             r#"other "F3";"#,
         ] {
             assert!(

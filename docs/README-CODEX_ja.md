@@ -169,11 +169,13 @@ keybinds {
     focus-session
     focus-user "Ctrl+u"
     focus-password "Ctrl+p"
-    confirm "F2"
+    confirm "F3"
 }
 ```
 
 修飾キーには `Ctrl+`、`Alt+`、`Shift+` を使えます。文字キーの割り当てには Ctrl または Alt が必要です。同じキーを重複して割り当てると設定エラーになります。`BackTab` と `Shift+Tab` は同じキーとして扱い、端末がリピートとして報告するイベントでは `confirm` は発火しません。
+
+F1 でシャットダウン、F2 で再起動を systemd に要求します。電源操作には greeter ユーザーの権限が使われ、失敗時は通知欄に理由を表示します。プレビューモードでは操作を通知欄に表示します。
 
 パネルごとに `panel` ブロックを書き、その中に表示順で要素を並べます。入力欄の `session`、`user`、`password` は構成全体に一つずつ必要です。`text` は複数配置できます。
 

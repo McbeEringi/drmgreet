@@ -169,11 +169,13 @@ keybinds {
     focus-session
     focus-user "Ctrl+u"
     focus-password "Ctrl+p"
-    confirm "F2"
+    confirm "F3"
 }
 ```
 
 Use `Ctrl+`, `Alt+`, and `Shift+` for modifiers. Letter bindings require Ctrl or Alt. Conflicting keys are configuration errors, and `BackTab` is equivalent to `Shift+Tab`. Events reported by the terminal as key repeats cannot trigger `confirm`.
+
+F1 requests shutdown and F2 requests reboot through systemd. Power actions use the greeter account’s existing permissions. Failures appear in the notice area. Preview mode displays the request in the notice area.
 
 Use a `panel` block for each panel and list its entries inside in display order. Configure `session`, `user`, and `password` exactly once each across all panels. You can add multiple `text` entries.
 

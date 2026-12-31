@@ -14,6 +14,8 @@ pub(crate) enum Action {
     Backspace,
     Cancel,
     Quit,
+    Shutdown,
+    Reboot,
     Insert(char),
 }
 
@@ -31,6 +33,8 @@ impl Action {
             "backspace" => Self::Backspace,
             "cancel" => Self::Cancel,
             "quit" => Self::Quit,
+            "shutdown" => Self::Shutdown,
+            "reboot" => Self::Reboot,
             _ => return None,
         })
     }
@@ -119,7 +123,8 @@ impl Keybinds {
             return None;
         }
         if let Some(&action) = self.0.get(&Key::new(event.code, event.modifiers)) {
-            return (action != Action::Confirm || event.kind != KeyEventKind::Repeat)
+            return (!matches!(action, Action::Confirm | Action::Shutdown | Action::Reboot)
+                || event.kind != KeyEventKind::Repeat)
                 .then_some(action);
         }
         if let KeyCode::Char(ch) = event.code {

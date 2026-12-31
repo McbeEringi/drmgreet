@@ -12,6 +12,7 @@ use crossterm::event::KeyEvent;
 use serde_json::{json, Value};
 use std::{
     ffi::CStr,
+    process::Command,
     sync::{
         mpsc::{self, Receiver, TryRecvError},
         Mutex,
@@ -170,6 +171,21 @@ impl LoginTransport for BackgroundTransport {
             Err(TryRecvError::Disconnected) => Err("verification worker disconnected".into()),
         }
     }
+}
+
+fn request_power_change(command: &str) -> Result<()> {
+    let output = Command::new("systemctl")
+        .args(["--no-ask-password", command])
+        .output()?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        let error = error.trim();
+        if error.is_empty() {
+            return Err(format!("systemctl exited with {}", output.status).into());
+        }
+        return Err(error.into());
+    }
+    Ok(())
 }
 
 pub(crate) fn login(
@@ -356,6 +372,22 @@ fn login_with_keys(
                     form.cancel(&mut |message| transport.send(message))?;
                 }
                 return Err("interrupted".into());
+            }
+            Action::Shutdown | Action::Reboot => {
+                let (command, label) = if action == Action::Shutdown {
+                    ("poweroff", "Shutdown")
+                } else {
+                    ("reboot", "Reboot")
+                };
+                form.new_notice_batch = true;
+                if preview {
+                    form.add_notice(&format!("Preview: {label} requested."));
+                } else if let Err(error) = request_power_change(command) {
+                    form.add_notice(&format!("{label} failed: {error}"));
+                } else {
+                    form.add_notice(&format!("{label} requested."));
+                }
+                continue;
             }
             Action::FocusSession => Some(Field::Session),
             Action::FocusUser => Some(Field::User),
@@ -544,6 +576,47 @@ mod tests {
             sessions: [("demo".into(), "hyprland".into())].into(),
             ..State::default()
         }
+    }
+
+    #[test]
+    fn power_shortcuts_show_notices_in_preview() {
+        use crossterm::event::KeyEventKind;
+
+        let settings = Settings::default();
+        let mut steps = [
+            ("Preview mode", KeyCode::F(1), KeyEventKind::Repeat),
+            ("Preview mode", KeyCode::F(1), KeyEventKind::Press),
+            (
+                "Preview: Shutdown requested.",
+                KeyCode::F(2),
+                KeyEventKind::Press,
+            ),
+            (
+                "Preview: Reboot requested.",
+                KeyCode::Char('c'),
+                KeyEventKind::Press,
+            ),
+        ]
+        .into_iter();
+        let result = login_with_keys(
+            State::default(),
+            TestTransport::new(|_| panic!("power actions must not send greetd requests")),
+            &[],
+            true,
+            &settings,
+            |form, _| {
+                let (notice, key, kind) = steps.next().expect("unexpected extra key");
+                assert_eq!(form.notice, notice);
+                let modifiers = if key == KeyCode::Char('c') {
+                    KeyModifiers::CONTROL
+                } else {
+                    KeyModifiers::NONE
+                };
+                Ok(Some(KeyEvent::new_with_kind(key, modifiers, kind)))
+            },
+        );
+        assert_eq!(result.unwrap_err().to_string(), "interrupted");
+        assert!(steps.next().is_none());
     }
 
     #[test]

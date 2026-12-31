@@ -20,6 +20,8 @@ keybinds {
     backspace "Backspace"
     cancel "Esc"
     quit "Ctrl+c"
+    shutdown "F1"
+    reboot "F2"
 }
 
 // If unset, session-dirs is discovered automatically. The value below is an example.
