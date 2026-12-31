@@ -1,5 +1,4 @@
 use crate::{
-    config::Settings,
     form::{prompt_parts, Field, Form, Prompt},
     ipc::Connection,
     screen::Screen,
@@ -173,7 +172,6 @@ impl LoginTransport for BackgroundTransport {
 
 pub(crate) fn login(
     screen: &mut Screen,
-    settings: &Settings,
     connection: Connection,
     sessions: &[Session],
     preview: bool,
@@ -182,37 +180,33 @@ pub(crate) fn login(
         connection,
         pending: None,
     };
-    login_with_keys(settings, transport, sessions, preview, |form, redraw| {
+    let state = if preview {
+        State::default()
+    } else {
+        State::load()
+    };
+    login_with_keys(state, transport, sessions, preview, |form, redraw| {
         screen.key(form, sessions, redraw)
     })
 }
 
 fn login_with_keys(
-    settings: &Settings,
+    mut state: State,
     mut transport: impl LoginTransport,
     sessions: &[Session],
     preview: bool,
     mut read_key: impl FnMut(&Form, bool) -> Result<Option<KeyEvent>>,
 ) -> Result<()> {
-    let mut state = if preview {
-        State::default()
-    } else {
-        State::load()
-    };
     let accounts = if preview {
         vec!["demo".into(), "guest".into()]
     } else {
         users()
     };
-    let default_session = sessions
-        .iter()
-        .position(|s| s.id.eq_ignore_ascii_case(&settings.default_session));
     let preferred = |user: &str| {
         state
             .sessions
             .get(user)
             .and_then(|id| sessions.iter().position(|session| &session.id == id))
-            .or(default_session)
     };
     let mut form = Form {
         focus: if state.last_user.is_empty() {
@@ -521,6 +515,45 @@ mod tests {
         }
     }
 
+    fn demo_history() -> State {
+        State {
+            sessions: [("demo".into(), "hyprland".into())].into(),
+            ..State::default()
+        }
+    }
+
+    #[test]
+    fn initial_session_is_blank_without_a_matching_history_entry() {
+        let sessions = crate::sessions::load(true, None);
+        for (remembered, expected) in [
+            (None, None),
+            (Some("removed"), None),
+            (
+                Some("sway"),
+                sessions.iter().position(|session| session.id == "sway"),
+            ),
+        ] {
+            let mut state = State {
+                last_user: "demo".into(),
+                ..State::default()
+            };
+            if let Some(remembered) = remembered {
+                state.sessions.insert("demo".into(), remembered.into());
+            }
+            let result = login_with_keys(
+                state,
+                TestTransport::new(|_| panic!("should not send a request")),
+                &sessions,
+                true,
+                |form, _| {
+                    assert_eq!(form.session, expected);
+                    Err("test finished".into())
+                },
+            );
+            assert_eq!(result.unwrap_err().to_string(), "test finished");
+        }
+    }
+
     #[test]
     fn starts_a_literal_session_path_after_authentication_without_desktop_entries() -> Result<()> {
         let path = "/home/demo/my session";
@@ -533,7 +566,7 @@ mod tests {
         let requests = RefCell::new(Vec::new());
         let mut preview = Connection::Preview(std::time::Duration::ZERO);
         login_with_keys(
-            &Settings::default(),
+            State::default(),
             TestTransport::new(|message: Value| {
                 requests.borrow_mut().push(message.clone());
                 preview.send(message)
@@ -575,7 +608,7 @@ mod tests {
         let requests = RefCell::new(Vec::new());
         let mut preview = Connection::Preview(std::time::Duration::ZERO);
         login_with_keys(
-            &Settings::default(),
+            demo_history(),
             TestTransport::new(|message: Value| {
                 requests
                     .borrow_mut()
@@ -616,7 +649,7 @@ mod tests {
         .into_iter();
         let requests = Cell::new(0);
         login_with_keys(
-            &Settings::default(),
+            demo_history(),
             TestTransport::new(|message: Value| {
                 let count = requests.get();
                 requests.set(count + 1);
@@ -721,7 +754,7 @@ mod tests {
         transport.delay = 2;
         let mut step = 0;
         login_with_keys(
-            &Settings::default(),
+            demo_history(),
             transport,
             &crate::sessions::load(true, None),
             true,
@@ -780,7 +813,7 @@ mod tests {
             }
             let mut step = 0;
             let result = login_with_keys(
-                &Settings::default(),
+                demo_history(),
                 transport,
                 &crate::sessions::load(true, None),
                 true,
@@ -860,7 +893,7 @@ mod tests {
         .into_iter();
         let mut notices = Vec::new();
         login_with_keys(
-            &Settings::default(),
+            demo_history(),
             transport,
             &crate::sessions::load(true, None),
             true,

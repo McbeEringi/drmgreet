@@ -14,7 +14,6 @@ const CONFIG_PATH: &str = "/etc/drmgreet/config.kdl";
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Settings {
     pub(crate) display_padding: u16,
-    pub(crate) default_session: String,
     pub(crate) font: String,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
     pub(crate) panel: Vec<PanelSettings>,
@@ -25,7 +24,6 @@ impl Default for Settings {
     fn default() -> Self {
         let defaults = Self {
             display_padding: 16,
-            default_session: "hyprland".into(),
             font: "monospace".into(),
             session_dirs: None,
             panel: Vec::new(),
@@ -393,7 +391,10 @@ impl Settings {
             }
             match key {
                 "display-padding" => settings.display_padding = unsigned(node, argument(node)?)?,
-                "default-session" => settings.default_session = string(node, argument(node)?)?,
+                // Ignore the obsolete setting so older configuration files still load.
+                "default-session" => {
+                    argument(node)?;
+                }
                 "font" => settings.font = string(node, argument(node)?)?,
                 "session-dirs" => {
                     settings.session_dirs = Some(
@@ -498,6 +499,14 @@ mod tests {
         assert!(settings.session_dirs.is_none());
         assert_eq!(settings.panel.len(), 2);
         assert_eq!(settings.panel[1].position, "top left");
+        Ok(())
+    }
+
+    #[test]
+    fn obsolete_default_session_does_not_discard_other_settings() -> Result<()> {
+        assert!(!DEFAULT_CONFIG.contains("default-session"));
+        let settings = Settings::parse("default-session hyprland\nfont serif")?;
+        assert_eq!(settings.font, "serif");
         Ok(())
     }
 

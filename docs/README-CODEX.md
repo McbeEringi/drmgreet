@@ -24,7 +24,7 @@ Press a shortcut such as Ctrl+Alt+F2 to switch to an unused Linux virtual consol
 ./target/release/drmgreet --preview
 ```
 
-In the user field, use the left and right arrow keys to select `demo` or `guest`, then press Enter to move to the password field. Enter `demo` as the password and press Enter to log in. Enter a different password to test the retry behavior. Preview mode uses demo users and sessions. It skips the greetd connection, actual session startup, and login history reads and writes.
+Press Up to reach the empty session field, choose a demo session with Left or Right, and press Enter to advance to the user field. Select `demo` or `guest` with Left or Right, then press Enter to move to the password field. Enter `demo` as the password and press Enter to log in. Enter a different password to test the retry behavior. Preview mode uses demo users and sessions. It skips the greetd connection, actual session startup, and login history reads and writes.
 
 ## Test with QEMU on Wayland
 
@@ -157,7 +157,6 @@ user = "greeter"
 | --- | --- |
 | `display-padding` | Minimum inset between a panel and the edge of the display. Defaults to `16` px. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
-| `default-session` | `hyprland`. Use the `.desktop` filename without its extension. |
 | `session-dirs` | A list of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
 
 Use a `panel` block for each panel and list its entries inside in display order. Configure `session`, `user`, and `password` exactly once each across all panels. You can add multiple `text` entries.
@@ -230,7 +229,7 @@ drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader 
 
 The built-in GLES shader uses the first `/etc/drmgreet/image.*` match as the background and applies a centered cover crop. PNG, JPEG, and WebP are supported. If the match cannot be decoded or is absent, the shader receives a transparent 1×1 texture with `image_resolution = vec2(0.0)`. Custom shaders can declare `uniform sampler2D image` and `uniform vec2 image_resolution` to use the background. Texture coordinates start at the bottom left.
 
-drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user.
+drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user. The session field starts empty if there is no matching remembered session.
 
 You can also type an executable path such as `/usr/bin/start-hyprland` in the session field. Press Enter or Tab to accept it. After authentication, greetd runs the path as the authenticated user. The entire input is one executable name. A typed path applies to the current login.
 

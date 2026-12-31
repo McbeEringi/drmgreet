@@ -24,7 +24,7 @@ Ctrl+Alt+F キーで空いている Linux の仮想コンソールへ移動し�
 ./target/release/drmgreet --preview
 ```
 
-ユーザー欄で左右矢印を使って `demo` または `guest` を選び、Enter でパスワード欄に進みます。`demo` と入力して Enter を押すと成功します。別の入力で再試行を確認できます。プレビューはデモ用のユーザーとセッションを使い、greetd への接続、実際のセッション起動、ログイン履歴の読み書きを行いません。
+上矢印で空のセッション欄に移り、左右矢印でデモセッションを選びます。Enter でユーザー欄に進み、左右矢印で `demo` または `guest` を選んでから Enter でパスワード欄に進みます。`demo` と入力して Enter を押すと成功します。別の入力で再試行を確認できます。プレビューはデモ用のユーザーとセッションを使い、greetd への接続、実際のセッション起動、ログイン履歴の読み書きを行いません。
 
 ## Wayland 上で QEMU テスト
 
@@ -157,7 +157,6 @@ user = "greeter"
 | --- | --- |
 | `display-padding` | 画面端とパネルの間に確保する余白。既定は `16` px。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
-| `default-session` | `hyprland`。拡張子を除く `.desktop` ファイル名 |
 | `session-dirs` | Wayland の `.desktop` を探すディレクトリの文字列引数の一覧。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
 
 パネルごとに `panel` ブロックを書き、その中に表示順で要素を並べます。入力欄の `session`、`user`、`password` は構成全体に一つずつ必要です。`text` は複数配置できます。
@@ -230,7 +229,7 @@ drmgreet は `/etc/drmgreet/main.frag` を自動で読み込みます。GLSL ES 
 
 GLES の既定シェーダーは、`/etc/drmgreet/image.*` の最初の一件を背景として読み込み、中央基準の `cover` で拡大・切り抜きします。対応形式は PNG、JPEG、WebP です。該当ファイルがないかデコードできない場合は、透過の 1×1 テクスチャと `image_resolution = vec2(0.0)` を渡します。画像を使用するカスタムシェーダーでは `uniform sampler2D image` と `uniform vec2 image_resolution` を宣言できます。テクスチャの原点は左下です。
 
-`.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
+`.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。 対応するセッション履歴がなければ、セッション欄は空欄で始まります。
 
 セッション欄には `/usr/bin/start-hyprland` のような実行ファイルのパスを直接入力できます。Enter や Tab で確定すると、認証成功後に greetd が認証済みユーザーとして起動します。パス全体を一つの実行ファイル名として扱います。手入力したパスは今回のログインに使います。
 

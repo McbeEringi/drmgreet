@@ -2,7 +2,6 @@
 // Edit the settings you want to override. Uncomment optional settings to enable them.
 
 display-padding 16
-default-session hyprland
 font monospace
 
 // If unset, session-dirs is discovered automatically. The value below is an example.
