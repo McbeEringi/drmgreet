@@ -188,7 +188,7 @@ Use a `panel` block for each panel and list its entries inside in display order.
 
 Use `${battery}` or `${keybind}` to list an entire object as one `key : value` pair per line. Unavailable values and unassigned actions are omitted.
 
-The `battery` block selects the device and configures its display. Available status keys are `charging`, `discharging`, `full`, `not-charging`, and `unknown`. Omitted status labels are empty. The `glyph` list runs from lowest to highest charge.
+The `battery` block selects the device and configures its display. Available status keys are `charging`, `discharging`, `full`, `not-charging`, and `unknown`. Omitted status labels are empty. The `glyph` list runs from lowest to highest charge. Each positional argument is one stage, including a multi-character string. Use `glyph pattern="▁-█"` to expand a range with the same syntax as `password-mask`. Patterns preserve order and duplicates. Use either positional arguments or `pattern=` on a given `glyph` node.
 
 ```kdl
 battery {

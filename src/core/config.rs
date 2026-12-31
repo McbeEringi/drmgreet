@@ -364,9 +364,8 @@ impl AnimationSettings {
     }
 }
 
-fn password_mask(pattern: &str) -> Result<Vec<char>> {
+fn expand_glyph_pattern(pattern: &str, setting: &str) -> Result<Vec<char>> {
     let chars: Vec<_> = pattern.chars().collect();
-    let mut seen = HashSet::new();
     let mut candidates = Vec::new();
     let mut index = 0;
     while index < chars.len() {
@@ -380,22 +379,18 @@ fn password_mask(pattern: &str) -> Result<Vec<char>> {
                 index += 1;
                 first
             }
-            _ => return Err("password-mask: put a literal hyphen first or last".into()),
+            _ => return Err(format!("{setting}: put a literal hyphen first or last").into()),
         };
         if first > last {
-            return Err(format!("password-mask: descending range {first}-{last}").into());
+            return Err(format!("{setting}: descending range {first}-{last}").into());
         }
         for code in u32::from(first)..=u32::from(last) {
             let Some(ch) = char::from_u32(code).filter(|ch| {
                 !ch.is_whitespace() && UnicodeWidthChar::width(*ch).is_some_and(|width| width > 0)
             }) else {
-                return Err(
-                    format!("password-mask: invalid display character U+{code:04X}").into(),
-                );
+                return Err(format!("{setting}: invalid display character U+{code:04X}").into());
             };
-            if seen.insert(ch) {
-                candidates.push(ch);
-            }
+            candidates.push(ch);
         }
     }
     Ok(candidates)
@@ -457,10 +452,25 @@ fn parse_battery(node: &KdlNode) -> Result<BatterySettings> {
                     settings.status[status as usize] = string(child, value)?;
                 }
             }
-            "glyph" => {
-                settings.glyph = args(child)?
-                    .map(|value| string(child, value))
-                    .collect::<Result<_>>()?;
+            "glyph" if child.children().is_none() => {
+                settings.glyph = match child.entries() {
+                    [entry] if entry.name().is_some_and(|name| name.value() == "pattern") => {
+                        let pattern = string(child, entry.value())?;
+                        expand_glyph_pattern(&pattern, "battery glyph pattern")?
+                            .into_iter()
+                            .map(|ch| ch.to_string())
+                            .collect()
+                    }
+                    entries if entries.iter().any(|entry| entry.name().is_some()) => {
+                        return Err(invalid(
+                            child,
+                            "positional glyphs or a single pattern property",
+                        ));
+                    }
+                    _ => args(child)?
+                        .map(|value| string(child, value))
+                        .collect::<Result<_>>()?,
+                };
             }
             _ => return Err(format!("battery: invalid setting {key}").into()),
         }
@@ -507,7 +517,11 @@ impl Settings {
                 }
                 "font" => settings.font = string(node, argument(node)?)?,
                 "password-mask" => {
-                    settings.password_mask = password_mask(&string(node, argument(node)?)?)?;
+                    let pattern = string(node, argument(node)?)?;
+                    let mut candidates = expand_glyph_pattern(&pattern, "password-mask")?;
+                    let mut seen = HashSet::new();
+                    candidates.retain(|ch| seen.insert(*ch));
+                    settings.password_mask = candidates;
                 }
                 "battery" => settings.battery = parse_battery(node)?,
                 "keybinds" => parse_keybinds(node, &mut settings.keybinds)?,
@@ -582,6 +596,24 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn battery_glyph_patterns_preserve_order_and_repeated_stages() -> Result<()> {
+        let settings = Settings::parse(r#"battery { glyph pattern="○○▁-█"; }"#)?;
+        assert_eq!(
+            settings.battery.glyph,
+            ["○", "○", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+        );
+        assert_eq!(settings.battery.glyph(0), Some("○"));
+        assert_eq!(settings.battery.glyph(100), Some("█"));
+
+        let settings = Settings::parse(r#"battery { glyph "LOW" "FULL"; }"#)?;
+        assert_eq!(settings.battery.glyph, ["LOW", "FULL"]);
+        for node in [r#"glyph "LOW" pattern="a-z""#, r#"glyph pattern="z-a""#] {
+            assert!(Settings::parse(&format!("battery {{ {node}; }}")).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn battery_config_accepts_a_device_name_and_a_conditional_entry() -> Result<()> {
