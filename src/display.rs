@@ -31,6 +31,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const USB_PROBE_DELAY: Duration = Duration::from_millis(350);
+
 struct Card(File);
 
 impl AsFd for Card {
@@ -293,6 +295,7 @@ pub(crate) struct Display {
     active: bool,
     hotplug: Monitor,
     card_device: libc::dev_t,
+    usb_probe_at: Option<Instant>,
     needs_modeset: bool,
     // Restore the VT after releasing the DRM device.
     vt: Vt,
@@ -324,6 +327,7 @@ impl Display {
             active: true,
             hotplug,
             card_device,
+            usb_probe_at: None,
             needs_modeset: false,
             vt,
         };
@@ -381,14 +385,25 @@ impl Display {
             self.needs_modeset = !self.outputs.is_empty();
         }
         let changes = self.hotplug.changes(self.card_device)?;
-        if changes.outputs || acquired {
+        let now = Instant::now();
+        if changes.usb_added {
+            self.usb_probe_at = Some(now + USB_PROBE_DELAY);
             event_log::log(format_args!(
-                "DRM rescan decision: hotplug={}, VT acquired={acquired}, VT active={}",
+                "USB device added; scheduled a one-shot DRM probe"
+            ));
+        }
+        let usb_probe = self.active && self.usb_probe_at.is_some_and(|deadline| now >= deadline);
+        if usb_probe {
+            self.usb_probe_at = None;
+        }
+        if changes.outputs || acquired || usb_probe {
+            event_log::log(format_args!(
+                "DRM rescan decision: hotplug={}, USB probe={usb_probe}, VT acquired={acquired}, VT active={}",
                 changes.outputs, self.active
             ));
         }
-        if self.active && (acquired || changes.outputs) {
-            self.configure(Output::find(&self.card, changes.outputs)?)?;
+        if self.active && (acquired || changes.outputs || usb_probe) {
+            self.configure(Output::find(&self.card, changes.outputs || usb_probe)?)?;
             // A reconnected display can have the same connector and mode while
             // its previous link still needs to be brought back up.
             self.needs_modeset |= changes.outputs && !self.outputs.is_empty();

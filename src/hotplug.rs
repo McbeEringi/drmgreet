@@ -11,12 +11,14 @@ pub(crate) struct Monitor(OwnedFd);
 pub(crate) struct Changes {
     pub(crate) outputs: bool,
     pub(crate) power: bool,
+    pub(crate) usb_added: bool,
 }
 
 impl Changes {
     fn record(&mut self, message: &[u8], device: libc::dev_t) {
         self.outputs |= is_hotplug(message, device);
         self.power |= is_power_change(message);
+        self.usb_added |= is_usb_device_add(message);
     }
 }
 
@@ -134,6 +136,7 @@ impl Monitor {
 fn log_message(message: &[u8], port: u32, groups: u32, kernel: bool, device: libc::dev_t) {
     let fields: Vec<_> = message.split(|byte| *byte == 0).collect();
     if kernel
+        && !is_usb_device_add(message)
         && !fields
             .iter()
             .any(|field| matches!(*field, b"SUBSYSTEM=drm" | b"SUBSYSTEM=power_supply"))
@@ -145,6 +148,8 @@ fn log_message(message: &[u8], port: u32, groups: u32, kernel: bool, device: lib
         b"ACTION=",
         b"SUBSYSTEM=",
         b"DEVPATH=",
+        b"DEVTYPE=",
+        b"PRODUCT=",
         b"MAJOR=",
         b"MINOR=",
         b"HOTPLUG=",
@@ -162,10 +167,22 @@ fn log_message(message: &[u8], port: u32, groups: u32, kernel: bool, device: lib
     .collect::<Vec<_>>()
     .join(" ");
     event_log::log(format_args!(
-        "uevent port={port} groups={groups:#x} kernel={kernel} drm={} power={}: {details}",
+        "uevent port={port} groups={groups:#x} kernel={kernel} drm={} power={} usb_added={}: {details}",
         kernel && is_hotplug(message, device),
-        kernel && is_power_change(message)
+        kernel && is_power_change(message),
+        kernel && is_usb_device_add(message)
     ));
+}
+
+fn is_usb_device_add(message: &[u8]) -> bool {
+    let fields = || message.split(|&byte| byte == 0);
+    [
+        b"ACTION=add".as_slice(),
+        b"SUBSYSTEM=usb",
+        b"DEVTYPE=usb_device",
+    ]
+    .iter()
+    .all(|required| fields().any(|field| field == *required))
 }
 
 fn is_power_change(message: &[u8]) -> bool {
@@ -202,6 +219,19 @@ fn is_hotplug(message: &[u8], device: libc::dev_t) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_only_usb_device_additions_as_display_probe_hints() {
+        let mut changes = Changes::default();
+        let card = libc::makedev(226, 1);
+        changes.record(b"ACTION=add\0SUBSYSTEM=usb\0DEVTYPE=usb_interface\0", card);
+        changes.record(b"ACTION=remove\0SUBSYSTEM=usb\0DEVTYPE=usb_device\0", card);
+        assert!(!changes.usb_added);
+
+        changes.record(b"ACTION=add\0SUBSYSTEM=usb\0DEVTYPE=usb_device\0", card);
+        assert!(changes.usb_added);
+        assert!(!changes.outputs);
+    }
 
     #[test]
     fn accumulates_power_and_drm_changes_in_the_same_batch() {
