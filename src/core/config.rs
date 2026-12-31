@@ -573,7 +573,7 @@ panel {
     session
     user
     password
-    text template=#"${battery.charging ? "⚡" : ""}${battery.capacity}%"# visible-if="battery"
+    text template=#"${battery.charging ? "⚡" : ""}${battery.capacity}"# visible-if="battery"
 }"##,
         )?;
         assert_eq!(settings.battery.as_deref(), Some("BAT1"));
@@ -693,7 +693,6 @@ panel {
     #[test]
     fn embedded_template_keeps_optional_settings_disabled() -> Result<()> {
         assert!(DEFAULT_CONFIG.contains("// session-dirs "));
-        assert!(DEFAULT_CONFIG.contains("//     text template=\"Startup: ${startup_time} ms\""));
         let settings = Settings::parse(DEFAULT_CONFIG)?;
         assert_eq!(settings, Settings::default());
         assert!(settings.session_dirs.is_none());

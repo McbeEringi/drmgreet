@@ -188,10 +188,10 @@ F1 でシャットダウン、F2 で再起動を systemd に要求します。�
 
 `${battery}` や `${keybind}` と書くと、オブジェクト全体を1行ずつ `key : value` 形式で表示します。取得できない値や未割り当ての操作の行は省略します。
 
-`${battery.capacity}` は 0〜100 の数値、`${battery.charging}` は `true` または `false` を展開します。取得できない値は空文字になります。条件式の分岐先は引用符で囲んだ文字列です。条件の値が取得できないときは、条件式全体が空文字になります。
+テンプレートの値はマップ、文字列、0〜1 の正規化値の3種類です。正規化値は展開時に百分率になります。`${battery.capacity}` は `86%` のように展開し、`${battery.charging}` は充電中なら `100%`、それ以外は `0%` になります。取得できない値は空文字になります。充電状態の条件式では引用符で囲んだ文字列を選び、状態が不明なら式全体が空文字になります。
 
 ```kdl
-text template=#"${battery.charging ? "⚡ " : ""}${battery.capacity}%"# visible-if="battery"
+text template=#"${battery.charging ? "⚡ " : ""}${battery.capacity}"# visible-if="battery"
 ```
 
 `visible-if="battery"` を指定すると、残量を取得できない場合に項目全体をレイアウトから外します。初回と電源デバイスのイベント受信時に残量を取得します。

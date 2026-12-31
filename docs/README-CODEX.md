@@ -188,10 +188,10 @@ Use a `panel` block for each panel and list its entries inside in display order.
 
 Use `${battery}` or `${keybind}` to list an entire object as one `key : value` pair per line. Unavailable values and unassigned actions are omitted.
 
-Battery templates use `${battery.capacity}` for the number from 0 to 100 and `${battery.charging}` for `true` or `false`. An unknown value expands to an empty string. A conditional expression selects between two quoted strings. With an unknown condition it expands to an empty string.
+Template values are maps, strings, or normalized values from 0 to 1. Normalized values expand as percentages. For example, `${battery.capacity}` can display `86%`, and `${battery.charging}` expands to `100%` when charging and `0%` otherwise. Unavailable values expand to an empty string. A charging condition selects between two quoted strings and expands to an empty string if the state is unavailable.
 
 ```kdl
-text template=#"${battery.charging ? "⚡ " : ""}${battery.capacity}%"# visible-if="battery"
+text template=#"${battery.charging ? "⚡ " : ""}${battery.capacity}"# visible-if="battery"
 ```
 
 `visible-if="battery"` removes the text entry from the layout whenever capacity is unavailable. Battery readings are taken initially and updated on Linux power supply events.

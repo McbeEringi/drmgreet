@@ -180,9 +180,9 @@ mod tests {
             capacity: Some(0),
             charging: Some(false),
         };
-        assert_eq!(battery.render(&frame), "[capacity : 0\ncharging : false]");
+        assert_eq!(battery.render(&frame), "[capacity : 0%\ncharging : 0%]");
         frame.battery.charging = None;
-        assert_eq!(battery.render(&frame), "[capacity : 0]");
+        assert_eq!(battery.render(&frame), "[capacity : 0%]");
         let settings = Settings::parse(r#"keybinds { reboot "F4" "Ctrl+r"; focus-session; }"#)?;
         frame.keybinds = Some(&settings.keybinds);
         let keys = Template::parse("${keybind}")?.render(&frame);
@@ -198,26 +198,26 @@ mod tests {
         use crate::core::{battery::Reading, text_template::Template};
 
         let template = Template::parse(
-            r#"${battery.charging ? "charging: " : "off: "}${battery.capacity}% [${battery.charging}]"#,
+            r#"${battery.charging ? "charging: " : "off: "}${battery.capacity} [${battery.charging}]"#,
         )?;
         let settings = TextSettings::Template(template);
         let mut output = TextOutput::default();
         let mut frame = TextFrame::at(0, None);
         assert!(output.update(&settings, &frame));
-        assert_eq!(output.text, "% []");
+        assert_eq!(output.text, " []");
 
         frame.battery = Reading {
-            capacity: Some(0),
+            capacity: Some(29),
             charging: Some(true),
         };
         assert!(output.update(&settings, &frame));
-        assert_eq!(output.text, "charging: 0% [true]");
+        assert_eq!(output.text, "charging: 29% [100%]");
         frame.battery.charging = Some(false);
         assert!(output.update(&settings, &frame));
-        assert_eq!(output.text, "off: 0% [false]");
+        assert_eq!(output.text, "off: 29% [0%]");
         frame.battery.charging = None;
         assert!(output.update(&settings, &frame));
-        assert_eq!(output.text, "0% []");
+        assert_eq!(output.text, "29% []");
         assert!(!output.update(&settings, &frame));
 
         assert!(Template::parse(r#"${battery.charging ? "}" : ""}"#).is_ok());

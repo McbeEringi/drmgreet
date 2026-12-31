@@ -3,13 +3,7 @@ use super::{
     keybinds::{Action, Keybinds},
 };
 use crate::Result;
-use std::{
-    cell::OnceCell,
-    ffi::CString,
-    fmt::{Display, Write},
-    mem::MaybeUninit,
-    ptr,
-};
+use std::{borrow::Cow, cell::OnceCell, ffi::CString, fmt::Write, mem::MaybeUninit, ptr};
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
 enum Part {
@@ -132,74 +126,106 @@ impl Template {
     pub(crate) fn render(&self, frame: &TextFrame) -> String {
         let mut output = String::new();
         for part in &self.parts {
-            match part {
-                Part::Text(text) => output.push_str(text),
-                Part::StartupTime => output.push_str(frame.startup_time.unwrap_or_default()),
-                Part::Build => output.push_str(env!("DRMGREET_BUILD_TIME")),
-                Part::Log => output.push_str(frame.log),
-                Part::Keybind(action) => {
-                    if let Some(bindings) = frame.keybinds {
-                        let mut labels = bindings.labels(*action);
-                        if let Some(first) = labels.next() {
-                            output.push_str(first);
-                            for label in labels {
-                                output.push_str(" / ");
-                                output.push_str(label);
-                            }
-                        }
-                    }
-                }
-                Part::KeybindObject => {
-                    if let Some(bindings) = frame.keybinds {
-                        let start = output.len();
-                        for (name, action) in Action::NAMED {
-                            let keys: Vec<_> = bindings.labels(action).collect();
-                            if !keys.is_empty() {
-                                append_property(&mut output, start, name, keys.join(" / "));
-                            }
-                        }
-                    }
-                }
-                Part::BatteryObject => {
-                    let start = output.len();
-                    if let Some(capacity) = frame.battery.capacity {
-                        append_property(&mut output, start, "capacity", capacity);
-                    }
-                    if let Some(charging) = frame.battery.charging {
-                        append_property(&mut output, start, "charging", charging);
-                    }
-                }
-                Part::BatteryCapacity => {
-                    if let Some(capacity) = frame.battery.capacity {
-                        output.push_str(&capacity.to_string());
-                    }
-                }
-                Part::BatteryCharging(branches) => {
-                    if let Some(charging) = frame.battery.charging {
-                        let text = match branches {
-                            Some(branches) => &branches[usize::from(charging)],
-                            None if charging => "true",
-                            None => "false",
-                        };
-                        output.push_str(text);
-                    }
-                }
-                Part::Date(format) => {
-                    if let Some(date) = frame.local_time() {
-                        append_date(&mut output, date, format);
-                    }
-                }
+            if let Some(value) = part.value(frame) {
+                value.append(&mut output);
             }
         }
         output
     }
 }
 
-fn append_property(output: &mut String, start: usize, key: &str, value: impl Display) {
-    if output.len() != start {
-        output.push('\n');
+enum Value<'a> {
+    Map(Vec<(&'static str, Value<'a>)>),
+    String(Cow<'a, str>),
+    Normalized(f64),
+}
+
+impl Value<'_> {
+    fn append(&self, output: &mut String) {
+        match self {
+            Self::Map(entries) => {
+                for (index, (key, value)) in entries.iter().enumerate() {
+                    if index != 0 {
+                        output.push('\n');
+                    }
+                    output.push_str(key);
+                    output.push_str(" : ");
+                    value.append(output);
+                }
+            }
+            Self::String(text) => output.push_str(text),
+            Self::Normalized(value) => {
+                write!(output, "{:.0}%", value * 100.0).expect("writing to a String cannot fail");
+            }
+        }
     }
-    write!(output, "{key} : {value}").expect("writing to a String cannot fail");
+}
+
+impl Part {
+    fn value<'a>(&'a self, frame: &'a TextFrame<'_>) -> Option<Value<'a>> {
+        let text = match self {
+            Self::Text(text) => text.as_str(),
+            Self::StartupTime => frame.startup_time?,
+            Self::Build => env!("DRMGREET_BUILD_TIME"),
+            Self::Log => frame.log,
+            Self::Keybind(action) => return keybind_value(frame.keybinds?, *action),
+            Self::KeybindObject => {
+                let bindings = frame.keybinds?;
+                return Some(Value::Map(
+                    Action::NAMED
+                        .into_iter()
+                        .filter_map(|(name, action)| Some((name, keybind_value(bindings, action)?)))
+                        .collect(),
+                ));
+            }
+            Self::BatteryObject => {
+                return Some(Value::Map(
+                    [
+                        ("capacity", battery_capacity(frame.battery)),
+                        ("charging", battery_charging(frame.battery)),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, value)| Some((name, value?)))
+                    .collect(),
+                ));
+            }
+            Self::BatteryCapacity => {
+                return battery_capacity(frame.battery);
+            }
+            Self::BatteryCharging(Some(branches)) => {
+                &branches[usize::from(frame.battery.charging?)]
+            }
+            Self::BatteryCharging(None) => return battery_charging(frame.battery),
+            Self::Date(format) => {
+                let mut text = String::new();
+                append_date(&mut text, frame.local_time()?, format);
+                return Some(Value::String(Cow::Owned(text)));
+            }
+        };
+        Some(Value::String(Cow::Borrowed(text)))
+    }
+}
+
+fn battery_capacity(reading: Reading) -> Option<Value<'static>> {
+    Some(Value::Normalized(f64::from(reading.capacity?) / 100.0))
+}
+
+fn battery_charging(reading: Reading) -> Option<Value<'static>> {
+    Some(Value::Normalized(f64::from(u8::from(reading.charging?))))
+}
+
+fn keybind_value(bindings: &Keybinds, action: Action) -> Option<Value<'_>> {
+    let mut labels = bindings.labels(action);
+    let first = labels.next()?;
+    let Some(second) = labels.next() else {
+        return Some(Value::String(Cow::Borrowed(first)));
+    };
+    let mut text = [first, second].join(" / ");
+    for label in labels {
+        text.push_str(" / ");
+        text.push_str(label);
+    }
+    Some(Value::String(Cow::Owned(text)))
 }
 
 fn branch_string(source: &str) -> Result<(String, &str)> {
