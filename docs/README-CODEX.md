@@ -24,7 +24,7 @@ Press a shortcut such as Ctrl+Alt+F2 to switch to an unused Linux virtual consol
 ./target/release/drmgreet --preview
 ```
 
-Press Up to reach the empty session field, choose a demo session with Left or Right, and press Enter to advance to the user field. Select `demo` or `guest` with Left or Right, then press Enter to move to the password field. Enter `demo` as the password and press Enter to log in. Enter a different password to test the retry behavior. Preview mode uses demo users and sessions. It skips the greetd connection, actual session startup, and login history reads and writes.
+In the empty session field, choose a demo session with Left or Right and press Enter to advance to the user field. Select `demo` or `guest` with Left or Right, then press Enter to move to the password field. Enter `demo` as the password and press Enter to log in. Enter a different password to test the retry behavior. Preview mode uses demo users and sessions. It skips the greetd connection, actual session startup, and login history reads and writes.
 
 ## Test with QEMU on Wayland
 

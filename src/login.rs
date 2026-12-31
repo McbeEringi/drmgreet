@@ -203,20 +203,22 @@ fn login_with_keys(
         users()
     };
     let preferred = |user: &str| {
+        if user.is_empty() {
+            return None;
+        }
         state
             .sessions
             .get(user)
             .and_then(|id| sessions.iter().position(|session| &session.id == id))
     };
+    let session = preferred(&state.last_user);
     let mut form = Form {
-        focus: if state.last_user.is_empty() {
-            Field::User
-        } else if preferred(&state.last_user).is_none() {
-            Field::Session
-        } else {
+        focus: if session.is_some() {
             Field::Password
+        } else {
+            Field::Session
         },
-        session: preferred(&state.last_user),
+        session,
         session_command: None,
         session_edit: None,
         session_picked: false,
@@ -525,20 +527,22 @@ mod tests {
     #[test]
     fn initial_session_is_blank_without_a_matching_history_entry() {
         let sessions = crate::sessions::load(true, None);
-        for (remembered, expected) in [
-            (None, None),
-            (Some("removed"), None),
+        for (user, remembered, expected) in [
+            ("", None, None),
+            ("demo", None, None),
+            ("demo", Some("removed"), None),
             (
+                "demo",
                 Some("sway"),
                 sessions.iter().position(|session| session.id == "sway"),
             ),
         ] {
             let mut state = State {
-                last_user: "demo".into(),
+                last_user: user.into(),
                 ..State::default()
             };
             if let Some(remembered) = remembered {
-                state.sessions.insert("demo".into(), remembered.into());
+                state.sessions.insert(user.into(), remembered.into());
             }
             let result = login_with_keys(
                 state,
@@ -547,6 +551,14 @@ mod tests {
                 true,
                 |form, _| {
                     assert_eq!(form.session, expected);
+                    assert!(
+                        form.focus
+                            == if expected.is_some() {
+                                Field::Password
+                            } else {
+                                Field::Session
+                            }
+                    );
                     Err("test finished".into())
                 },
             );
@@ -557,9 +569,9 @@ mod tests {
     #[test]
     fn starts_a_literal_session_path_after_authentication_without_desktop_entries() -> Result<()> {
         let path = "/home/demo/my session";
-        let mut keys = [KeyCode::Up]
-            .into_iter()
-            .chain(path.chars().map(KeyCode::Char))
+        let mut keys = path
+            .chars()
+            .map(KeyCode::Char)
             .chain([KeyCode::Enter, KeyCode::Right, KeyCode::Enter])
             .chain("demo".chars().map(KeyCode::Char))
             .chain([KeyCode::Enter]);
@@ -592,6 +604,7 @@ mod tests {
     #[test]
     fn moving_focus_and_typing_do_not_start_authentication() -> Result<()> {
         let mut keys = [
+            KeyCode::Enter,
             KeyCode::Right,
             KeyCode::Down,
             KeyCode::Up,
@@ -639,6 +652,7 @@ mod tests {
     #[test]
     fn additional_pam_prompts_wait_for_another_enter() -> Result<()> {
         let mut keys = [
+            KeyCode::Enter,
             KeyCode::Right,
             KeyCode::Down,
             KeyCode::Char('x'),
@@ -759,7 +773,11 @@ mod tests {
             &crate::sessions::load(true, None),
             true,
             |form, _| {
-                let code = match step {
+                if step == 0 {
+                    step += 1;
+                    return Ok(Some(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+                }
+                let code = match step - 1 {
                     0 => KeyCode::Right,
                     1 => KeyCode::Down,
                     2 => KeyCode::Char('x'),
@@ -786,7 +804,7 @@ mod tests {
             },
         )?;
         assert_eq!(sent, 2);
-        assert_eq!(step, 7);
+        assert_eq!(step, 8);
         Ok(())
     }
     #[test]
@@ -818,7 +836,11 @@ mod tests {
                 &crate::sessions::load(true, None),
                 true,
                 |form, _| {
-                    let code = match step {
+                    if step == 0 {
+                        step += 1;
+                        return Ok(Some(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+                    }
+                    let code = match step - 1 {
                         0 => KeyCode::Right,
                         1 => KeyCode::Down,
                         2 => KeyCode::Char('x'),
@@ -884,6 +906,7 @@ mod tests {
             })
         });
         let mut keys = [
+            KeyCode::Enter,
             KeyCode::Right,
             KeyCode::Down,
             KeyCode::Char('x'),
