@@ -30,6 +30,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const OUTPUT_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
 struct Card(File);
 
 impl AsFd for Card {
@@ -49,12 +51,17 @@ struct Output {
 }
 
 impl Output {
-    fn find(card: &Card) -> io::Result<Vec<Self>> {
+    fn find(card: &Card, force_probe: bool) -> io::Result<Vec<Self>> {
         let resources = card.resource_handles()?;
         let mut connectors = Vec::new();
         let mut candidates = Vec::new();
         for &handle in resources.connectors() {
-            let info = card.get_connector(handle, false)?;
+            let info = match card.get_connector(handle, force_probe) {
+                Ok(info) => info,
+                // A dynamic connector can disappear after resource enumeration.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
             if info.state() != connector::State::Connected || info.modes().is_empty() {
                 continue;
             }
@@ -157,7 +164,7 @@ fn open_card() -> Result<(Card, Vec<Output>)> {
         let opened = (|| {
             let card = Card(File::options().read(true).write(true).open(&path)?);
             card.acquire_master_lock()?;
-            let outputs = Output::find(&card)?;
+            let outputs = Output::find(&card, false)?;
             if outputs.is_empty() {
                 return Err(io::Error::other(
                     "no connected DRM output with a usable display mode",
@@ -276,6 +283,7 @@ pub(crate) struct Display {
     hotplug: Monitor,
     card_device: libc::dev_t,
     needs_modeset: bool,
+    last_output_check: Instant,
     // Restore the VT after releasing the DRM device.
     vt: Vt,
 }
@@ -302,6 +310,7 @@ impl Display {
             hotplug,
             card_device,
             needs_modeset: false,
+            last_output_check: Instant::now(),
             vt,
         };
         display.configure(outputs)?;
@@ -358,8 +367,16 @@ impl Display {
             self.needs_modeset = !self.outputs.is_empty();
         }
         let changes = self.hotplug.changes(self.card_device)?;
-        if self.active && (acquired || changes.outputs) {
-            self.configure(Output::find(&self.card)?)?;
+        if self.active
+            && (acquired
+                || changes.outputs
+                || self.last_output_check.elapsed() >= OUTPUT_CHECK_INTERVAL)
+        {
+            self.configure(Output::find(&self.card, changes.outputs)?)?;
+            self.last_output_check = Instant::now();
+            // A reconnected display can have the same connector and mode while
+            // its previous link still needs to be brought back up.
+            self.needs_modeset |= changes.outputs && !self.outputs.is_empty();
         }
         Ok((self.active, changes.power))
     }

@@ -193,7 +193,7 @@ F1 でシャットダウン、F2 で再起動を systemd に要求します。�
 text template=#"${battery.charging ? "⚡ " : ""}${battery.capacity}%"# visible-if="battery"
 ```
 
-`visible-if="battery"` を指定すると、残量を取得できない場合に項目全体をレイアウトから外します。電源デバイスのイベントで取得し直し、イベントを取りこぼした場合に備えて30秒ごとにも確認します。
+`visible-if="battery"` を指定すると、残量を取得できない場合に項目全体をレイアウトから外します。電源デバイスのイベントで取得し直し、イベントを取りこぼした場合に備えて1秒ごとにも確認します。
 
 `position` は `center`、`left top`、`75% 25%`、`right 12px bottom 8px` などの指定を受け付けます。`width` は entry の最大幅、`padding` は entry 内の余白、`gap` は entry 同士の間隔、`radius` は entry の角丸半径、`margin` は entry の外側からパネル端までの余白です。いずれもピクセル単位です。画面が狭い場合はパネル幅を縮めます。 `width` を省略するか `width=#null` にすると、表示される entry のうち最も幅の広いものに合わせます。 `align` はパネル内の文字揃えを指定します。`left`、`center`（既定）、`right` が使えます。
 

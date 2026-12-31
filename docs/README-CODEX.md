@@ -193,7 +193,7 @@ Battery templates use `${battery.capacity}` for the number from 0 to 100 and `${
 text template=#"${battery.charging ? "⚡ " : ""}${battery.capacity}%"# visible-if="battery"
 ```
 
-`visible-if="battery"` removes the text entry from the layout whenever capacity is unavailable. Battery readings update on Linux power supply events and are refreshed every 30 seconds as a fallback.
+`visible-if="battery"` removes the text entry from the layout whenever capacity is unavailable. Battery readings update on Linux power supply events and are refreshed every second as a fallback.
 
 `position` accepts CSS-style values such as `center`, `left top`, `75% 25%`, or `right 12px bottom 8px`. Use `width` for the maximum entry width, `padding` for the space inside entries, `gap` for the space between entries, `radius` for entry corner radius, and `margin` for the space from the entries to the panel edge. Sizes are in pixels. Panels shrink on narrow outputs. Omit `width` or set `width=#null` to size the panel to its widest visible entry. Set `align` to `left`, `center` (the default), or `right` to align text inside the panel.
 
