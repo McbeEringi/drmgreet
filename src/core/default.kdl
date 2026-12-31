@@ -33,7 +33,11 @@ keybinds {
     quit "Ctrl+c"
     shutdown "F1"
     reboot "F2"
+    capture "Print"
 }
+
+// Path {} is replaced with the Unix timestamp in milliseconds.
+capture path="/tmp/drmgreet-{}.png" notice="{} captured!"
 
 display-padding 16
 

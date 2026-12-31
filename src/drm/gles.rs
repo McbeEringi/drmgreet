@@ -185,9 +185,34 @@ impl Renderer {
         focus_rect: [f32; 4],
         focus_radius: f32,
         time: f32,
-    ) -> io::Result<BufferObject<()>> {
+        capture: Option<(u16, u16)>,
+    ) -> io::Result<(BufferObject<()>, Option<super::capture::Capture>)> {
         self.painter
             .finish(self.current, focus_rect, focus_radius, time);
+        let captured = capture.map(|(width, height)| {
+            let width_px = usize::from(width);
+            let height_px = usize::from(height);
+            let mut rgba = vec![0; width_px * height_px * 4];
+            // The compositor has just drawn into the default framebuffer.
+            unsafe {
+                self.painter.gl.read_pixels(
+                    0,
+                    0,
+                    i32::from(width),
+                    i32::from(height),
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut rgba)),
+                );
+            }
+            let rgb = rgba
+                .chunks_exact(width_px * 4)
+                .rev()
+                .flat_map(|row| row.chunks_exact(4))
+                .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+                .collect();
+            super::capture::Capture { width, height, rgb }
+        });
         egl::API
             .swap_buffers(self.egl.display, self.egl.windows[self.current])
             .map_err(io::Error::other)?;
@@ -195,7 +220,9 @@ impl Renderer {
         // rendering and any work queued by swap before handing it to KMS.
         unsafe { self.painter.gl.finish() };
         // There is exactly one lock following each successful EGL swap.
-        unsafe { self.surfaces[self.current].lock_front_buffer() }.map_err(io::Error::other)
+        let buffer =
+            unsafe { self.surfaces[self.current].lock_front_buffer() }.map_err(io::Error::other)?;
+        Ok((buffer, captured))
     }
 }
 

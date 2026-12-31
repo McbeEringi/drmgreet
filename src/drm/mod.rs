@@ -1,3 +1,4 @@
+mod capture;
 mod font_match;
 #[cfg(feature = "gles")]
 mod gles;

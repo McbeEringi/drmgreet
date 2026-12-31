@@ -159,6 +159,7 @@ user = "greeter"
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
 | `battery` | Battery device and display settings. The device is detected automatically when omitted. |
 | `password-mask` | Mask for password and secret PAM input. Defaults to `"*"`. Mix characters with inclusive Unicode ranges such as `"●○◐-◓"` or `"a-zA-Z0-9"`. Put a literal hyphen first or last. One candidate is chosen per input character. With `""`, the placeholder disappears once you type and the input stays hidden. |
+| `capture` | PNG screenshot path and success notice. Bound to `Print` by default. |
 | `keybinds` | Override an action by listing its keys. See the built-in template for the full list. |
 | `session-dirs` | A list of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
 
@@ -177,6 +178,12 @@ keybinds {
 Use `Ctrl+`, `Alt+`, and `Shift+` for modifiers. Letter bindings require Ctrl or Alt. Conflicting keys are configuration errors, and `BackTab` is equivalent to `Shift+Tab`. Events reported by the terminal as key repeats cannot trigger `confirm`.
 
 F1 requests shutdown and F2 requests reboot through systemd. Power actions use the greeter account’s existing permissions. Failures appear in the notice area. Preview mode displays the request in the notice area.
+
+`Print` saves a PNG of the first active DRM output. In `path`, `{}` expands to the Unix timestamp in milliseconds. In `notice`, it expands to the saved path. Existing files are preserved. If the console does not deliver Print Screen as a key event, bind `capture` to a key such as `F12`.
+
+```kdl
+capture path="/tmp/drmgreet-{}.png" notice="{} captured!"
+```
 
 Use a `panel` block for each panel and list its entries inside in display order. Configure `session`, `user`, and `password` exactly once each across all panels. You can add multiple `text` entries.
 

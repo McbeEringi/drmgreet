@@ -1,6 +1,7 @@
 #[cfg(feature = "gles")]
 use super::gles::Renderer;
 use super::{
+    capture::Capture,
     hotplug::{Monitor, Probe},
     text::{Canvas, Fonts, Target},
     vt::Vt,
@@ -470,10 +471,12 @@ impl Display {
         focus: f32,
         _redraw_ui: bool,
         _time: f32,
+        capture: bool,
         mut layout: impl FnMut((u16, u16), &mut Fonts) -> Layout<'ui>,
         mut paint: impl FnMut(&mut Canvas, &Layout<'ui>, Shape),
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<Capture>> {
         let mut flips = Vec::new();
+        let mut captured = None;
         if self.needs_modeset {
             event_log::log(format_args!(
                 "applying DRM modeset for {} outputs",
@@ -486,7 +489,6 @@ impl Display {
             let focus_shape = layout.focus(focus);
             #[cfg(not(feature = "gles"))]
             let framebuffer = {
-                let _ = index;
                 let frame = &mut state.frames[1 - state.front];
                 let pitch = frame.buffer.pitch() as usize;
                 let mut mapping = self.card.map_dumb_buffer(&mut frame.buffer)?;
@@ -504,6 +506,9 @@ impl Display {
                     &layout,
                     focus_shape,
                 );
+                if capture && index == 0 {
+                    captured = Some(Capture::from_xrgb(width, height, pitch, mapping.as_mut()));
+                }
                 frame.framebuffer
             };
             #[cfg(feature = "gles")]
@@ -526,10 +531,16 @@ impl Display {
                         focus_shape,
                     );
                 }
-                let frame = register_scanout(
-                    &self.card,
-                    renderer.swap(focus_shape.rect, focus_shape.radius, _time)?,
+                let (buffer, image) = renderer.swap(
+                    focus_shape.rect,
+                    focus_shape.radius,
+                    _time,
+                    (capture && index == 0).then_some((width, height)),
                 )?;
+                if image.is_some() {
+                    captured = image;
+                }
+                let frame = register_scanout(&self.card, buffer)?;
                 let id = frame.id;
                 state.pending = Some(frame);
                 id
@@ -550,7 +561,7 @@ impl Display {
             }
         }
         self.needs_modeset = false;
-        Ok(())
+        Ok(captured)
     }
 
     fn wait_for_flips(&self, pending: &mut Vec<crtc::Handle>) -> io::Result<()> {

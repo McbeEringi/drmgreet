@@ -16,11 +16,12 @@ pub(crate) enum Action {
     Quit,
     Shutdown,
     Reboot,
+    Capture,
     Insert(char),
 }
 
 impl Action {
-    pub(crate) const NAMED: [(&'static str, Self); 13] = [
+    pub(crate) const NAMED: [(&'static str, Self); 14] = [
         ("focus-next", Self::FocusNext),
         ("focus-prev", Self::FocusPrev),
         ("focus-session", Self::FocusSession),
@@ -34,6 +35,7 @@ impl Action {
         ("quit", Self::Quit),
         ("shutdown", Self::Shutdown),
         ("reboot", Self::Reboot),
+        ("capture", Self::Capture),
     ];
 
     pub(crate) fn named(name: &str) -> Option<Self> {
@@ -88,6 +90,7 @@ impl Key {
                 "backspace" => KeyCode::Backspace,
                 "delete" => KeyCode::Delete,
                 "insert" => KeyCode::Insert,
+                "print" => KeyCode::PrintScreen,
                 "home" => KeyCode::Home,
                 "end" => KeyCode::End,
                 "pageup" => KeyCode::PageUp,
@@ -148,8 +151,10 @@ impl Keybinds {
         }
         let key = Key::new(event.code, event.modifiers);
         if let Some(&(_, action, _)) = self.0.iter().find(|(bound, _, _)| *bound == key) {
-            return (!matches!(action, Action::Confirm | Action::Shutdown | Action::Reboot)
-                || event.kind != KeyEventKind::Repeat)
+            return (!matches!(
+                action,
+                Action::Confirm | Action::Shutdown | Action::Reboot | Action::Capture
+            ) || event.kind != KeyEventKind::Repeat)
                 .then_some(action);
         }
         if let KeyCode::Char(ch) = event.code {

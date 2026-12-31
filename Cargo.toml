@@ -17,6 +17,7 @@ ab_glyph = "0.2"
 libc = "0.2"
 fontconfig = "0.11"
 yeslogic-fontconfig-sys = "6"
+png = "0.18"
 gbm = { version = "0.15", default-features = false, features = ["drm-support"], optional = true }
 glow = { version = "0.17", optional = true }
 khronos-egl = { version = "6", features = ["static"], optional = true }

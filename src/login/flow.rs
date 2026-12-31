@@ -192,7 +192,7 @@ pub(crate) fn login(
     sessions: &[Session],
     preview: bool,
     settings: &Settings,
-    read_key: impl FnMut(&Form, bool) -> Result<Option<KeyEvent>>,
+    read_key: impl FnMut(&mut Form, bool) -> Result<Option<KeyEvent>>,
 ) -> Result<()> {
     let transport = BackgroundTransport {
         connection,
@@ -212,7 +212,7 @@ fn login_with_keys(
     sessions: &[Session],
     preview: bool,
     settings: &Settings,
-    mut read_key: impl FnMut(&Form, bool) -> Result<Option<KeyEvent>>,
+    mut read_key: impl FnMut(&mut Form, bool) -> Result<Option<KeyEvent>>,
 ) -> Result<()> {
     let accounts = if preview {
         vec!["demo".into(), "guest".into()]
@@ -333,7 +333,7 @@ fn login_with_keys(
             }
         }
 
-        let key = match read_key(&form, redraw_ui) {
+        let key = match read_key(&mut form, redraw_ui) {
             Ok(Some(key)) => key,
             Ok(None) => {
                 redraw_ui = false;

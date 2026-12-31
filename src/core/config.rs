@@ -23,6 +23,7 @@ pub(crate) struct Settings {
     pub(crate) font: String,
     pub(crate) password_mask: Vec<char>,
     pub(crate) battery: BatterySettings,
+    pub(crate) capture: CaptureSettings,
     pub(crate) keybinds: Keybinds,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
     pub(crate) panel: Vec<PanelSettings>,
@@ -36,12 +37,49 @@ impl Default for Settings {
             font: "monospace".into(),
             password_mask: Vec::new(),
             battery: BatterySettings::default(),
+            capture: CaptureSettings::default(),
             keybinds: Keybinds::default(),
             session_dirs: None,
             panel: Vec::new(),
             animation: AnimationSettings::default(),
         };
         Self::parse_over(DEFAULT_CONFIG, defaults).expect("valid built-in configuration")
+    }
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct CaptureSettings {
+    pub(crate) path: String,
+    pub(crate) notice: String,
+}
+
+impl Default for CaptureSettings {
+    fn default() -> Self {
+        Self {
+            path: "/tmp/drmgreet-{}.png".into(),
+            notice: "{} captured!".into(),
+        }
+    }
+}
+
+impl CaptureSettings {
+    fn parse(node: &KdlNode, mut settings: Self) -> Result<Self> {
+        if node.children().is_some() {
+            return Err(invalid(node, "capture without child nodes"));
+        }
+        for (name, value) in properties(node, node.entries())? {
+            match name {
+                "path" => {
+                    settings.path = string(node, value)?;
+                    if settings.path.is_empty() {
+                        return Err(invalid(node, "a nonempty capture path"));
+                    }
+                }
+                "notice" => settings.notice = string(node, value)?,
+                _ => return Err(format!("capture: unknown property {name}").into()),
+            }
+        }
+        Ok(settings)
     }
 }
 
@@ -524,6 +562,7 @@ impl Settings {
                     settings.password_mask = candidates;
                 }
                 "battery" => settings.battery = parse_battery(node)?,
+                "capture" => settings.capture = CaptureSettings::parse(node, settings.capture)?,
                 "keybinds" => parse_keybinds(node, &mut settings.keybinds)?,
                 "session-dirs" => {
                     settings.session_dirs = Some(
@@ -596,6 +635,23 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_config_uses_print_and_allows_overrides() -> Result<()> {
+        use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+        let settings = Settings::parse(r#"capture path="/tmp/demo-{}.png""#)?;
+        assert_eq!(settings.capture.path, "/tmp/demo-{}.png");
+        assert_eq!(settings.capture.notice, "{} captured!");
+        let key = KeyEvent::new(KeyCode::PrintScreen, KeyModifiers::NONE);
+        assert_eq!(settings.keybinds.action(key), Some(Action::Capture));
+        let repeat = KeyEvent::new_with_kind(
+            KeyCode::PrintScreen,
+            KeyModifiers::NONE,
+            KeyEventKind::Repeat,
+        );
+        assert_eq!(settings.keybinds.action(repeat), None);
+        Ok(())
+    }
 
     #[test]
     fn battery_glyph_patterns_preserve_order_and_repeated_stages() -> Result<()> {

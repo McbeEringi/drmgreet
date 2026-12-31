@@ -177,6 +177,7 @@ dependencies = [
  "kdl",
  "khronos-egl",
  "libc",
+ "png",
  "rustix",
  "serde",
  "serde_json",

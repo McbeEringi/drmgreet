@@ -4,6 +4,7 @@ use crate::core::{
     config::{AnimationSettings, Entry, Settings},
     event_log,
     form::{Field, Form, Prompt, SelectionSlide},
+    keybinds::Action,
     layout::{tag, Content, Layout, Shape, CELL_HEIGHT, CELL_WIDTH},
     sessions::Session,
     text_output::TextOutput,
@@ -422,16 +423,18 @@ impl<'a> Screen<'a> {
         focus: f32,
         redraw_ui: bool,
         now: Instant,
-    ) -> Result<()> {
+        capture: bool,
+    ) -> Result<Option<super::capture::Capture>> {
         let settings = self.settings;
         let text = &self.text;
         let time = now.duration_since(self.started).as_secs_f32();
         let notice: Vec<_> = self.notice.visible(now).collect();
         let rows = field_rows(form, sessions);
-        self.display.draw(
+        let captured = self.display.draw(
             focus,
             redraw_ui,
             time,
+            capture,
             |size, fonts| {
                 Layout::new(
                     size,
@@ -454,7 +457,7 @@ impl<'a> Screen<'a> {
         if self.startup_time.is_none() && self.display.has_outputs() {
             self.startup_time = Some(self.started.elapsed().as_millis().to_string());
         }
-        Ok(())
+        Ok(captured)
     }
 
     fn animating_fields(&self) -> bool {
@@ -467,7 +470,7 @@ impl<'a> Screen<'a> {
 
     pub(crate) fn key(
         &mut self,
-        form: &Form,
+        form: &mut Form,
         sessions: &[Session],
         mut redraw: bool,
     ) -> Result<Option<KeyEvent>> {
@@ -560,7 +563,7 @@ impl<'a> Screen<'a> {
             let shader_animated = self.display.uses_shader_time();
             let measuring_startup = self.startup_time.is_none();
             if redraw_ui || moving || shader_animated {
-                self.draw(form, sessions, focus, redraw_ui, frame_start)?;
+                self.draw(form, sessions, focus, redraw_ui, frame_start, false)?;
                 redraw = false;
             }
             let timeout = if measuring_startup && self.startup_time.is_some() {
@@ -578,6 +581,23 @@ impl<'a> Screen<'a> {
             };
             if event::poll(timeout)? {
                 match event::read()? {
+                    Event::Key(key)
+                        if self.settings.keybinds.action(key) == Some(Action::Capture) =>
+                    {
+                        let result = self
+                            .draw(form, sessions, focus, true, Instant::now(), true)?
+                            .ok_or_else(|| io::Error::other("no active display"))
+                            .and_then(|image| image.save(&self.settings.capture.path));
+                        let notice = match result {
+                            Ok(path) => self.settings.capture.notice.replace("{}", &path),
+                            Err(error) => format!("Capture failed: {error}"),
+                        };
+                        if !notice.is_empty() {
+                            form.new_notice_batch = true;
+                            form.add_notice(&notice);
+                            redraw = true;
+                        }
+                    }
                     Event::Key(key) if key.kind != KeyEventKind::Release => return Ok(Some(key)),
                     Event::Resize(..) => redraw = true,
                     _ => {}
