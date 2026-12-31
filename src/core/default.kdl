@@ -54,10 +54,10 @@ panel position="bottom left" align=left padding=4 gap=4 radius=6 margin=8 {
     """
 }
 
-// Uncomment the whole panel to display the startup time in the bottom-left corner.
-// panel position="bottom right" align=center padding=4 gap=4 radius=6 margin=8 {
-//     text template="Startup: ${startup_time} ms"
-// }
+panel position="bottom right" align=center padding=4 gap=4 radius=6 margin=8 {
+    // text template="Startup: ${startup_time} ms"
+    text template="build: ${build}"
+}
 
 animation {
     focus-ms 140
