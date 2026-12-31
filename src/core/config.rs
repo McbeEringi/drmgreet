@@ -1,8 +1,8 @@
-use crate::{
+use super::{
     keybinds::{Action, Key, Keybinds},
     text_template::Template,
-    Result,
 };
+use crate::Result;
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 use std::{
     collections::HashSet,
@@ -12,20 +12,20 @@ use std::{
 };
 use unicode_width::UnicodeWidthChar;
 
-pub const DEFAULT_CONFIG: &str = include_str!("default.kdl");
+pub(crate) const DEFAULT_CONFIG: &str = include_str!("default.kdl");
 
 const CONFIG_PATH: &str = "/etc/drmgreet/config.kdl";
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub struct Settings {
-    pub display_padding: u16,
-    pub font: String,
-    pub password_mask: Vec<char>,
-    pub battery: Option<String>,
-    pub keybinds: Keybinds,
-    pub session_dirs: Option<Vec<PathBuf>>,
-    pub panel: Vec<PanelSettings>,
-    pub animation: AnimationSettings,
+pub(crate) struct Settings {
+    pub(crate) display_padding: u16,
+    pub(crate) font: String,
+    pub(crate) password_mask: Vec<char>,
+    pub(crate) battery: Option<String>,
+    pub(crate) keybinds: Keybinds,
+    pub(crate) session_dirs: Option<Vec<PathBuf>>,
+    pub(crate) panel: Vec<PanelSettings>,
+    pub(crate) animation: AnimationSettings,
 }
 
 impl Default for Settings {
@@ -46,14 +46,14 @@ impl Default for Settings {
 
 #[derive(Clone, Copy)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub enum Align {
+pub(crate) enum Align {
     Left,
     Center,
     Right,
 }
 
 impl Align {
-    pub fn offset(self, free: i32) -> i32 {
+    pub(crate) fn offset(self, free: i32) -> i32 {
         match self {
             Self::Left => 0,
             Self::Center => free / 2,
@@ -63,15 +63,15 @@ impl Align {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub struct PanelSettings {
+pub(crate) struct PanelSettings {
     pub(crate) position: String,
-    pub align: Align,
+    pub(crate) align: Align,
     pub(crate) width: Option<NonZeroU16>,
-    pub padding: u16,
+    pub(crate) padding: u16,
     pub(crate) gap: u16,
     pub(crate) radius: u16,
     pub(crate) margin: u16,
-    pub entry: Vec<Entry>,
+    pub(crate) entry: Vec<Entry>,
 }
 
 impl Default for PanelSettings {
@@ -90,7 +90,7 @@ impl Default for PanelSettings {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub enum Entry {
+pub(crate) enum Entry {
     Text(TextSettings, bool, bool),
     Session,
     User,
@@ -103,8 +103,8 @@ pub enum Entry {
 }
 
 impl Entry {
-    pub(crate) fn field(&self) -> Option<crate::form::Field> {
-        use crate::form::Field;
+    pub(crate) fn field(&self) -> Option<crate::core::form::Field> {
+        use crate::core::form::Field;
         match self {
             Self::Text(..) | Self::Notice { .. } | Self::Separator(_) => None,
             Self::Session => Some(Field::Session),
@@ -115,7 +115,7 @@ impl Entry {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub enum TextSettings {
+pub(crate) enum TextSettings {
     Literal(String),
     Template(Template),
     Command { cmd: String, update: u32 },
@@ -184,12 +184,12 @@ impl TextSettings {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub struct AnimationSettings {
-    pub focus_ms: u32,
-    pub alignment_ms: u32,
-    pub selection_ms: u32,
-    pub placeholder_fade_ms: u32,
-    pub notice_fade_ms: u32,
+pub(crate) struct AnimationSettings {
+    pub(crate) focus_ms: u32,
+    pub(crate) alignment_ms: u32,
+    pub(crate) selection_ms: u32,
+    pub(crate) placeholder_fade_ms: u32,
+    pub(crate) notice_fade_ms: u32,
 }
 
 impl Default for AnimationSettings {
@@ -440,7 +440,7 @@ fn parse_keybinds(node: &KdlNode, bindings: &mut Keybinds) -> Result<()> {
 }
 
 impl Settings {
-    pub fn parse(contents: &str) -> Result<Self> {
+    pub(crate) fn parse(contents: &str) -> Result<Self> {
         Self::parse_over(contents, Self::default())
     }
 
@@ -515,7 +515,7 @@ impl Settings {
         }
         let mut fields = [0; 3];
         for (index, panel) in settings.panel.iter().enumerate() {
-            if crate::layout::Position::parse(&panel.position).is_none() {
+            if crate::core::layout::Position::parse(&panel.position).is_none() {
                 return Err(format!(
                     "panel {} has an invalid position: {}",
                     index + 1,
@@ -538,11 +538,11 @@ impl Settings {
         Ok(settings)
     }
 
-    pub fn load() -> Self {
+    pub(crate) fn load() -> Self {
         Self::load_from(Path::new(CONFIG_PATH))
     }
 
-    pub fn load_from(path: &Path) -> Self {
+    pub(crate) fn load_from(path: &Path) -> Self {
         let result = match fs::read_to_string(path) {
             Ok(contents) => Self::parse(&contents),
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::default(),
@@ -551,7 +551,7 @@ impl Settings {
         match result {
             Ok(settings) => settings,
             Err(error) => {
-                crate::ui_log::report(format!(
+                crate::core::ui_log::report(format!(
                     "drmgreet: config {}: {error}; using the built-in configuration",
                     path.display()
                 ));
@@ -675,7 +675,7 @@ panel {
         fs::create_dir(&directory)?;
         let path = directory.join("config.kdl");
         assert_eq!(Settings::load_from(&path), Settings::default());
-        assert!(crate::ui_log::take().is_empty());
+        assert!(crate::core::ui_log::take().is_empty());
 
         fs::write(&path, "font \"custom\"\nunknown-setting 1\n")?;
         let settings = Settings::load_from(&path);
@@ -683,7 +683,7 @@ panel {
         fs::remove_dir(&directory)?;
 
         assert_eq!(settings, Settings::default());
-        let log = crate::ui_log::take();
+        let log = crate::core::ui_log::take();
         assert!(log.contains(path.to_str().unwrap()));
         assert!(log.contains("unknown setting unknown-setting"));
         assert!(log.contains("using the built-in configuration"));

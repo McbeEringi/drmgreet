@@ -167,51 +167,22 @@ dependencies = [
 name = "drmgreet"
 version = "0.1.0"
 dependencies = [
- "drmgreet-core",
- "drmgreet-drm",
- "drmgreet-login",
-]
-
-[[package]]
-name = "drmgreet-core"
-version = "0.1.0"
-dependencies = [
- "crossterm",
- "kdl",
- "libc",
- "serde_json",
- "unicode-width 0.2.3",
-]
-
-[[package]]
-name = "drmgreet-drm"
-version = "0.1.0"
-dependencies = [
  "ab_glyph",
  "crossterm",
  "drm",
- "drmgreet-core",
  "fontconfig",
  "gbm",
  "glow",
  "image",
+ "kdl",
  "khronos-egl",
  "libc",
  "rustix",
+ "serde",
+ "serde_json",
  "signal-hook",
  "unicode-width 0.2.3",
  "yeslogic-fontconfig-sys",
-]
-
-[[package]]
-name = "drmgreet-login"
-version = "0.1.0"
-dependencies = [
- "crossterm",
- "drmgreet-core",
- "libc",
- "serde",
- "serde_json",
 ]
 
 [[package]]

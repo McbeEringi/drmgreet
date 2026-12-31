@@ -1,4 +1,4 @@
-use drmgreet_core::event_log;
+use crate::core::event_log;
 use std::{
     io,
     mem::{size_of, zeroed},

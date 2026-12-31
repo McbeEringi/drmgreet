@@ -1,11 +1,11 @@
-use crate::{
+use super::{
     config::{Align, Entry, PanelSettings, Settings},
     form::Field,
 };
 
-pub const CELL_HEIGHT: usize = 24;
-pub const CELL_WIDTH: usize = 11;
-pub const fn tag(panel: u8, entry: u8) -> u8 {
+pub(crate) const CELL_HEIGHT: usize = 24;
+pub(crate) const CELL_WIDTH: usize = 11;
+pub(crate) const fn tag(panel: u8, entry: u8) -> u8 {
     (panel << 4) | entry
 }
 
@@ -123,26 +123,26 @@ impl Position {
 }
 
 #[derive(Clone, Copy)]
-pub struct Shape {
-    pub rect: [f32; 4],
-    pub radius: f32,
+pub(crate) struct Shape {
+    pub(crate) rect: [f32; 4],
+    pub(crate) radius: f32,
 }
 
-pub enum Content<'a> {
+pub(crate) enum Content<'a> {
     Text(&'a str, bool),
     Notice(Notice<'a>),
     Field(Field),
     Separator(u16),
 }
 
-pub struct Notice<'a> {
+pub(crate) struct Notice<'a> {
     layers: &'a [(Option<&'a str>, u8)],
     placeholder: &'a str,
     verifying: Option<&'a str>,
 }
 
 impl<'a> Notice<'a> {
-    pub fn layers(&self) -> impl Iterator<Item = (&'a str, u8)> + '_ {
+    pub(crate) fn layers(&self) -> impl Iterator<Item = (&'a str, u8)> + '_ {
         self.layers.iter().map(|&(text, opacity)| {
             let text = match text {
                 None => self.verifying.unwrap_or(self.placeholder),
@@ -154,27 +154,27 @@ impl<'a> Notice<'a> {
     }
 }
 
-pub struct PanelEntry<'a> {
-    pub tag: u8,
-    pub content: Content<'a>,
-    pub shape: Shape,
-    pub text_lines: Vec<&'a str>,
+pub(crate) struct PanelEntry<'a> {
+    pub(crate) tag: u8,
+    pub(crate) content: Content<'a>,
+    pub(crate) shape: Shape,
+    pub(crate) text_lines: Vec<&'a str>,
 }
 
-pub struct Panel<'a> {
-    pub tag: u8,
-    pub shape: Shape,
-    pub padding: i32,
-    pub align: Align,
-    pub entries: Vec<PanelEntry<'a>>,
+pub(crate) struct Panel<'a> {
+    pub(crate) tag: u8,
+    pub(crate) shape: Shape,
+    pub(crate) padding: i32,
+    pub(crate) align: Align,
+    pub(crate) entries: Vec<PanelEntry<'a>>,
 }
 
-pub struct Layout<'a> {
-    pub panels: Vec<Panel<'a>>,
+pub(crate) struct Layout<'a> {
+    pub(crate) panels: Vec<Panel<'a>>,
 }
 
 impl<'a> Layout<'a> {
-    pub fn new(
+    pub(crate) fn new(
         size: (u16, u16),
         settings: &'a Settings,
         text: impl Fn(u8) -> &'a str,
@@ -225,7 +225,7 @@ impl<'a> Layout<'a> {
         Self { panels }
     }
 
-    pub fn focus(&self, position: f32) -> Shape {
+    pub(crate) fn focus(&self, position: f32) -> Shape {
         let position = position.clamp(0.0, 2.0);
         let find = |row| {
             self.panels
@@ -467,7 +467,7 @@ fn wrap_line<'a>(
     Some(line[..split].trim_end())
 }
 
-pub fn rounded_rows(
+pub(crate) fn rounded_rows(
     rect: [f32; 4],
     radius: f32,
     width: u16,

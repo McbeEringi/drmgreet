@@ -1,4 +1,4 @@
-use crate::{
+use super::{
     config::TextSettings,
     text_template::{TemplateRevision, TextFrame},
 };
@@ -13,8 +13,8 @@ const OUTPUT_LIMIT: usize = 16 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
-pub struct TextOutput {
-    pub text: String,
+pub(crate) struct TextOutput {
+    pub(crate) text: String,
     last_run: Option<Instant>,
     template_revision: Option<TemplateRevision>,
     running: Option<Running>,
@@ -87,7 +87,7 @@ impl Running {
 }
 
 impl TextOutput {
-    pub fn update(&mut self, settings: &TextSettings, frame: &TextFrame) -> bool {
+    pub(crate) fn update(&mut self, settings: &TextSettings, frame: &TextFrame) -> bool {
         let next = match settings {
             TextSettings::Literal(text) => {
                 if self.text == *text {
@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn expands_template_objects_as_lines_of_available_properties() -> crate::Result<()> {
-        use crate::{battery::Reading, config::Settings, text_template::Template};
+        use crate::core::{battery::Reading, config::Settings, text_template::Template};
 
         let battery = Template::parse("[${battery}]")?;
         let mut frame = TextFrame::at(0, None);
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn battery_template_refreshes_without_a_clock_tick() -> crate::Result<()> {
-        use crate::{battery::Reading, text_template::Template};
+        use crate::core::{battery::Reading, text_template::Template};
 
         let template = Template::parse(
             r#"${battery.charging ? "charging: " : "off: "}${battery.capacity}% [${battery.charging}]"#,
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn keybind_template_shows_effective_keys_in_configuration_order() -> crate::Result<()> {
-        use crate::{config::Settings, text_template::Template};
+        use crate::core::{config::Settings, text_template::Template};
 
         let text = TextSettings::Template(Template::parse(
             "${keybind.reboot} reboot [${keybind.focus-session}] ${keybind.confirm}",
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn templates_refresh_per_second_but_redraw_only_when_text_changes() -> crate::Result<()> {
-        use crate::text_template::Template;
+        use crate::core::text_template::Template;
 
         let date = TextSettings::Template(Template::parse("Today: ${date:%F}")?);
         let seconds = TextSettings::Template(Template::parse("${date:%s}")?);
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn log_template_changes_without_a_clock_tick() -> crate::Result<()> {
-        use crate::text_template::Template;
+        use crate::core::text_template::Template;
 
         let settings = TextSettings::Template(Template::parse("${log}")?);
         let mut log = TextOutput::default();

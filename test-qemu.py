@@ -251,7 +251,7 @@ def build_image(root, output, kernel_version, busybox, localtime, config, shader
     cargo_target = root / "target/cpu" if renderer == "cpu" else output / "cargo"
     features = ["--no-default-features"] if renderer == "cpu" else ["--features", "gles"]
     subprocess.run(
-        ["cargo", "build", "--locked", "--release", "-p", "drmgreet", *features, "--manifest-path",
+        ["cargo", "build", "--locked", "--release", *features, "--manifest-path",
          root / "Cargo.toml", "--target-dir", cargo_target],
         check=True,
     )

@@ -1,15 +1,16 @@
-use crate::{sessions::parse_command, Result};
+use super::sessions::parse_command;
+use crate::Result;
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Field {
+pub(crate) enum Field {
     Session,
     User,
     Password,
 }
 
 impl Field {
-    pub fn row(self) -> usize {
+    pub(crate) fn row(self) -> usize {
         match self {
             Self::Session => 0,
             Self::User => 1,
@@ -17,7 +18,7 @@ impl Field {
         }
     }
 
-    pub fn step(self, forward: bool) -> Self {
+    pub(crate) fn step(self, forward: bool) -> Self {
         match (self, forward) {
             (Self::Session, true) | (Self::Password, false) => Self::User,
             (Self::User, true) | (Self::Session, false) => Self::Password,
@@ -26,61 +27,61 @@ impl Field {
     }
 }
 
-pub fn prompt_parts(message: &str) -> (&str, &str) {
+pub(crate) fn prompt_parts(message: &str) -> (&str, &str) {
     let message = message.trim_end();
     message.rsplit_once('\n').unwrap_or(("", message))
 }
 
-pub enum Prompt {
+pub(crate) enum Prompt {
     Text { label: String, secret: bool },
     Notice,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
-pub struct SelectionSlide {
+pub(crate) struct SelectionSlide {
     revision: u64,
-    pub left: bool,
+    pub(crate) left: bool,
 }
 
 impl SelectionSlide {
-    pub fn advance(&mut self, left: bool) {
+    pub(crate) fn advance(&mut self, left: bool) {
         self.revision = self.revision.wrapping_add(1);
         self.left = left;
     }
 }
 
-pub struct Form {
-    pub focus: Field,
-    pub session: Option<usize>,
-    pub session_command: Option<Vec<String>>,
-    pub session_edit: Option<String>,
-    pub session_picked: bool,
-    pub session_slide: SelectionSlide,
-    pub user: String,
-    pub user_edit: Option<String>,
-    pub user_typed: bool,
-    pub user_slide: SelectionSlide,
-    pub answer: String,
-    pub masked_answer: String,
-    pub prompt: Option<Prompt>,
-    pub notice: String,
-    pub new_notice_batch: bool,
-    pub verifying: bool,
+pub(crate) struct Form {
+    pub(crate) focus: Field,
+    pub(crate) session: Option<usize>,
+    pub(crate) session_command: Option<Vec<String>>,
+    pub(crate) session_edit: Option<String>,
+    pub(crate) session_picked: bool,
+    pub(crate) session_slide: SelectionSlide,
+    pub(crate) user: String,
+    pub(crate) user_edit: Option<String>,
+    pub(crate) user_typed: bool,
+    pub(crate) user_slide: SelectionSlide,
+    pub(crate) answer: String,
+    pub(crate) masked_answer: String,
+    pub(crate) prompt: Option<Prompt>,
+    pub(crate) notice: String,
+    pub(crate) new_notice_batch: bool,
+    pub(crate) verifying: bool,
 }
 
 impl Form {
-    pub fn select_session(&mut self, session: Option<usize>, left: bool) {
+    pub(crate) fn select_session(&mut self, session: Option<usize>, left: bool) {
         if self.session_command.take().is_some() || self.session != session {
             self.session = session;
             self.session_slide.advance(left);
         }
     }
 
-    pub fn has_session(&self) -> bool {
+    pub(crate) fn has_session(&self) -> bool {
         self.session.is_some() || self.session_command.is_some()
     }
 
-    pub fn commit_session_edit(&mut self) -> bool {
+    pub(crate) fn commit_session_edit(&mut self) -> bool {
         if let Some(draft) = &self.session_edit {
             let Some(args) = parse_command(draft) else {
                 self.add_notice("Invalid session command. Check the executable and quoting.");
@@ -94,7 +95,7 @@ impl Form {
         true
     }
 
-    pub fn change_user(
+    pub(crate) fn change_user(
         &mut self,
         user: String,
         send: &mut impl FnMut(Value) -> Result<Value>,
@@ -109,7 +110,7 @@ impl Form {
         Ok(())
     }
 
-    pub fn cancel(&mut self, send: &mut impl FnMut(Value) -> Result<Value>) -> Result<()> {
+    pub(crate) fn cancel(&mut self, send: &mut impl FnMut(Value) -> Result<Value>) -> Result<()> {
         if self.prompt.take().is_some() {
             send(json!({"type":"cancel_session"}))?;
         }
@@ -117,17 +118,17 @@ impl Form {
         Ok(())
     }
 
-    pub fn clear_answer(&mut self) {
+    pub(crate) fn clear_answer(&mut self) {
         self.answer.clear();
         self.masked_answer.clear();
     }
 
-    pub fn pop_answer(&mut self) -> bool {
+    pub(crate) fn pop_answer(&mut self) -> bool {
         self.masked_answer.pop();
         self.answer.pop().is_some()
     }
 
-    pub fn push_answer(&mut self, ch: char, mask: &[char]) {
+    pub(crate) fn push_answer(&mut self, ch: char, mask: &[char]) {
         self.answer.push(ch);
         if !mask.is_empty() {
             let index = if mask.len() == 1 {
@@ -139,7 +140,7 @@ impl Form {
         }
     }
 
-    pub fn add_notice(&mut self, notice: &str) {
+    pub(crate) fn add_notice(&mut self, notice: &str) {
         if notice.is_empty() {
             return;
         }
@@ -155,7 +156,7 @@ impl Form {
         self.notice.push_str(notice);
     }
 
-    pub fn show_prompt(&mut self, reply: &Value) -> Result<()> {
+    pub(crate) fn show_prompt(&mut self, reply: &Value) -> Result<()> {
         let message = reply["auth_message"].as_str().unwrap_or("").trim_end();
         self.prompt = Some(match reply["auth_message_type"].as_str() {
             Some("info" | "error") => {

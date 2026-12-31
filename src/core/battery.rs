@@ -1,19 +1,19 @@
-use crate::event_log;
+use super::event_log;
 use std::{fs, path::Path};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Reading {
-    pub capacity: Option<u8>,
+pub(crate) struct Reading {
+    pub(crate) capacity: Option<u8>,
     pub(crate) charging: Option<bool>,
 }
 
 #[derive(Default)]
-pub struct Battery {
+pub(crate) struct Battery {
     reading: Option<Reading>,
 }
 
 impl Battery {
-    pub fn update(&mut self, name: Option<&str>, changed: bool) -> Reading {
+    pub(crate) fn update(&mut self, name: Option<&str>, changed: bool) -> Reading {
         if changed || self.reading.is_none() {
             let reading = read(Path::new("/sys/class/power_supply"), name);
             event_log::log(format_args!(

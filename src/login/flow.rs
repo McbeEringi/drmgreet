@@ -1,12 +1,13 @@
-use crate::{ipc::Connection, state::State};
-use crossterm::event::KeyEvent;
-use drmgreet_core::{
+use super::{ipc::Connection, state::State};
+use crate::core::{
     config::Settings,
     form::{prompt_parts, Field, Form, Prompt},
     keybinds::Action,
     sessions::{self, Session},
-    ui_log, Result,
+    ui_log,
 };
+use crate::Result;
+use crossterm::event::KeyEvent;
 use serde_json::{json, Value};
 use std::{
     ffi::CStr,
@@ -186,7 +187,7 @@ fn request_power_change(command: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn login(
+pub(crate) fn login(
     connection: Connection,
     sessions: &[Session],
     preview: bool,
@@ -504,8 +505,8 @@ fn login_with_keys(
 
 #[cfg(test)]
 mod tests {
+    use super::super::ipc::Connection;
     use super::*;
-    use crate::ipc::Connection;
     use crossterm::event::{KeyCode, KeyModifiers};
     use std::{
         cell::{Cell, RefCell},

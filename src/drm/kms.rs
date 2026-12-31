@@ -1,10 +1,16 @@
 #[cfg(feature = "gles")]
-use crate::gles::Renderer;
-use crate::{
+use super::gles::Renderer;
+use super::{
     hotplug::{Monitor, Probe},
     text::{Canvas, Fonts, Target},
     vt::Vt,
 };
+use crate::core::{
+    config::Settings,
+    event_log,
+    layout::{Layout, Shape},
+};
+use crate::Result;
 #[cfg(feature = "gles")]
 use drm::{buffer::PlanarBuffer, control::FbCmd2Flags};
 #[cfg(not(feature = "gles"))]
@@ -15,12 +21,6 @@ use drm::{
 use drm::{
     control::{connector, crtc, framebuffer, Device as ControlDevice, Event, Mode, PageFlipFlags},
     Device,
-};
-use drmgreet_core::{
-    config::Settings,
-    event_log,
-    layout::{Layout, Shape},
-    Result,
 };
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{

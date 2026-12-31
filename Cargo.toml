@@ -1,16 +1,27 @@
-[workspace]
-members = ["cargo/drmgreet", "cargo/drmgreet-core", "cargo/drmgreet-drm", "cargo/drmgreet-login"]
-resolver = "2"
-
-[workspace.package]
+[package]
+name = "drmgreet"
 version = "0.1.0"
 edition = "2021"
 
-[workspace.dependencies]
-drmgreet-core = { path = "cargo/drmgreet-core" }
-drmgreet-drm = { path = "cargo/drmgreet-drm", default-features = false }
-drmgreet-login = { path = "cargo/drmgreet-login" }
+[dependencies]
 # The default Mio input backend in Crossterm 0.28 can loop on a closed PTY.
 crossterm = { version = "0.28", features = ["use-dev-tty"] }
-libc = "0.2"
+rustix = { version = "0.38", features = ["event"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+kdl = "6"
+signal-hook = "0.3"
+unicode-width = "0.2"
+drm = "0.12"
+ab_glyph = "0.2"
+libc = "0.2"
+fontconfig = "0.11"
+yeslogic-fontconfig-sys = "6"
+gbm = { version = "0.15", default-features = false, features = ["drm-support"], optional = true }
+glow = { version = "0.17", optional = true }
+khronos-egl = { version = "6", features = ["static"], optional = true }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
+
+[features]
+default = ["gles"]
+gles = ["dep:gbm", "dep:glow", "dep:khronos-egl", "dep:image"]

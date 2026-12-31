@@ -1,9 +1,15 @@
-use drmgreet_core::{
+mod core;
+mod drm;
+mod login;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+use crate::core::{
     config::{Settings, DEFAULT_CONFIG},
-    event_log, sessions, Result,
+    event_log, sessions,
 };
-use drmgreet_drm::{Screen, DEFAULT_SHADER};
-use drmgreet_login::{login, Connection};
+use crate::drm::{Screen, DEFAULT_SHADER};
+use crate::login::{login, Connection};
 use std::{
     env,
     io::{self, Write},

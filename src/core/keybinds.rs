@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Action {
+pub(crate) enum Action {
     FocusNext,
     FocusPrev,
     FocusSession,
@@ -118,7 +118,7 @@ impl Key {
 
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub struct Keybinds(Vec<(Key, Action, String)>);
+pub(crate) struct Keybinds(Vec<(Key, Action, String)>);
 
 impl Keybinds {
     pub(crate) fn replace(
@@ -142,7 +142,7 @@ impl Keybinds {
             .filter_map(move |(_, bound, label)| (*bound == action).then_some(label.as_str()))
     }
 
-    pub fn action(&self, event: KeyEvent) -> Option<Action> {
+    pub(crate) fn action(&self, event: KeyEvent) -> Option<Action> {
         if event.kind == KeyEventKind::Release {
             return None;
         }

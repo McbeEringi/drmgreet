@@ -6,16 +6,16 @@ thread_local! {
     static MESSAGES: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-pub fn report(message: String) {
+pub(crate) fn report(message: String) {
     eprintln!("{message}");
     MESSAGES.with_borrow_mut(|messages| prepend(messages, &message));
 }
 
-pub fn take() -> String {
+pub(crate) fn take() -> String {
     MESSAGES.with_borrow_mut(std::mem::take)
 }
 
-pub fn prepend(log: &mut String, message: &str) {
+pub(crate) fn prepend(log: &mut String, message: &str) {
     if message.is_empty() {
         return;
     }

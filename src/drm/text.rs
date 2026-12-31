@@ -1,7 +1,7 @@
-use crate::font_match::{self, Face};
+use super::font_match::{self, Face};
+use crate::core::layout::CELL_WIDTH;
+use crate::Result;
 use ab_glyph::{point, Font, FontVec};
-use drmgreet_core::layout::CELL_WIDTH;
-use drmgreet_core::Result;
 use std::{collections::HashMap, fs, ops::Range};
 
 const FONT_SIZE: f32 = 18.0;
@@ -200,7 +200,7 @@ pub(crate) enum Target<'a> {
     #[cfg(any(not(feature = "gles"), test))]
     Pixels { pixels: &'a mut [u8], pitch: usize },
     #[cfg(feature = "gles")]
-    Gles(&'a mut crate::gles::Painter),
+    Gles(&'a mut super::gles::Painter),
 }
 
 pub(crate) struct Canvas<'a> {
@@ -211,7 +211,7 @@ pub(crate) struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
-    pub(crate) fn region(&mut self, shape: drmgreet_core::layout::Shape, tag: u8) {
+    pub(crate) fn region(&mut self, shape: crate::core::layout::Shape, tag: u8) {
         #[cfg(feature = "gles")]
         match &mut self.target {
             Target::Gles(painter) => {
@@ -225,10 +225,10 @@ impl Canvas<'_> {
         let _ = (shape, tag);
     }
 
-    pub(crate) fn separator(&mut self, shape: drmgreet_core::layout::Shape, tag: u8) {
+    pub(crate) fn separator(&mut self, shape: crate::core::layout::Shape, tag: u8) {
         #[cfg(feature = "gles")]
         self.region(
-            drmgreet_core::layout::Shape {
+            crate::core::layout::Shape {
                 radius: 0.0,
                 ..shape
             },
@@ -239,8 +239,8 @@ impl Canvas<'_> {
 
     pub(crate) fn paint_pixel_background(
         &mut self,
-        layout: &drmgreet_core::layout::Layout,
-        focus: drmgreet_core::layout::Shape,
+        layout: &crate::core::layout::Layout,
+        focus: crate::core::layout::Shape,
     ) {
         #[cfg(any(not(feature = "gles"), test))]
         if matches!(self.target, Target::Pixels { .. }) {
@@ -255,12 +255,12 @@ impl Canvas<'_> {
 
     fn fill_shape(
         &mut self,
-        shape: drmgreet_core::layout::Shape,
+        shape: crate::core::layout::Shape,
         _tag: u8,
         _ink: u8,
         _color: [u8; 4],
     ) {
-        drmgreet_core::layout::rounded_rows(
+        crate::core::layout::rounded_rows(
             shape.rect,
             shape.radius,
             self.width,
@@ -290,7 +290,7 @@ impl Canvas<'_> {
         text: &str,
         rect: [f32; 4],
         padding: i32,
-        align: drmgreet_core::config::Align,
+        align: crate::core::config::Align,
     ) -> i32 {
         let [left, _, width, _] = rect.map(|value| value as i32);
         let (_, ink) = self.measure(text, i32::MAX);

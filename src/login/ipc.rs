@@ -1,4 +1,4 @@
-use drmgreet_core::Result;
+use crate::Result;
 use serde_json::{json, Value};
 use std::{
     env,
@@ -8,13 +8,13 @@ use std::{
     time::Duration,
 };
 
-pub enum Connection {
+pub(crate) enum Connection {
     Preview(Duration),
     Greetd(UnixStream),
 }
 
 impl Connection {
-    pub fn open(preview_delay: Option<Duration>) -> Result<Self> {
+    pub(crate) fn open(preview_delay: Option<Duration>) -> Result<Self> {
         if let Some(delay) = preview_delay {
             Ok(Self::Preview(delay))
         } else {
