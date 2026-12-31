@@ -6,6 +6,19 @@ use std::{
 
 pub(crate) struct Monitor(OwnedFd);
 
+#[derive(Default)]
+pub(crate) struct Changes {
+    pub(crate) outputs: bool,
+    pub(crate) power: bool,
+}
+
+impl Changes {
+    fn record(&mut self, message: &[u8], device: libc::dev_t) {
+        self.outputs |= is_hotplug(message, device);
+        self.power |= is_power_change(message);
+    }
+}
+
 impl Monitor {
     pub(crate) fn open() -> io::Result<Self> {
         // Subscribe to the kernel multicast group before the initial device scan.
@@ -35,16 +48,8 @@ impl Monitor {
         }
     }
 
-    pub(crate) fn changed(&self, device: libc::dev_t) -> io::Result<bool> {
-        self.receive(|message| is_hotplug(message, device))
-    }
-
-    pub(crate) fn power_changed(&self) -> io::Result<bool> {
-        self.receive(is_power_change)
-    }
-
-    fn receive(&self, matches: impl Fn(&[u8]) -> bool) -> io::Result<bool> {
-        let mut changed = false;
+    pub(crate) fn changes(&self, device: libc::dev_t) -> io::Result<Changes> {
+        let mut changes = Changes::default();
         let mut buffer = [0; 8192];
         loop {
             // SAFETY: recvfrom receives valid writable buffers with their lengths.
@@ -63,11 +68,12 @@ impl Monitor {
             if length < 0 {
                 let error = io::Error::last_os_error();
                 match error.raw_os_error() {
-                    Some(libc::EAGAIN) => return Ok(changed),
+                    Some(libc::EAGAIN) => return Ok(changes),
                     Some(libc::EINTR) => continue,
                     // Devices may have changed while events were lost.
                     Some(libc::ENOBUFS) => {
-                        changed = true;
+                        changes.outputs = true;
+                        changes.power = true;
                         continue;
                     }
                     _ => return Err(error),
@@ -75,7 +81,12 @@ impl Monitor {
             }
             if sender_len as usize == size_of::<libc::sockaddr_nl>() && sender.nl_pid == 0 {
                 let length = length as usize;
-                changed |= length > buffer.len() || matches(&buffer[..length]);
+                if length > buffer.len() {
+                    changes.outputs = true;
+                    changes.power = true;
+                } else {
+                    changes.record(&buffer[..length], device);
+                }
             }
         }
     }
@@ -115,6 +126,24 @@ fn is_hotplug(message: &[u8], device: libc::dev_t) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accumulates_power_and_drm_changes_in_the_same_batch() {
+        let card = libc::makedev(226, 1);
+        let mut changes = Changes::default();
+        changes.record(
+            b"ACTION=change\0SUBSYSTEM=power_supply\0POWER_SUPPLY_NAME=CMB1\0POWER_SUPPLY_STATUS=Charging\0",
+            card,
+        );
+        assert!(changes.power);
+        assert!(!changes.outputs);
+        changes.record(
+            b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0MAJOR=226\0MINOR=1\0",
+            card,
+        );
+        assert!(changes.outputs);
+        assert!(changes.power);
+    }
 
     #[test]
     fn recognizes_power_supply_events() {

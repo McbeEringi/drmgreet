@@ -400,7 +400,7 @@ impl<'a> Screen<'a> {
             battery: settings.panel.iter().flat_map(|panel| &panel.entry).any(|entry| {
                 matches!(entry, Entry::Text(_, _, true))
                     || matches!(entry, Entry::Text(crate::config::TextSettings::Template(template), ..) if template.uses_battery())
-            }).then(Battery::new),
+            }).then(Battery::default),
             started,
             startup_time: None,
             log: String::new(),
@@ -492,12 +492,14 @@ impl<'a> Screen<'a> {
                 crate::ui_log::prepend(&mut self.log, &messages);
                 self.log_revision = self.log_revision.wrapping_add(1);
             }
+            let (display_active, power_changed) = self.display.update()?;
             let mut text_frame = TextFrame::new(self.startup_time.as_deref());
             text_frame.keybinds = Some(&self.settings.keybinds);
             text_frame.log = &self.log;
             text_frame.log_revision = self.log_revision;
             if let Some(battery) = &mut self.battery {
-                text_frame.battery = battery.update(self.settings.battery.as_deref());
+                text_frame.battery =
+                    battery.update(self.settings.battery.as_deref(), power_changed);
             }
             for (panel, style) in self.settings.panel.iter().enumerate() {
                 for (entry, settings) in style.entry.iter().enumerate() {
@@ -518,7 +520,7 @@ impl<'a> Screen<'a> {
                     }
                 }
             }
-            if !self.display.update()? {
+            if !display_active {
                 thread::sleep(INPUT_TIMEOUT);
                 if form.verifying {
                     return Ok(None);

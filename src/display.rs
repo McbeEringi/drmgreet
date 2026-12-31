@@ -344,7 +344,7 @@ impl Display {
         }
     }
 
-    pub(crate) fn update(&mut self) -> io::Result<bool> {
+    pub(crate) fn update(&mut self) -> io::Result<(bool, bool)> {
         if self.vt.release_requested() && self.active {
             self.card.release_master_lock()?;
             self.active = false;
@@ -357,11 +357,11 @@ impl Display {
             self.active = true;
             self.needs_modeset = !self.outputs.is_empty();
         }
-        let outputs_changed = self.hotplug.changed(self.card_device)?;
-        if self.active && (acquired || outputs_changed) {
+        let changes = self.hotplug.changes(self.card_device)?;
+        if self.active && (acquired || changes.outputs) {
             self.configure(Output::find(&self.card)?)?;
         }
-        Ok(self.active)
+        Ok((self.active, changes.power))
     }
 
     pub(crate) fn has_outputs(&self) -> bool {

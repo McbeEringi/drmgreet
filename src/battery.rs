@@ -1,4 +1,3 @@
-use crate::hotplug::Monitor;
 use std::{
     fs,
     path::Path,
@@ -13,31 +12,15 @@ pub(crate) struct Reading {
     pub(crate) charging: Option<bool>,
 }
 
+#[derive(Default)]
 pub(crate) struct Battery {
-    monitor: Option<Monitor>,
     sampled_at: Option<Instant>,
     reading: Reading,
 }
 
 impl Battery {
-    pub(crate) fn new() -> Self {
-        Self {
-            monitor: Monitor::open().ok(),
-            sampled_at: None,
-            reading: Reading::default(),
-        }
-    }
-
-    pub(crate) fn update(&mut self, name: Option<&str>) -> Reading {
+    pub(crate) fn update(&mut self, name: Option<&str>, changed: bool) -> Reading {
         let now = Instant::now();
-        let changed = match self.monitor.as_ref().map(Monitor::power_changed) {
-            Some(Ok(changed)) => changed,
-            Some(Err(_)) => {
-                self.monitor = None;
-                true
-            }
-            None => false,
-        };
         if changed || self.sampled_at.is_none_or(|last| now - last >= INTERVAL) {
             self.sampled_at = Some(now);
             self.reading = read(Path::new("/sys/class/power_supply"), name);
