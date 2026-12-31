@@ -34,9 +34,6 @@ fn run(preview_delay: Option<Duration>, started: Instant) -> Result<()> {
     let settings = Settings::load();
     let connection = Connection::open(preview_delay)?;
     let sessions = sessions::load(preview, settings.session_dirs.as_deref());
-    if sessions.is_empty() {
-        return Err("no Wayland sessions found".into());
-    }
     let mut screen = Screen::open(&settings, started)?;
     login(&mut screen, &settings, connection, &sessions, preview)
 }

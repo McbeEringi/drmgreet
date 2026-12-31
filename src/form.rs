@@ -52,6 +52,8 @@ impl SelectionSlide {
 pub(crate) struct Form {
     pub(crate) focus: Field,
     pub(crate) session: Option<usize>,
+    pub(crate) session_command: Option<String>,
+    pub(crate) session_edit: Option<String>,
     pub(crate) session_picked: bool,
     pub(crate) session_slide: SelectionSlide,
     pub(crate) user: String,
@@ -67,9 +69,22 @@ pub(crate) struct Form {
 
 impl Form {
     pub(crate) fn select_session(&mut self, session: Option<usize>, left: bool) {
-        if self.session != session {
+        if self.session_command.take().is_some() || self.session != session {
             self.session = session;
             self.session_slide.advance(left);
+        }
+    }
+
+    pub(crate) fn has_session(&self) -> bool {
+        self.session.is_some() || self.session_command.is_some()
+    }
+
+    pub(crate) fn commit_session_edit(&mut self) {
+        if let Some(draft) = self.session_edit.take() {
+            let path = draft.trim();
+            self.session = None;
+            self.session_command = (!path.is_empty()).then(|| path.to_owned());
+            self.session_picked = true;
         }
     }
 

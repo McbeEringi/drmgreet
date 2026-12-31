@@ -232,6 +232,8 @@ GLES の既定シェーダーは、`/etc/drmgreet/image.*` の最初の一件を
 
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。
 
+セッション欄には `/usr/bin/start-hyprland` のような実行ファイルのパスを直接入力できます。Enter や Tab で確定すると、認証成功後に greetd が認証済みユーザーとして起動します。パス全体を一つの実行ファイル名として扱います。手入力したパスは今回のログインに使います。
+
 CJK と Nerd Fonts を使うには、対応するフォントをシステムに入れてください。Arch Linux では `noto-fonts-cjk` と `ttf-nerd-fonts-symbols` が候補です。Nerd Fonts の補助私用領域（BMP 外）も描画できます。
 
 ## AUR パッケージの更新

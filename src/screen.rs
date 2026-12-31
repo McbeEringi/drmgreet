@@ -279,7 +279,12 @@ fn field_rows<'a>(form: &'a Form, sessions: &'a [Session]) -> [(&'a str, Cow<'a,
     [
         (
             "Session",
-            Cow::Borrowed(form.session.map_or("", |index| &sessions[index].name)),
+            Cow::Borrowed(
+                form.session_edit
+                    .as_deref()
+                    .or(form.session_command.as_deref())
+                    .unwrap_or_else(|| form.session.map_or("", |index| &sessions[index].name)),
+            ),
         ),
         (
             "User",
@@ -343,11 +348,16 @@ fn paint(
                         FieldContent::Placeholder
                     } else {
                         match field {
-                            Field::Session => FieldContent::Choice(form.session_slide),
+                            Field::Session
+                                if form.session_edit.is_none()
+                                    && form.session_command.is_none() =>
+                            {
+                                FieldContent::Choice(form.session_slide)
+                            }
                             Field::User if form.user_edit.is_none() && !form.user_typed => {
                                 FieldContent::Choice(form.user_slide)
                             }
-                            Field::User | Field::Password => FieldContent::Input,
+                            Field::Session | Field::User | Field::Password => FieldContent::Input,
                         }
                     };
                     let text = safe(if value.is_empty() { label } else { value });
@@ -865,6 +875,8 @@ mod tests {
         let mut form = Form {
             focus: Field::Password,
             session: Some(0),
+            session_command: None,
+            session_edit: None,
             session_picked: false,
             session_slide: Default::default(),
             user: String::new(),

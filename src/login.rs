@@ -223,6 +223,8 @@ fn login_with_keys(
             Field::Password
         },
         session: preferred(&state.last_user),
+        session_command: None,
+        session_edit: None,
         session_picked: false,
         session_slide: Default::default(),
         user: state.last_user.clone(),
@@ -260,22 +262,34 @@ fn login_with_keys(
             form.prompt = None;
             redraw_ui = true;
             if reply["type"] == "success" {
-                let session = &sessions[form.session.ok_or("missing session")?];
-                let mut env = vec![
-                    "XDG_SESSION_TYPE=wayland".into(),
-                    format!("XDG_SESSION_DESKTOP={}", session.id),
-                ];
-                if !session.desktop.is_empty() {
-                    env.push(format!("XDG_CURRENT_DESKTOP={}", session.desktop));
-                }
-                reply =
-                    transport.send(json!({"type":"start_session","cmd":session.argv,"env":env}))?;
+                let session = form.session.map(|index| &sessions[index]);
+                let mut env = vec!["XDG_SESSION_TYPE=wayland".into()];
+                let cmd = if let Some(session) = session {
+                    env.push(format!("XDG_SESSION_DESKTOP={}", session.id));
+                    if !session.desktop.is_empty() {
+                        env.push(format!("XDG_CURRENT_DESKTOP={}", session.desktop));
+                    }
+                    session.argv.clone()
+                } else {
+                    let path = form.session_command.as_deref().ok_or("missing session")?;
+                    // greetd joins cmd into a shell command before executing it.
+                    // Quote the input as one executable name, including shell metacharacters.
+                    let path = if path.starts_with('-') {
+                        format!("./{path}")
+                    } else {
+                        path.to_owned()
+                    };
+                    vec![format!("'{}'", path.replace('\'', "'\\''"))]
+                };
+                reply = transport.send(json!({"type":"start_session","cmd":cmd,"env":env}))?;
                 if reply["type"] == "success" {
                     if !preview {
                         state.last_user = form.user;
-                        state
-                            .sessions
-                            .insert(state.last_user.clone(), session.id.clone());
+                        if let Some(session) = session {
+                            state
+                                .sessions
+                                .insert(state.last_user.clone(), session.id.clone());
+                        }
                         if let Err(error) = state.save() {
                             crate::ui_log::report(format!("could not remember session: {error}"));
                         }
@@ -338,6 +352,7 @@ fn login_with_keys(
                     answer_edited |= !form.answer.is_empty();
                     form.answer.clear();
                 }
+                form.session_edit = None;
                 form.user_edit = None;
                 continue;
             }
@@ -347,12 +362,13 @@ fn login_with_keys(
             KeyCode::Up | KeyCode::BackTab => Some(form.focus.step(false)),
             KeyCode::Down | KeyCode::Tab => Some(form.focus.step(true)),
             KeyCode::Enter if form.focus != Field::Password => Some(form.focus.step(true)),
-            KeyCode::Enter if form.session.is_none() => Some(Field::Session),
+            KeyCode::Enter if !form.has_session() => Some(Field::Session),
             KeyCode::Enter if form.user.is_empty() => Some(Field::User),
             _ => None,
         };
         if let Some(target) = next {
-            redraw_ui = form.user_edit.is_some();
+            redraw_ui = form.user_edit.is_some() || form.session_edit.is_some();
+            form.commit_session_edit();
             if let Some(draft) = form.user_edit.take() {
                 let old_user = form.user.clone();
                 form.change_user(draft.trim().into(), &mut |message| transport.send(message))?;
@@ -373,8 +389,31 @@ fn login_with_keys(
         match (form.focus, key.code) {
             (Field::Session, KeyCode::Left | KeyCode::Right) => {
                 let left = key.code == KeyCode::Left;
-                form.select_session(cycle(form.session, sessions.len(), !left), left);
-                form.session_picked = true;
+                if let Some(index) = cycle(form.session, sessions.len(), !left) {
+                    if form.session_edit.take().is_some() && form.session == Some(index) {
+                        form.session_slide.advance(left);
+                    }
+                    form.select_session(Some(index), left);
+                    form.session_picked = true;
+                }
+            }
+            (Field::Session, KeyCode::Backspace) => {
+                form.session_edit
+                    .get_or_insert_with(|| {
+                        form.session_command.clone().unwrap_or_else(|| {
+                            form.session
+                                .map_or_else(String::new, |index| sessions[index].argv[0].clone())
+                        })
+                    })
+                    .pop();
+            }
+            (Field::Session, KeyCode::Char(ch)) if !control && !ch.is_control() => {
+                let draft = form
+                    .session_edit
+                    .get_or_insert_with(|| form.session_command.clone().unwrap_or_default());
+                if draft.len() + ch.len_utf8() <= 4096 {
+                    draft.push(ch);
+                }
             }
             (Field::User, KeyCode::Left | KeyCode::Right) => {
                 let left = key.code == KeyCode::Left;
@@ -480,6 +519,41 @@ mod tests {
                 Ok(self.pending.pop_front())
             }
         }
+    }
+
+    #[test]
+    fn starts_a_literal_session_path_after_authentication_without_desktop_entries() -> Result<()> {
+        let path = "/home/demo/my session";
+        let mut keys = [KeyCode::Up]
+            .into_iter()
+            .chain(path.chars().map(KeyCode::Char))
+            .chain([KeyCode::Enter, KeyCode::Right, KeyCode::Enter])
+            .chain("demo".chars().map(KeyCode::Char))
+            .chain([KeyCode::Enter]);
+        let requests = RefCell::new(Vec::new());
+        let mut preview = Connection::Preview(std::time::Duration::ZERO);
+        login_with_keys(
+            &Settings::default(),
+            TestTransport::new(|message: Value| {
+                requests.borrow_mut().push(message.clone());
+                preview.send(message)
+            }),
+            &[],
+            true,
+            |_, _| {
+                assert!(requests.borrow().is_empty());
+                Ok(Some(KeyEvent::new(
+                    keys.next().expect("still entering login"),
+                    KeyModifiers::NONE,
+                )))
+            },
+        )?;
+        let requests = requests.into_inner();
+        assert_eq!(requests[0]["type"], "create_session");
+        assert_eq!(requests[1]["type"], "post_auth_message_response");
+        assert_eq!(requests[2]["type"], "start_session");
+        assert_eq!(requests[2]["cmd"], json!(["'/home/demo/my session'"]));
+        Ok(())
     }
 
     #[test]

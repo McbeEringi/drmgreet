@@ -232,6 +232,8 @@ The built-in GLES shader uses the first `/etc/drmgreet/image.*` match as the bac
 
 drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user.
 
+You can also type an executable path such as `/usr/bin/start-hyprland` in the session field. Press Enter or Tab to accept it. After authentication, greetd runs the path as the authenticated user. The entire input is one executable name. A typed path applies to the current login.
+
 To use CJK and Nerd Fonts glyphs, install fonts that include them. On Arch Linux, examples include `noto-fonts-cjk` and `ttf-nerd-fonts-symbols`. drmgreet can also render Nerd Fonts glyphs from supplementary private-use areas outside the Basic Multilingual Plane (BMP).
 
 ## Update the AUR package
