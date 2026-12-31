@@ -197,7 +197,7 @@ text template=#"${battery.charging ? "⚡ " : ""}${battery.capacity}%"# visible-
 
 Use `drmgreet --debug-events` to trace DRM and power supply events, including event filtering, connector probes, modesets, and battery readings. The trace goes to standard error. With greetd, add the flag to the greeter command and capture the log with `journalctl -u greetd -b -o cat`. With preview, run `drmgreet --preview --debug-events 2> /tmp/drmgreet-events.log`.
 
-drmgreet probes DRM connectors at startup, when it regains its VT, and on a DRM change notification for the selected card. A change notification can trigger a probe without a `HOTPLUG` field.
+drmgreet probes all DRM connectors at startup and when it regains its VT. A `HOTPLUG=1` change on the selected card reprobes the connector named by `CONNECTOR`, or all connectors when the notification supplies no connector ID.
 
 `position` accepts CSS-style values such as `center`, `left top`, `75% 25%`, or `right 12px bottom 8px`. Use `width` for the maximum entry width, `padding` for the space inside entries, `gap` for the space between entries, `radius` for entry corner radius, and `margin` for the space from the entries to the panel edge. Sizes are in pixels. Panels shrink on narrow outputs. Omit `width` or set `width=#null` to size the panel to its widest visible entry. Set `align` to `left`, `center` (the default), or `right` to align text inside the panel.
 

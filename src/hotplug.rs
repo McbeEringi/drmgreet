@@ -9,13 +9,25 @@ pub(crate) struct Monitor(OwnedFd);
 
 #[derive(Default)]
 pub(crate) struct Changes {
-    pub(crate) outputs: bool,
+    pub(crate) outputs: Option<Probe>,
     pub(crate) power: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Probe {
+    All,
+    Connector(u32),
 }
 
 impl Changes {
     fn record(&mut self, message: &[u8], device: libc::dev_t) {
-        self.outputs |= is_drm_change(message, device);
+        if let Some(probe) = drm_hotplug(message, device) {
+            self.outputs = Some(match self.outputs {
+                None => probe,
+                Some(queued) if queued == probe => probe,
+                Some(_) => Probe::All,
+            });
+        }
         self.power |= is_power_change(message);
     }
 }
@@ -97,7 +109,7 @@ impl Monitor {
                         event_log::log(format_args!(
                             "kernel uevent queue overflow; refreshing DRM and battery"
                         ));
-                        changes.outputs = true;
+                        changes.outputs = Some(Probe::All);
                         changes.power = true;
                         continue;
                     }
@@ -121,7 +133,7 @@ impl Monitor {
                     event_log::log(format_args!(
                         "truncated kernel uevent ({length} bytes); refreshing DRM and battery"
                     ));
-                    changes.outputs = true;
+                    changes.outputs = Some(Probe::All);
                     changes.power = true;
                 } else {
                     changes.record(&buffer[..length], device);
@@ -166,7 +178,7 @@ fn log_message(message: &[u8], port: u32, groups: u32, kernel: bool, device: lib
     .join(" ");
     event_log::log(format_args!(
         "uevent port={port} groups={groups:#x} kernel={kernel} drm={} power={}: {details}",
-        kernel && is_drm_change(message, device),
+        kernel && drm_hotplug(message, device).is_some(),
         kernel && is_power_change(message)
     ));
 }
@@ -178,26 +190,39 @@ fn is_power_change(message: &[u8]) -> bool {
             .any(|field| matches!(field, b"ACTION=add" | b"ACTION=change" | b"ACTION=remove"))
 }
 
-fn is_drm_change(message: &[u8], device: libc::dev_t) -> bool {
-    let (mut action, mut subsystem) = (false, false);
-    let (mut major, mut minor) = (None, None);
+fn drm_hotplug(message: &[u8], device: libc::dev_t) -> Option<Probe> {
+    let (mut action, mut subsystem, mut hotplug) = (false, false, false);
+    let (mut major, mut minor, mut connector) = (None, None, None);
     for field in message.split(|&byte| byte == 0) {
         match field {
             b"ACTION=change" => action = true,
             b"SUBSYSTEM=drm" => subsystem = true,
+            b"HOTPLUG=1" => hotplug = true,
             _ => {
-                if let Some(value) = field.strip_prefix(b"MAJOR=") {
-                    major = Some(value);
-                } else if let Some(value) = field.strip_prefix(b"MINOR=") {
-                    minor = Some(value);
-                }
+                let number = |prefix| {
+                    std::str::from_utf8(field.strip_prefix(prefix)?)
+                        .ok()?
+                        .parse::<u32>()
+                        .ok()
+                };
+                major = major.or_else(|| number(b"MAJOR=".as_slice()));
+                minor = minor.or_else(|| number(b"MINOR=".as_slice()));
+                connector = connector.or_else(|| number(b"CONNECTOR=".as_slice()));
             }
         }
     }
-    action
+    if action
         && subsystem
-        && major.is_some_and(|value| value == libc::major(device).to_string().as_bytes())
-        && minor.is_some_and(|value| value == libc::minor(device).to_string().as_bytes())
+        && hotplug
+        && major == Some(libc::major(device))
+        && minor == Some(libc::minor(device))
+    {
+        return Some(match connector {
+            Some(id) if id != 0 => Probe::Connector(id),
+            _ => Probe::All,
+        });
+    }
+    None
 }
 
 #[cfg(test)]
@@ -213,12 +238,12 @@ mod tests {
             card,
         );
         assert!(changes.power);
-        assert!(!changes.outputs);
+        assert_eq!(changes.outputs, None);
         changes.record(
             b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0MAJOR=226\0MINOR=1\0",
             card,
         );
-        assert!(changes.outputs);
+        assert_eq!(changes.outputs, Some(Probe::All));
         assert!(changes.power);
     }
 
@@ -235,31 +260,25 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_drm_changes_for_the_selected_card_without_hotplug() {
+    fn accepts_only_hotplug_for_the_selected_card_and_batches_probes() {
         let card = libc::makedev(226, 1);
-        assert!(is_drm_change(
-            b"change@/devices/drm/card1\0ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0MAJOR=226\0MINOR=1\0",
-            card,
-        ));
-        assert!(is_drm_change(
-            b"ACTION=change\0SUBSYSTEM=drm\0MAJOR=226\0MINOR=1\0SYNTH_ARG_LogindSeatEvent=1\0",
-            card,
-        ));
-        assert!(!is_drm_change(
-            b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0MAJOR=226\0MINOR=0\0",
-            card,
-        ));
-        assert!(!is_drm_change(
-            b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=0\0",
-            card
-        ));
-        assert!(!is_drm_change(
-            b"ACTION=change\0SUBSYSTEM=usb\0MAJOR=226\0MINOR=1\0",
-            card
-        ));
-        assert!(!is_drm_change(
-            b"ACTION=add\0SUBSYSTEM=drm\0MAJOR=226\0MINOR=1\0",
-            card
-        ));
+        let first = b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0MAJOR=226\0MINOR=1\0CONNECTOR=530\0";
+        let second =
+            b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0MAJOR=226\0MINOR=1\0CONNECTOR=540\0";
+        assert_eq!(drm_hotplug(first, card), Some(Probe::Connector(530)));
+        assert_eq!(drm_hotplug(first, libc::makedev(226, 0)), None);
+        assert_eq!(
+            drm_hotplug(
+                b"ACTION=change\0SUBSYSTEM=drm\0MAJOR=226\0MINOR=1\0SYNTH_ARG_LogindSeatEvent=1\0",
+                card
+            ),
+            None
+        );
+        let mut changes = Changes::default();
+        changes.record(first, card);
+        changes.record(first, card);
+        assert_eq!(changes.outputs, Some(Probe::Connector(530)));
+        changes.record(second, card);
+        assert_eq!(changes.outputs, Some(Probe::All));
     }
 }

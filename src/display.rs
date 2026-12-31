@@ -3,7 +3,7 @@ use crate::gles::Renderer;
 use crate::{
     config::Settings,
     event_log,
-    hotplug::Monitor,
+    hotplug::{Monitor, Probe},
     layout::{Layout, Shape},
     text::{Canvas, Fonts, Target},
     vt::Vt,
@@ -50,12 +50,13 @@ struct Output {
 }
 
 impl Output {
-    fn find(card: &Card) -> io::Result<Vec<Self>> {
+    fn find(card: &Card, probe: Probe) -> io::Result<Vec<Self>> {
         let resources = card.resource_handles()?;
         let mut connectors = Vec::new();
         let mut candidates = Vec::new();
         for &handle in resources.connectors() {
-            let info = match card.get_connector(handle, true) {
+            let force_probe = probe == Probe::All || probe == Probe::Connector(u32::from(handle));
+            let info = match card.get_connector(handle, force_probe) {
                 Ok(info) => info,
                 // A dynamic connector can disappear after resource enumeration.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -67,7 +68,7 @@ impl Output {
                 Err(error) => return Err(error),
             };
             event_log::log(format_args!(
-                "DRM connector {handle:?} {:?}-{}: {:?}, {} modes, force_probe=true",
+                "DRM connector {handle:?} {:?}-{}: {:?}, {} modes, force_probe={force_probe}",
                 info.interface(),
                 info.interface_id(),
                 info.state(),
@@ -175,7 +176,7 @@ fn open_card() -> Result<(Card, Vec<Output>)> {
         let opened = (|| {
             let card = Card(File::options().read(true).write(true).open(&path)?);
             card.acquire_master_lock()?;
-            let outputs = Output::find(&card)?;
+            let outputs = Output::find(&card, Probe::All)?;
             if outputs.is_empty() {
                 return Err(io::Error::other(
                     "no connected DRM output with a usable display mode",
@@ -381,14 +382,20 @@ impl Display {
             self.needs_modeset = !self.outputs.is_empty();
         }
         let changes = self.hotplug.changes(self.card_device)?;
-        if changes.outputs || acquired {
+        let probe = if acquired {
+            Some(Probe::All)
+        } else {
+            changes.outputs
+        };
+        if let Some(probe) = probe {
             event_log::log(format_args!(
-                "DRM rescan decision: card change={}, VT acquired={acquired}, VT active={}",
-                changes.outputs, self.active
+                "DRM rescan decision: probe={probe:?}, VT acquired={acquired}, VT active={}",
+                self.active
             ));
-        }
-        if self.active && (acquired || changes.outputs) {
-            self.configure(Output::find(&self.card)?)?;
+            if !self.active {
+                return Ok((false, changes.power));
+            }
+            self.configure(Output::find(&self.card, probe)?)?;
             event_log::log(format_args!(
                 "DRM rescan complete: {} outputs, modeset={}",
                 self.outputs.len(),
