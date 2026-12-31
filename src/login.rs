@@ -408,11 +408,9 @@ fn login_with_keys(
                     let mut draft = crate::sessions::display_command(args);
                     draft.pop();
                     form.session_edit = Some(draft);
-                } else if let Some(index) = form.session.take() {
-                    let args = sessions[index].argv.clone();
-                    form.session_edit = Some(crate::sessions::display_command(&args));
-                    form.session_command = Some(args);
-                    form.session_picked = true;
+                } else if let Some(index) = form.session {
+                    form.session_edit =
+                        Some(crate::sessions::display_command(&sessions[index].argv));
                 }
             }
             (Field::Session, KeyCode::Char(ch)) if !control && !ch.is_control() => {
@@ -589,6 +587,9 @@ mod tests {
         let mut keys = [
             KeyCode::Right,
             KeyCode::Backspace,
+            KeyCode::Char('x'),
+            KeyCode::Esc,
+            KeyCode::Backspace,
             KeyCode::Enter,
             KeyCode::Enter,
             KeyCode::Enter,
@@ -618,9 +619,12 @@ mod tests {
             true,
             |form, _| {
                 let key = keys.next().expect("expected to start the session");
+                if key == KeyCode::Backspace {
+                    assert_eq!(form.session, Some(0));
+                    assert!(form.session_edit.is_none());
+                    assert!(form.session_command.is_none());
+                }
                 if key == KeyCode::Enter && form.focus == Field::Session {
-                    assert!(form.session.is_none());
-                    assert!(form.session_command.is_some());
                     assert_eq!(
                         form.session_edit.as_deref(),
                         Some("uwsm start -- hyprland.desktop 'a'\\''b' ''")
