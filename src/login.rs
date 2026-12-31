@@ -175,6 +175,7 @@ pub(crate) fn login(
     connection: Connection,
     sessions: &[Session],
     preview: bool,
+    password_mask: &[char],
 ) -> Result<()> {
     let transport = BackgroundTransport {
         connection,
@@ -185,9 +186,14 @@ pub(crate) fn login(
     } else {
         State::load()
     };
-    login_with_keys(state, transport, sessions, preview, |form, redraw| {
-        screen.key(form, sessions, redraw)
-    })
+    login_with_keys(
+        state,
+        transport,
+        sessions,
+        preview,
+        password_mask,
+        |form, redraw| screen.key(form, sessions, redraw),
+    )
 }
 
 fn login_with_keys(
@@ -195,6 +201,7 @@ fn login_with_keys(
     mut transport: impl LoginTransport,
     sessions: &[Session],
     preview: bool,
+    password_mask: &[char],
     mut read_key: impl FnMut(&Form, bool) -> Result<Option<KeyEvent>>,
 ) -> Result<()> {
     let accounts = if preview {
@@ -228,6 +235,7 @@ fn login_with_keys(
         user_typed: false,
         user_slide: Default::default(),
         answer: String::new(),
+        masked_answer: String::new(),
         prompt: None,
         notice: if preview {
             "Preview mode".into()
@@ -309,7 +317,7 @@ fn login_with_keys(
                 match reply["type"].as_str() {
                     Some("auth_message") => {
                         if sent_answer && !answer_edited {
-                            form.answer.clear();
+                            form.clear_answer();
                         }
                         form.show_prompt(&reply)?;
                     }
@@ -349,7 +357,7 @@ fn login_with_keys(
                 form.notice.clear();
                 if form.focus == Field::Password {
                     answer_edited |= !form.answer.is_empty();
-                    form.answer.clear();
+                    form.clear_answer();
                 }
                 form.session_edit = None;
                 form.user_edit = None;
@@ -458,7 +466,7 @@ fn login_with_keys(
                 answer_edited = false;
             }
             (Field::Password, KeyCode::Backspace) => {
-                answer_edited |= form.answer.pop().is_some();
+                answer_edited |= form.pop_answer();
             }
             (Field::Password, KeyCode::Char(ch))
                 if !control
@@ -466,7 +474,7 @@ fn login_with_keys(
                     && form.answer.len() < 4096
                     && !matches!(form.prompt, Some(Prompt::Notice)) =>
             {
-                form.answer.push(ch);
+                form.push_answer(ch, password_mask);
                 answer_edited = true;
             }
             _ => {}
@@ -561,6 +569,7 @@ mod tests {
                 TestTransport::new(|_| panic!("should not send a request")),
                 &sessions,
                 true,
+                &['*'],
                 |form, _| {
                     assert_eq!(form.session, expected);
                     assert!(
@@ -617,6 +626,7 @@ mod tests {
             }),
             &sessions,
             true,
+            &['*'],
             |form, _| {
                 let key = keys.next().expect("expected to start the session");
                 if key == KeyCode::Backspace {
@@ -657,6 +667,7 @@ mod tests {
             }),
             &[],
             true,
+            &['*'],
             |_, _| {
                 assert!(requests.borrow().is_empty());
                 Ok(Some(KeyEvent::new(
@@ -705,6 +716,7 @@ mod tests {
             }),
             &crate::sessions::load(true, None),
             true,
+            &['*'],
             |_, _| {
                 assert!(requests.borrow().is_empty());
                 Ok(Some(KeyEvent::new(
@@ -764,6 +776,7 @@ mod tests {
             }),
             &crate::sessions::load(true, None),
             true,
+            &['*'],
             |form, _| {
                 let code = keys.next().expect("login should finish");
                 if requests.get() > 0 {
@@ -847,6 +860,7 @@ mod tests {
             transport,
             &crate::sessions::load(true, None),
             true,
+            &['*'],
             |form, _| {
                 if step == 0 {
                     step += 1;
@@ -910,6 +924,7 @@ mod tests {
                 transport,
                 &crate::sessions::load(true, None),
                 true,
+                &['*'],
                 |form, _| {
                     if step == 0 {
                         step += 1;
@@ -995,6 +1010,7 @@ mod tests {
             transport,
             &crate::sessions::load(true, None),
             true,
+            &['*'],
             |form, _| {
                 if form.verifying {
                     notices.push(form.notice.clone());

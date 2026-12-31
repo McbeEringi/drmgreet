@@ -6,6 +6,7 @@ use std::{
     num::NonZeroU16,
     path::{Path, PathBuf},
 };
+use unicode_width::UnicodeWidthChar;
 
 pub(crate) const DEFAULT_CONFIG: &str = include_str!("default.kdl");
 
@@ -15,6 +16,7 @@ const CONFIG_PATH: &str = "/etc/drmgreet/config.kdl";
 pub(crate) struct Settings {
     pub(crate) display_padding: u16,
     pub(crate) font: String,
+    pub(crate) password_mask: Vec<char>,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
     pub(crate) panel: Vec<PanelSettings>,
     pub(crate) animation: AnimationSettings,
@@ -25,6 +27,7 @@ impl Default for Settings {
         let defaults = Self {
             display_padding: 16,
             font: "monospace".into(),
+            password_mask: Vec::new(),
             session_dirs: None,
             panel: Vec::new(),
             animation: AnimationSettings::default(),
@@ -358,6 +361,43 @@ impl AnimationSettings {
     }
 }
 
+fn password_mask(pattern: &str) -> Result<Vec<char>> {
+    let chars: Vec<_> = pattern.chars().collect();
+    let mut seen = HashSet::new();
+    let mut candidates = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let first = chars[index];
+        let last = match chars.get(index + 1..) {
+            Some(['-', last, ..]) if first != '-' && *last != '-' => {
+                index += 3;
+                *last
+            }
+            _ if first != '-' || index == 0 || index + 1 == chars.len() => {
+                index += 1;
+                first
+            }
+            _ => return Err("password-mask: put a literal hyphen first or last".into()),
+        };
+        if first > last {
+            return Err(format!("password-mask: descending range {first}-{last}").into());
+        }
+        for code in u32::from(first)..=u32::from(last) {
+            let Some(ch) = char::from_u32(code).filter(|ch| {
+                !ch.is_whitespace() && UnicodeWidthChar::width(*ch).is_some_and(|width| width > 0)
+            }) else {
+                return Err(
+                    format!("password-mask: invalid display character U+{code:04X}").into(),
+                );
+            };
+            if seen.insert(ch) {
+                candidates.push(ch);
+            }
+        }
+    }
+    Ok(candidates)
+}
+
 impl Settings {
     pub(crate) fn parse(contents: &str) -> Result<Self> {
         Self::parse_over(contents, Self::default())
@@ -396,6 +436,9 @@ impl Settings {
                     argument(node)?;
                 }
                 "font" => settings.font = string(node, argument(node)?)?,
+                "password-mask" => {
+                    settings.password_mask = password_mask(&string(node, argument(node)?)?)?;
+                }
                 "session-dirs" => {
                     settings.session_dirs = Some(
                         args(node)?
@@ -467,6 +510,24 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_mask_expands_ranges_and_deduplicates_candidates() {
+        assert_eq!(Settings::default().password_mask, ['*']);
+        let settings = Settings::parse(r#"password-mask "-a-cb●○◐-◓0-2-""#).unwrap();
+        assert_eq!(
+            settings.password_mask,
+            ['-', 'a', 'b', 'c', '●', '○', '◐', '◑', '◒', '◓', '0', '1', '2']
+        );
+        assert!(Settings::parse(r#"password-mask """#)
+            .unwrap()
+            .password_mask
+            .is_empty());
+        for pattern in ["z-a", "a-b-c", "a--z", "a z", "\n", "é-́"] {
+            let error = Settings::parse(&format!("password-mask {pattern:?}")).unwrap_err();
+            assert!(error.to_string().contains("password-mask"), "{error}");
+        }
+    }
 
     #[test]
     fn invalid_config_is_reported_and_defaults_are_used() -> Result<()> {

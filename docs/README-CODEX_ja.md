@@ -157,6 +157,7 @@ user = "greeter"
 | --- | --- |
 | `display-padding` | 画面端とパネルの間に確保する余白。既定は `16` px。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
+| `password-mask` | パスワードと PAM の秘密入力の伏せ字。既定は `"*"`。 `"●○◐-◓"` や `"a-zA-Z0-9"` のように文字と Unicode の範囲を併記できます。範囲は両端を含み、ハイフン自体は先頭か末尾に置きます。入力1文字ごとに候補を一度選びます。`""` では入力するとプレースホルダが消え、伏せ字も表示しません。 |
 | `session-dirs` | Wayland の `.desktop` を探すディレクトリの文字列引数の一覧。既定では `XDG_DATA_DIRS` 以下の各 `wayland-sessions` を探す |
 
 パネルごとに `panel` ブロックを書き、その中に表示順で要素を並べます。入力欄の `session`、`user`、`password` は構成全体に一つずつ必要です。`text` は複数配置できます。

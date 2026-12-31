@@ -35,7 +35,13 @@ fn run(preview_delay: Option<Duration>, started: Instant) -> Result<()> {
     let connection = Connection::open(preview_delay)?;
     let sessions = sessions::load(preview, settings.session_dirs.as_deref());
     let mut screen = Screen::open(&settings, started)?;
-    login(&mut screen, connection, &sessions, preview)
+    login(
+        &mut screen,
+        connection,
+        &sessions,
+        preview,
+        &settings.password_mask,
+    )
 }
 
 fn run_preview(delay: Duration, started: Instant) -> Result<()> {

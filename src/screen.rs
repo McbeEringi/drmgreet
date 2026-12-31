@@ -267,14 +267,14 @@ fn field_rows<'a>(form: &'a Form, sessions: &'a [Session]) -> [(&'a str, Cow<'a,
                 label
             };
             let value = if *secret {
-                "*".repeat(form.answer.chars().count())
+                form.masked_answer.as_str()
             } else {
-                form.answer.clone()
+                form.answer.as_str()
             };
             (label, value)
         }
-        Some(Prompt::Notice) => ("Response", "Press Enter to continue".into()),
-        None => ("Password", "*".repeat(form.answer.chars().count())),
+        Some(Prompt::Notice) => ("Response", "Press Enter to continue"),
+        None => ("Password", form.masked_answer.as_str()),
     };
     [
         (
@@ -291,7 +291,7 @@ fn field_rows<'a>(form: &'a Form, sessions: &'a [Session]) -> [(&'a str, Cow<'a,
             "User",
             Cow::Borrowed(form.user_edit.as_deref().unwrap_or(&form.user)),
         ),
-        (auth_label, Cow::Owned(auth_value)),
+        (auth_label, Cow::Borrowed(auth_value)),
     ]
 }
 
@@ -343,9 +343,11 @@ fn paint(
                 Content::Separator(_) => out.separator(entry.shape, entry.tag),
                 Content::Field(field) => {
                     let (label, value) = &rows[field.row()];
+                    let placeholder =
+                        value.is_empty() && (field != Field::Password || form.answer.is_empty());
                     let content = if field == Field::Password && form.verifying {
                         FieldContent::Verifying
-                    } else if value.is_empty() {
+                    } else if placeholder {
                         FieldContent::Placeholder
                     } else {
                         match field {
@@ -361,7 +363,7 @@ fn paint(
                             Field::Session | Field::User | Field::Password => FieldContent::Input,
                         }
                     };
-                    let text = safe(if value.is_empty() { label } else { value });
+                    let text = safe(if placeholder { label } else { value });
                     let target =
                         out.field_text_origin(&text, rect, panel.padding, panel.align) as f32;
                     let animation = alignment.fields[field.row()].get_or_insert_with(|| {
@@ -885,6 +887,7 @@ mod tests {
             user_typed: false,
             user_slide: Default::default(),
             answer: "test".into(),
+            masked_answer: "****".into(),
             prompt: None,
             notice: String::new(),
             new_notice_batch: false,
@@ -943,8 +946,33 @@ mod tests {
         let after_selection = render(&form);
         form.answer = "test".into();
         assert_eq!(after_selection, render(&form));
-        form.answer.clear();
+        form.clear_answer();
         assert_ne!(after_selection, render(&form));
+        let placeholder = render(&form);
+        form.push_answer('x', &[]);
+        assert_eq!(field_rows(&form, &sessions)[2].1, "");
+        assert_ne!(placeholder, render(&form));
+        assert!(form.pop_answer());
+        assert_eq!(placeholder, render(&form));
+
+        let candidates = ['○', '●', '◐'];
+        form.push_answer('x', &candidates);
+        let first = form.masked_answer.clone();
+        assert!(first.chars().all(|ch| candidates.contains(&ch)));
+        assert_eq!(first.chars().count(), 1);
+        form.push_answer('y', &candidates);
+        assert!(form.masked_answer.starts_with(&first));
+        assert_eq!(form.masked_answer.chars().count(), 2);
+        form.verifying = true;
+        assert_eq!(field_rows(&form, &sessions)[2].1, form.masked_answer);
+        assert!(form.pop_answer());
+        assert_eq!(form.masked_answer, first);
+
+        form.prompt = Some(Prompt::Text {
+            label: "Response".into(),
+            secret: false,
+        });
+        assert_eq!(field_rows(&form, &sessions)[2].1, "x");
         Ok(())
     }
 }

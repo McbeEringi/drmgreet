@@ -4,6 +4,9 @@
 display-padding 16
 font monospace
 
+// Use characters or ranges such as "●○◐-◓". An empty string hides typed characters.
+password-mask "*"
+
 // If unset, session-dirs is discovered automatically. The value below is an example.
 // session-dirs "/usr/local/share/wayland-sessions" "/usr/share/wayland-sessions"
 

@@ -61,6 +61,7 @@ pub(crate) struct Form {
     pub(crate) user_typed: bool,
     pub(crate) user_slide: SelectionSlide,
     pub(crate) answer: String,
+    pub(crate) masked_answer: String,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) notice: String,
     pub(crate) new_notice_batch: bool,
@@ -112,8 +113,30 @@ impl Form {
         if self.prompt.take().is_some() {
             send(json!({"type":"cancel_session"}))?;
         }
-        self.answer.clear();
+        self.clear_answer();
         Ok(())
+    }
+
+    pub(crate) fn clear_answer(&mut self) {
+        self.answer.clear();
+        self.masked_answer.clear();
+    }
+
+    pub(crate) fn pop_answer(&mut self) -> bool {
+        self.masked_answer.pop();
+        self.answer.pop().is_some()
+    }
+
+    pub(crate) fn push_answer(&mut self, ch: char, mask: &[char]) {
+        self.answer.push(ch);
+        if !mask.is_empty() {
+            let index = if mask.len() == 1 {
+                0
+            } else {
+                mask_index(mask.len())
+            };
+            self.masked_answer.push(mask[index]);
+        }
     }
 
     pub(crate) fn add_notice(&mut self, notice: &str) {
@@ -142,7 +165,7 @@ impl Form {
             Some(kind @ ("secret" | "visible")) => {
                 if kind == "visible" {
                     // A password draft must never become a visible PAM response.
-                    self.answer.clear();
+                    self.clear_answer();
                 }
                 let (notice, label) = prompt_parts(message);
                 self.add_notice(notice);
@@ -154,5 +177,24 @@ impl Form {
             _ => return Err("unknown PAM message type".into()),
         });
         Ok(())
+    }
+}
+
+// Sample uniformly from the configured candidates using the Linux random source.
+fn mask_index(len: usize) -> usize {
+    let len = len as u32;
+    let threshold = len.wrapping_neg() % len;
+    loop {
+        let mut bytes = [0u8; 4];
+        // SAFETY: The buffer is writable for the entire supplied length.
+        let read =
+            unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), libc::GRND_NONBLOCK) };
+        if read != bytes.len() as isize {
+            return 0;
+        }
+        let value = u32::from_ne_bytes(bytes);
+        if value >= threshold {
+            return (value % len) as usize;
+        }
     }
 }
