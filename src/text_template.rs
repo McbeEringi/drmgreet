@@ -3,7 +3,13 @@ use crate::{
     keybinds::{Action, Keybinds},
     Result,
 };
-use std::{cell::OnceCell, ffi::CString, mem::MaybeUninit, ptr};
+use std::{
+    cell::OnceCell,
+    ffi::CString,
+    fmt::{Display, Write},
+    mem::MaybeUninit,
+    ptr,
+};
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
 enum Part {
@@ -12,6 +18,8 @@ enum Part {
     Log,
     Date(CString),
     Keybind(Action),
+    KeybindObject,
+    BatteryObject,
     BatteryCapacity,
     BatteryCharging(Option<[String; 2]>),
 }
@@ -65,12 +73,17 @@ impl Template {
             } else if variable == "log" {
                 has_log = true;
                 parts.push(Part::Log);
+            } else if variable == "battery" {
+                uses_battery = true;
+                parts.push(Part::BatteryObject);
             } else if variable == "battery.capacity" {
                 uses_battery = true;
                 parts.push(Part::BatteryCapacity);
             } else if variable == "battery.charging" {
                 uses_battery = true;
                 parts.push(Part::BatteryCharging(None));
+            } else if variable == "keybind" {
+                parts.push(Part::KeybindObject);
             } else if let Some(name) = variable.strip_prefix("keybind.") {
                 let action = Action::named(name)
                     .ok_or_else(|| format!("text template: unknown keybind action {name:?}"))?;
@@ -132,6 +145,26 @@ impl Template {
                         }
                     }
                 }
+                Part::KeybindObject => {
+                    if let Some(bindings) = frame.keybinds {
+                        let start = output.len();
+                        for (name, action) in Action::NAMED {
+                            let keys: Vec<_> = bindings.labels(action).collect();
+                            if !keys.is_empty() {
+                                append_property(&mut output, start, name, keys.join(" / "));
+                            }
+                        }
+                    }
+                }
+                Part::BatteryObject => {
+                    let start = output.len();
+                    if let Some(capacity) = frame.battery.capacity {
+                        append_property(&mut output, start, "capacity", capacity);
+                    }
+                    if let Some(charging) = frame.battery.charging {
+                        append_property(&mut output, start, "charging", charging);
+                    }
+                }
                 Part::BatteryCapacity => {
                     if let Some(capacity) = frame.battery.capacity {
                         output.push_str(&capacity.to_string());
@@ -156,6 +189,13 @@ impl Template {
         }
         output
     }
+}
+
+fn append_property(output: &mut String, start: usize, key: &str, value: impl Display) {
+    if output.len() != start {
+        output.push('\n');
+    }
+    write!(output, "{key} : {value}").expect("writing to a String cannot fail");
 }
 
 fn branch_string(source: &str) -> Result<(String, &str)> {

@@ -185,6 +185,8 @@ Use a `panel` block for each panel and list its entries inside in display order.
 - `text template="${keybind.shutdown} Shutdown  ${keybind.reboot} Reboot"` displays the effective keys for each action. Multiple keys are joined by ` / ` in configuration order. An unassigned action expands to an empty string.
 - `text cmd="hostname" update=0` executes a shell command and displays its stdout. `update` is accepted only with `cmd`, in seconds. It defaults to 1, and `0` runs the command once.
 
+Use `${battery}` or `${keybind}` to list an entire object as one `key : value` pair per line. Unavailable values and unassigned actions are omitted.
+
 Battery templates use `${battery.capacity}` for the number from 0 to 100 and `${battery.charging}` for `true` or `false`. An unknown value expands to an empty string. A conditional expression selects between two quoted strings. With an unknown condition it expands to an empty string.
 
 ```kdl

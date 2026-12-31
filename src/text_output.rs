@@ -147,6 +147,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn expands_template_objects_as_lines_of_available_properties() -> crate::Result<()> {
+        use crate::{battery::Reading, config::Settings, text_template::Template};
+
+        let battery = Template::parse("[${battery}]")?;
+        let mut frame = TextFrame::at(0, None);
+        assert!(battery.uses_battery());
+        assert_eq!(battery.render(&frame), "[]");
+        frame.battery = Reading {
+            capacity: Some(0),
+            charging: Some(false),
+        };
+        assert_eq!(battery.render(&frame), "[capacity : 0\ncharging : false]");
+        frame.battery.charging = None;
+        assert_eq!(battery.render(&frame), "[capacity : 0]");
+        let settings = Settings::parse(r#"keybinds { reboot "F4" "Ctrl+r"; focus-session; }"#)?;
+        frame.keybinds = Some(&settings.keybinds);
+        let keys = Template::parse("${keybind}")?.render(&frame);
+        assert!(keys.lines().any(|line| line == "reboot : F4 / Ctrl+r"));
+        assert!(keys.lines().any(|line| line == "shutdown : F1"));
+        assert!(!keys.contains("focus-session"));
+        assert!(!keys.ends_with('\n'));
+        Ok(())
+    }
+
+    #[test]
     fn battery_template_refreshes_without_a_clock_tick() -> crate::Result<()> {
         use crate::{battery::Reading, text_template::Template};
 

@@ -20,23 +20,26 @@ pub(crate) enum Action {
 }
 
 impl Action {
+    pub(crate) const NAMED: [(&'static str, Self); 13] = [
+        ("focus-next", Self::FocusNext),
+        ("focus-prev", Self::FocusPrev),
+        ("focus-session", Self::FocusSession),
+        ("focus-user", Self::FocusUser),
+        ("focus-password", Self::FocusPassword),
+        ("choice-prev", Self::ChoicePrev),
+        ("choice-next", Self::ChoiceNext),
+        ("confirm", Self::Confirm),
+        ("backspace", Self::Backspace),
+        ("cancel", Self::Cancel),
+        ("quit", Self::Quit),
+        ("shutdown", Self::Shutdown),
+        ("reboot", Self::Reboot),
+    ];
+
     pub(crate) fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "focus-next" => Self::FocusNext,
-            "focus-prev" => Self::FocusPrev,
-            "focus-session" => Self::FocusSession,
-            "focus-user" => Self::FocusUser,
-            "focus-password" => Self::FocusPassword,
-            "choice-prev" => Self::ChoicePrev,
-            "choice-next" => Self::ChoiceNext,
-            "confirm" => Self::Confirm,
-            "backspace" => Self::Backspace,
-            "cancel" => Self::Cancel,
-            "quit" => Self::Quit,
-            "shutdown" => Self::Shutdown,
-            "reboot" => Self::Reboot,
-            _ => return None,
-        })
+        Self::NAMED
+            .iter()
+            .find_map(|(label, action)| (*label == name).then_some(*action))
     }
 }
 
