@@ -10,6 +10,7 @@ enum Part {
     Text(String),
     StartupTime,
     Build,
+    Preview,
     Log,
     Date(CString),
     Keybind(Action),
@@ -60,6 +61,8 @@ impl Template {
                 parts.push(Part::StartupTime);
             } else if variable == "build" {
                 parts.push(Part::Build);
+            } else if variable == "preview" {
+                parts.push(Part::Preview);
             } else if variable == "log" {
                 has_log = true;
                 parts.push(Part::Log);
@@ -168,6 +171,8 @@ impl Part {
             Self::Text(text) => text.as_str(),
             Self::StartupTime => frame.startup_time?,
             Self::Build => env!("DRMGREET_BUILD_TIME"),
+            Self::Preview if frame.preview => "preview mode",
+            Self::Preview => "",
             Self::Log => frame.log,
             Self::Keybind(action) => return keybind_value(frame.keybinds?, *action),
             Self::KeybindObject => {
@@ -245,6 +250,7 @@ pub(crate) type TemplateRevision = (libc::time_t, bool, u64, Reading);
 pub(crate) struct TextFrame<'a> {
     second: libc::time_t,
     pub(crate) startup_time: Option<&'a str>,
+    pub(crate) preview: bool,
     pub(crate) log: &'a str,
     pub(crate) keybinds: Option<&'a Keybinds>,
     pub(crate) log_revision: u64,
@@ -263,6 +269,7 @@ impl<'a> TextFrame<'a> {
         Self {
             second,
             startup_time,
+            preview: false,
             log: "",
             keybinds: None,
             log_revision: 0,

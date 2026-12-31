@@ -21,7 +21,7 @@ fn run(preview_delay: Option<Duration>, started: Instant) -> Result<()> {
     let settings = Settings::load();
     let connection = Connection::open(preview_delay)?;
     let sessions = sessions::load(preview, settings.session_dirs.as_deref());
-    let mut screen = Screen::open(&settings, started)?;
+    let mut screen = Screen::open(&settings, started, preview)?;
     login(connection, &sessions, preview, &settings, |form, redraw| {
         screen.key(form, &sessions, redraw)
     })

@@ -247,11 +247,7 @@ fn login_with_keys(
         answer: String::new(),
         masked_answer: String::new(),
         prompt: None,
-        notice: if preview {
-            "Preview mode".into()
-        } else {
-            String::new()
-        },
+        notice: String::new(),
         new_notice_batch: false,
         verifying: false,
     };
@@ -572,8 +568,8 @@ mod tests {
 
         let settings = Settings::default();
         let mut steps = [
-            ("Preview mode", KeyCode::F(1), KeyEventKind::Repeat),
-            ("Preview mode", KeyCode::F(1), KeyEventKind::Press),
+            ("", KeyCode::F(1), KeyEventKind::Repeat),
+            ("", KeyCode::F(1), KeyEventKind::Press),
             (
                 "Preview: Shutdown requested.",
                 KeyCode::F(2),
@@ -1001,14 +997,7 @@ mod tests {
                         n if n == 3 + usize::from(pending) => {
                             assert!(form.focus == Field::Password);
                             assert_eq!(form.answer, "x");
-                            assert_eq!(
-                                form.notice,
-                                if pending {
-                                    "PAM notice"
-                                } else {
-                                    "Preview mode"
-                                }
-                            );
+                            assert_eq!(form.notice, if pending { "PAM notice" } else { "" });
                             assert_eq!(form.verifying, pending);
                             KeyCode::Esc
                         }

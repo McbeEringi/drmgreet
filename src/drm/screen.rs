@@ -38,6 +38,7 @@ pub(crate) struct Screen<'a> {
     text: HashMap<u8, TextOutput>,
     battery: Option<Battery>,
     started: Instant,
+    preview: bool,
     startup_time: Option<String>,
     log: String,
     log_revision: u64,
@@ -381,7 +382,7 @@ fn paint(
 }
 
 impl<'a> Screen<'a> {
-    pub(crate) fn open(settings: &'a Settings, started: Instant) -> Result<Self> {
+    pub(crate) fn open(settings: &'a Settings, started: Instant, preview: bool) -> Result<Self> {
         let stopping = Arc::new(AtomicBool::new(false));
         for signal in [
             signal_hook::consts::SIGTERM,
@@ -402,6 +403,7 @@ impl<'a> Screen<'a> {
                     || matches!(entry, Entry::Text(crate::core::config::TextSettings::Template(template), ..) if template.uses_battery())
             }).then(Battery::default),
             started,
+            preview,
             startup_time: None,
             log: String::new(),
             log_revision: 0,
@@ -494,6 +496,7 @@ impl<'a> Screen<'a> {
             }
             let (display_active, power_changed) = self.display.update()?;
             let mut text_frame = TextFrame::new(self.startup_time.as_deref());
+            text_frame.preview = self.preview;
             text_frame.keybinds = Some(&self.settings.keybinds);
             text_frame.log = &self.log;
             text_frame.log_revision = self.log_revision;

@@ -172,6 +172,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preview_text_only_displays_in_preview_mode() -> crate::Result<()> {
+        let settings = TextSettings::Template(Template::parse("${preview}")?);
+        let mut frame = TextFrame::at(0, None);
+        let mut normal = TextOutput::default();
+        assert!(!normal.update_entry(&settings, None, &frame));
+        assert_eq!(normal.displayed(), "");
+        frame.preview = true;
+        let mut preview = TextOutput::default();
+        assert!(preview.update_entry(&settings, None, &frame));
+        assert_eq!(preview.displayed(), "preview mode");
+        Ok(())
+    }
+
+    #[test]
     fn build_template_displays_a_fixed_utc_timestamp() -> crate::Result<()> {
         use crate::core::text_template::Template;
 

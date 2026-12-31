@@ -51,7 +51,7 @@ panel position="top left" align=left padding=4 gap=4 radius=6 margin=8 {
 }
 
 panel position="top right" align=right width=80 padding=4 gap=4 radius=6 margin=8 {
-    text "${battery.status}${battery.glyph}${battery.capacity.percentage}"
+    text "${battery.status}${battery.capacity.glyph}${battery.capacity.percentage}"
 }
 
 panel position="bottom left" align=left padding=4 gap=4 radius=6 margin=8 {
