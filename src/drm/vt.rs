@@ -39,6 +39,7 @@ pub(crate) struct Vt {
     terminal: File,
     original: Mode,
     display_mode: libc::c_int,
+    raw_enabled: bool,
     release: Arc<AtomicBool>,
     acquire: Arc<AtomicBool>,
 }
@@ -81,10 +82,11 @@ impl Vt {
         let acquire = Arc::new(AtomicBool::new(false));
         signal_hook::flag::register(libc::SIGUSR1, release.clone())?;
         signal_hook::flag::register(libc::SIGUSR2, acquire.clone())?;
-        let vt = Self {
+        let mut vt = Self {
             terminal,
             original,
             display_mode,
+            raw_enabled: false,
             release,
             acquire,
         };
@@ -99,6 +101,8 @@ impl Vt {
             ioctl_result(libc::ioctl(fd, VT_SETMODE, &mode))?;
             ioctl_result(libc::ioctl(fd, KDSETMODE, KD_GRAPHICS))?;
         }
+        crossterm::terminal::enable_raw_mode()?;
+        vt.raw_enabled = true;
         Ok(vt)
     }
 
@@ -126,6 +130,9 @@ impl Vt {
 
 impl Drop for Vt {
     fn drop(&mut self) {
+        if self.raw_enabled {
+            let _ = crossterm::terminal::disable_raw_mode();
+        }
         let fd = self.terminal.as_raw_fd();
         // Both saved values came from this VT and live through the calls.
         unsafe {

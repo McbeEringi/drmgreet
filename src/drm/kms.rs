@@ -304,13 +304,13 @@ pub(crate) struct Display {
 
 impl Display {
     pub(crate) fn open(settings: &Settings) -> Result<Self> {
-        let fonts = Fonts::load(&settings.font)?;
         let vt = Vt::open().map_err(|error| {
             io::Error::new(
                 error.kind(),
                 format!("DRM needs a controlling Linux text VT: {error}"),
             )
         })?;
+        event_log::log(format_args!("VT acquired and terminal raw mode enabled"));
         let hotplug = Monitor::open()?;
         let (card, outputs) = open_card()?;
         let card_device = card.0.metadata()?.rdev();
@@ -319,6 +319,7 @@ impl Display {
             libc::major(card_device),
             libc::minor(card_device)
         ));
+        let fonts = Fonts::load(&settings.font)?;
         let mut display = Self {
             card,
             outputs: Vec::new(),
@@ -459,6 +460,19 @@ impl Display {
         #[cfg(feature = "gles")]
         {
             self.renderer.as_ref().is_some_and(Renderer::uses_time)
+        }
+        #[cfg(not(feature = "gles"))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn poll_background(&mut self) -> bool {
+        #[cfg(feature = "gles")]
+        {
+            self.renderer
+                .as_mut()
+                .is_some_and(|renderer| renderer.painter.poll_background())
         }
         #[cfg(not(feature = "gles"))]
         {

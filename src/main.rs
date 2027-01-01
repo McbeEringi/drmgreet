@@ -6,10 +6,10 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 use crate::core::{
     config::{Settings, DEFAULT_CONFIG},
-    event_log, sessions,
+    event_log,
 };
 use crate::drm::{Screen, DEFAULT_SHADER};
-use crate::login::{login, Connection};
+use crate::login::{login, Connection, LoginData};
 use std::{
     env,
     io::{self, Write},
@@ -20,11 +20,22 @@ fn run(preview_delay: Option<Duration>, started: Instant) -> Result<()> {
     let preview = preview_delay.is_some();
     let settings = Settings::load();
     let connection = Connection::open(preview_delay)?;
-    let sessions = sessions::load(preview, settings.session_dirs.as_deref());
-    let mut screen = Screen::open(&settings, started, preview)?;
-    login(connection, &sessions, preview, &settings, |form, redraw| {
-        screen.key(form, &sessions, redraw)
-    })
+    let (mut screen, data) = std::thread::scope(|scope| -> Result<_> {
+        let data = scope.spawn(|| LoginData::load(preview, &settings));
+        let screen = Screen::open(&settings, started, preview)?;
+        let data = data
+            .join()
+            .map_err(|_| "login data initialization panicked")?;
+        event_log::log(format_args!("display and login data ready"));
+        Ok((screen, data))
+    })?;
+    login(
+        connection,
+        data,
+        preview,
+        &settings,
+        |form, sessions, redraw| screen.key(form, sessions, redraw),
+    )
 }
 
 fn run_preview(delay: Duration, started: Instant) -> Result<()> {

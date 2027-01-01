@@ -11,6 +11,8 @@ use std::{
     io,
     ops::Range,
     path::Path,
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
 };
 
 const PLATFORM_GBM: egl::Enum = 0x31d7;
@@ -334,22 +336,21 @@ fn decode_background(path: &Path, max_size: u32) -> Result<RgbaImage> {
     Ok(image)
 }
 
-fn load_background(directory: &Path, max_size: u32) -> Option<RgbaImage> {
-    let path = fs::read_dir(directory)
-        .ok()?
-        .flatten()
-        .find(|entry| entry.file_name().as_encoded_bytes().starts_with(b"image."))?
-        .path();
-    match decode_background(&path, max_size) {
-        Ok(image) => Some(image),
-        Err(error) => {
-            crate::core::ui_log::report(format!(
-                "drmgreet: background image {}: {error}",
-                path.display()
-            ));
-            None
-        }
-    }
+type Background = std::result::Result<Option<RgbaImage>, String>;
+
+fn load_background(directory: &Path, max_size: u32) -> Background {
+    let entry = fs::read_dir(directory).ok().and_then(|entries| {
+        entries
+            .flatten()
+            .find(|entry| entry.file_name().as_encoded_bytes().starts_with(b"image."))
+    });
+    let Some(entry) = entry else {
+        return Ok(None);
+    };
+    let path = entry.path();
+    decode_background(&path, max_size)
+        .map(Some)
+        .map_err(|error| format!("background image {}: {error}", path.display()))
 }
 
 fn install_background(
@@ -479,6 +480,7 @@ pub(crate) struct Painter {
     time: Option<glow::UniformLocation>,
     atlas: glow::Texture,
     background: Option<glow::Texture>,
+    background_job: Option<Receiver<Background>>,
     targets: Vec<UiTarget>,
     vao: glow::VertexArray,
     vertex_buffer: glow::Buffer,
@@ -529,8 +531,22 @@ impl Painter {
                 .iter()
                 .map(|&size| UiTarget::open(&gl, size))
                 .collect::<Result<Vec<_>>>()?;
-            let background =
-                install_background(&gl, composite, |size| load_background(background_dir, size))?;
+            let mut background_job = None;
+            let background = install_background(&gl, composite, |max_size| {
+                let directory = background_dir.to_owned();
+                let (sender, receiver) = mpsc::channel();
+                match thread::Builder::new()
+                    .name("drmgreet-wallpaper".into())
+                    .spawn(move || {
+                        let _ = sender.send(load_background(&directory, max_size));
+                    }) {
+                    Ok(_) => background_job = Some(receiver),
+                    Err(error) => crate::core::ui_log::report(format!(
+                        "drmgreet: could not start background image loader: {error}"
+                    )),
+                }
+                None
+            })?;
             Ok(Self {
                 gl,
                 program,
@@ -541,6 +557,7 @@ impl Painter {
                 time,
                 atlas,
                 background,
+                background_job,
                 targets,
                 vao,
                 vertex_buffer,
@@ -550,6 +567,42 @@ impl Painter {
                 shelf_height: 0,
                 vertices: Vec::new(),
             })
+        }
+    }
+
+    pub(crate) fn poll_background(&mut self) -> bool {
+        let Some(job) = &self.background_job else {
+            return false;
+        };
+        let result = match job.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err("background image loader disconnected".into()),
+            Ok(result) => result,
+        };
+        self.background_job = None;
+        match result {
+            Ok(Some(image)) => {
+                match install_background(&self.gl, self.composite, |_| Some(image)) {
+                    Ok(texture) => {
+                        if let Some(old) = std::mem::replace(&mut self.background, texture) {
+                            unsafe { self.gl.delete_texture(old) };
+                        }
+                        crate::core::event_log::log(format_args!("background image uploaded"));
+                        true
+                    }
+                    Err(error) => {
+                        crate::core::ui_log::report(format!(
+                            "drmgreet: background image upload: {error}"
+                        ));
+                        false
+                    }
+                }
+            }
+            Ok(None) => false,
+            Err(error) => {
+                crate::core::ui_log::report(format!("drmgreet: {error}"));
+                false
+            }
         }
     }
 
@@ -769,11 +822,11 @@ mod tests {
         let result = (|| -> Result<()> {
             let image = RgbaImage::from_fn(1, 2, |_, y| image::Rgba([0, y as u8, 0, 255]));
             image.save(&path)?;
-            let decoded = load_background(&directory, 8).expect("decoded background");
+            let decoded = load_background(&directory, 8)?.expect("decoded background");
             assert_eq!(decoded.dimensions(), (1, 2));
             assert_eq!(decoded.get_pixel(0, 0).0, [0, 1, 0, 255]);
             fs::write(&path, b"invalid PNG")?;
-            assert!(load_background(&directory, 8).is_none());
+            assert!(load_background(&directory, 8).is_err());
             Ok(())
         })();
         let _ = fs::remove_file(path);
@@ -890,20 +943,26 @@ mod tests {
         assert!((25..=26).contains(&frame[pixel(10, 25)]));
         assert_eq!(frame[pixel(4, 5)], 255);
 
-        let background = install_background(&painter.gl, painter.composite, |_| {
-            Some(RgbaImage::from_fn(4, 2, |x, y| {
-                image::Rgba(if x == 0 || x == 3 {
-                    [255, 0, 0, 255]
-                } else if y == 0 {
-                    [0, 0, 255, 255]
-                } else {
-                    [0, 255, 0, 255]
-                })
-            }))
-        })?;
-        if let Some(old) = std::mem::replace(&mut painter.background, background) {
-            unsafe { painter.gl.delete_texture(old) };
-        }
+        let (sender, receiver) = mpsc::channel();
+        painter.background_job = Some(receiver);
+        assert!(
+            !painter.poll_background(),
+            "pending image leaves the first frame intact"
+        );
+        sender.send(Ok(Some(RgbaImage::from_fn(4, 2, |x, y| {
+            image::Rgba(if x == 0 || x == 3 {
+                [255, 0, 0, 255]
+            } else if y == 0 {
+                [0, 0, 255, 255]
+            } else {
+                [0, 255, 0, 255]
+            })
+        }))))?;
+        assert!(
+            painter.poll_background(),
+            "completed image requests a redraw"
+        );
+        assert!(!painter.poll_background(), "image is only uploaded once");
         painter.finish(0, [0.0; 4], 0.0, 0.0);
         let frame = read_frame(&painter);
         assert_eq!(&frame[pixel(16, 0)..][..3], &[0, 255, 0]);

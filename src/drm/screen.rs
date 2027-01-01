@@ -10,7 +10,7 @@ use crate::core::{
     text_template::TextFrame,
 };
 use crate::Result;
-use crossterm::{event::KeyEvent, terminal};
+use crossterm::event::KeyEvent;
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -43,12 +43,6 @@ pub(crate) struct Screen<'a> {
     notice: NoticeFade,
     focus: Option<Animation>,
     alignment: HashMap<(u16, u16), [Option<FieldAnimation>; 3]>,
-}
-
-impl Drop for Screen<'_> {
-    fn drop(&mut self) {
-        let _ = terminal::disable_raw_mode();
-    }
 }
 
 const ANIMATION_FRAME: Duration = Duration::from_millis(16);
@@ -393,7 +387,6 @@ impl<'a> Screen<'a> {
         signal_hook::flag::register(libc::SIGWINCH, resized.clone())?;
         let display = Display::open(settings)?;
         let input = Input::open()?;
-        terminal::enable_raw_mode()?;
         let uses_battery = settings.panel.iter().flat_map(|panel| &panel.entry).any(|entry| {
             matches!(entry, Entry::Text(_, _, Some(condition)) if condition.uses_battery())
                 || matches!(entry, Entry::Text(crate::core::config::TextSettings::Template(template), ..) if template.uses_battery())
@@ -495,12 +488,15 @@ impl<'a> Screen<'a> {
                 return Err("interrupted".into());
             }
             redraw |= self.resized.swap(false, Ordering::Relaxed);
+            let display_active = self.display.update()?;
+            if display_active && self.startup_time.is_some() {
+                redraw |= self.display.poll_background();
+            }
             let messages = crate::core::ui_log::take();
             if !messages.is_empty() {
                 crate::core::ui_log::prepend(&mut self.log, &messages);
                 self.log_revision = self.log_revision.wrapping_add(1);
             }
-            let display_active = self.display.update()?;
             let mut text_frame = TextFrame::new(self.startup_time.as_deref());
             text_frame.preview = self.preview;
             text_frame.keybinds = Some(&self.settings.keybinds);

@@ -187,38 +187,65 @@ fn request_power_change(command: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) struct LoginData {
+    sessions: Vec<Session>,
+    state: State,
+    accounts: Vec<String>,
+}
+
+impl LoginData {
+    pub(crate) fn load(preview: bool, settings: &Settings) -> Self {
+        Self {
+            sessions: sessions::load(preview, settings.session_dirs.as_deref()),
+            state: if preview {
+                State::default()
+            } else {
+                State::load()
+            },
+            accounts: load_accounts(preview),
+        }
+    }
+}
+
+fn load_accounts(preview: bool) -> Vec<String> {
+    if preview {
+        vec!["demo".into(), "guest".into()]
+    } else {
+        users()
+    }
+}
+
 pub(crate) fn login(
     connection: Connection,
-    sessions: &[Session],
+    data: LoginData,
     preview: bool,
     settings: &Settings,
-    read_key: impl FnMut(&mut Form, bool) -> Result<Option<KeyEvent>>,
+    mut read_key: impl FnMut(&mut Form, &[Session], bool) -> Result<Option<KeyEvent>>,
 ) -> Result<()> {
     let transport = BackgroundTransport {
         connection,
         pending: None,
     };
-    let state = if preview {
-        State::default()
-    } else {
-        State::load()
-    };
-    login_with_keys(state, transport, sessions, preview, settings, read_key)
+    login_with_accounts(
+        data.state,
+        transport,
+        &data.sessions,
+        &data.accounts,
+        preview,
+        settings,
+        |form, redraw| read_key(form, &data.sessions, redraw),
+    )
 }
 
-fn login_with_keys(
+fn login_with_accounts(
     mut state: State,
     mut transport: impl LoginTransport,
     sessions: &[Session],
+    accounts: &[String],
     preview: bool,
     settings: &Settings,
     mut read_key: impl FnMut(&mut Form, bool) -> Result<Option<KeyEvent>>,
 ) -> Result<()> {
-    let accounts = if preview {
-        vec!["demo".into(), "guest".into()]
-    } else {
-        users()
-    };
     let preferred = |user: &str| {
         if user.is_empty() {
             return None;
@@ -501,6 +528,25 @@ fn login_with_keys(
 
 #[cfg(test)]
 mod tests {
+    fn login_with_keys(
+        state: State,
+        transport: impl LoginTransport,
+        sessions: &[Session],
+        preview: bool,
+        settings: &Settings,
+        read_key: impl FnMut(&mut Form, bool) -> Result<Option<KeyEvent>>,
+    ) -> Result<()> {
+        login_with_accounts(
+            state,
+            transport,
+            sessions,
+            &load_accounts(preview),
+            preview,
+            settings,
+            read_key,
+        )
+    }
+
     use super::super::ipc::Connection;
     use super::*;
     use crossterm::event::{KeyCode, KeyModifiers};
