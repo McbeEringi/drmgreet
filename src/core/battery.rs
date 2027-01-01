@@ -26,7 +26,7 @@ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct BatterySettings {
     pub(crate) device: Option<String>,
-    pub(crate) status: [String; 7],
+    pub(crate) state: [String; 7],
     pub(crate) glyph: Vec<String>,
 }
 

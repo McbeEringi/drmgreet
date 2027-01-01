@@ -195,12 +195,12 @@ capture path="/tmp/drmgreet-{}.png" notice="{} captured!"
 
 `${battery}` や `${keybind}` と書くと、オブジェクト全体を1行ずつ `key : value` 形式で表示します。取得できない値や未割り当ての操作の行は省略します。
 
-`battery` ブロックで電池と表示文字列を設定します。状態名は `charging`、`discharging`、`empty`、`fully-charged`、`pending-charge`、`pending-discharge`、`unknown` です。従来の `full` と `not-charging` も、それぞれ `fully-charged` と `pending-charge` として指定できます。省略した状態は空文字になります。`glyph` は残量の低い順に並べます。 位置引数は複数文字でも1引数につき1段階です。`glyph pattern="▁-█"` と書くと、`password-mask` と同じ記法で範囲を展開します。展開順と重複を保持します。同じ `glyph` ノードでは位置引数と `pattern=` のどちらか一方を使います。
+`battery` ブロックで電池と表示文字列を設定します。`state` に指定できる状態名は `charging`、`discharging`、`empty`、`fully-charged`、`pending-charge`、`pending-discharge`、`unknown` です。従来の `full` と `not-charging` も、それぞれ `fully-charged` と `pending-charge` として指定できます。省略した状態は空文字になります。`glyph` は残量の低い順に並べます。 位置引数は複数文字でも1引数につき1段階です。`glyph pattern="▁-█"` と書くと、`password-mask` と同じ記法で範囲を展開します。展開順と重複を保持します。同じ `glyph` ノードでは位置引数と `pattern=` のどちらか一方を使います。
 
 ```kdl
 battery {
     device "BAT1"
-    status charging="⚡ " fully-charged="満充電 "
+    state charging="⚡ " fully-charged="満充電 "
     glyph "󰂎" "󰁺" "󰁼" "󰁾" "󰂀" "󰂂" "󰁹"
 }
 

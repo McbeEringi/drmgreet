@@ -483,11 +483,11 @@ fn parse_battery(node: &KdlNode) -> Result<BatterySettings> {
                 }
                 settings.device = Some(name);
             }
-            "status" if child.children().is_none() => {
+            "state" if child.children().is_none() => {
                 for (name, value) in properties(child, child.entries())? {
-                    let status = Status::named(name)
-                        .ok_or_else(|| format!("battery: unknown status {name}"))?;
-                    settings.status[status as usize] = string(child, value)?;
+                    let state = Status::named(name)
+                        .ok_or_else(|| format!("battery: unknown state {name}"))?;
+                    settings.state[state as usize] = string(child, value)?;
                 }
             }
             "glyph" if child.children().is_none() => {
@@ -674,7 +674,7 @@ mod tests {
     #[test]
     fn battery_config_accepts_a_device_name_and_a_conditional_entry() -> Result<()> {
         let settings = Settings::parse(
-            r#"battery { device "BAT1"; status charging="on" full="full"; glyph "low" "high"; }
+            r#"battery { device "BAT1"; state charging="on" full="full"; glyph "low" "high"; }
 panel {
     session
     user
@@ -683,7 +683,7 @@ panel {
 }"#,
         )?;
         assert_eq!(settings.battery.device.as_deref(), Some("BAT1"));
-        assert_eq!(settings.battery.status[Status::Full as usize], "full");
+        assert_eq!(settings.battery.state[Status::Full as usize], "full");
         assert_eq!(settings.battery.glyph(50), Some("high"));
         assert!(matches!(
             &settings.panel[0].entry[3],

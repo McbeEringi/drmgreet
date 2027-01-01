@@ -199,7 +199,7 @@ impl Part {
             }
             Self::BatteryGlyph => frame.battery_settings?.glyph(frame.battery.percentage?)?,
             Self::BatteryState => {
-                let value = &frame.battery_settings?.status[frame.battery.state? as usize];
+                let value = &frame.battery_settings?.state[frame.battery.state? as usize];
                 if value.is_empty() {
                     return None;
                 }
