@@ -106,6 +106,24 @@ impl Keyboard {
         }
     }
 
+    pub(super) fn vt_switch(&self, code: u32) -> Option<u32> {
+        if !self
+            .state
+            .mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE)
+            || !self
+                .state
+                .mod_name_is_active(xkb::MOD_NAME_ALT, xkb::STATE_MODS_EFFECTIVE)
+        {
+            return None;
+        }
+        // Physical Linux F keys remain usable even when the selected XKB layout remaps them.
+        match code {
+            59..=68 => Some(code - 58),
+            87..=88 => Some(code - 76),
+            _ => None,
+        }
+    }
+
     pub(super) fn repeats(&self, code: u32) -> bool {
         self.keymap.key_repeats(xkb::Keycode::new(code + 8))
     }

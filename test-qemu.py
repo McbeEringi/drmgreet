@@ -51,10 +51,12 @@ udevadm settle --timeout=5 || fail 'cannot initialize input devices'
 
 fc-match --format 'QEMU drmgreet: Fontconfig matched %{family} (%{file})\n' -- "$font_pattern"
 
+@SEATD_SETUP@
+
 while :; do
     printf 'QEMU drmgreet: starting DRM preview on tty1\n'
     status=0
-    setsid --ctty --wait /usr/bin/drmgreet --preview --auth-delay-ms @PREVIEW_AUTH_DELAY_MS@ </dev/tty1 >/dev/tty1 || status=$?
+    setsid --ctty --wait @PREVIEW_LAUNCH@ --preview --auth-delay-ms @PREVIEW_AUTH_DELAY_MS@ </dev/tty1 >/dev/tty1 || status=$?
     printf 'QEMU drmgreet: preview exited with status %s\n' "$status"
     printf '\nEnter: run the preview again. Close the QEMU window to quit.\n' >/dev/tty1
     setsid --ctty --wait /bin/sh -c 'read -r unused' </dev/tty1 >/dev/tty1 2>&1
@@ -240,7 +242,7 @@ def add_input_support(guest):
             copy_into(guest, locale / name)
 
 
-def populate_guest(work, guest, binary, version, busybox, localtime, config, shader, background, renderer):
+def populate_guest(work, guest, binary, version, busybox, localtime, config, shader, background, renderer, seatd):
     pattern, shader = prepare_config(work, binary, config, shader)
     prepare_fonts(work, pattern)
     for relative in ("proc", "sys", "dev", "run", "var/cache/fontconfig", os.getcwd().lstrip("/")):
@@ -275,12 +277,34 @@ def populate_guest(work, guest, binary, version, busybox, localtime, config, sha
     if not re.fullmatch(r"[0-9]{1,10}", delay) or int(delay) > 2**32 - 1:
         raise ValueError("GREETER_QEMU_AUTH_DELAY_MS must be an unsigned 32-bit integer")
     renderer_env = "export LIBGL_ALWAYS_SOFTWARE=1" if renderer == "gles" else ""
-    init = GUEST_INIT.replace("@RENDERER_ENV@", renderer_env)
+    seatd_setup = ""
+    preview_launch = "/usr/bin/drmgreet"
+    if seatd:
+        for name in ("seatd", "setpriv"):
+            add_binary(guest, Path(shutil.which(name)), f"/usr/bin/{name}")
+        (guest / "etc/group").write_text("seat:x:1000:\n")
+        (guest / "etc/passwd").write_text("greeter:x:1000:1000::/:/bin/sh\n")
+        seatd_setup = r"""
+export SEATD_SOCK=/run/seatd.sock
+seatd -g seat &
+attempts=0
+until [ -S "$SEATD_SOCK" ]; do
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt 50 ] || fail 'seatd socket is unavailable'
+    sleep 0.1
+done
+# Allocate VT2 for testing Ctrl+Alt+F2 and returning to the greeter.
+printf 'QEMU seatd: VT2\n' >/dev/tty2
+"""
+        preview_launch = "setpriv --reuid 1000 --regid 1000 --clear-groups /usr/bin/drmgreet --seatd"
+    init = (GUEST_INIT.replace("@RENDERER_ENV@", renderer_env)
+            .replace("@SEATD_SETUP@", seatd_setup)
+            .replace("@PREVIEW_LAUNCH@", preview_launch))
     (guest / "drmgreet-init").write_text(init.replace("@PREVIEW_AUTH_DELAY_MS@", str(int(delay))))
     (guest / "drmgreet-init").chmod(0o755)
 
 
-def build_image(root, output, kernel_version, busybox, localtime, config, shader, background, renderer):
+def build_image(root, output, kernel_version, busybox, localtime, config, shader, background, renderer, seatd):
     cargo_target = root / "target/cpu" if renderer == "cpu" else output / "cargo"
     features = ["--no-default-features"] if renderer == "cpu" else ["--features", "gles"]
     subprocess.run(
@@ -295,7 +319,7 @@ def build_image(root, output, kernel_version, busybox, localtime, config, shader
         work = Path(directory)
         guest = work / "root"
         populate_guest(work, guest, cargo_target / "release/drmgreet",
-                       kernel_version, busybox, localtime, config, shader, background, renderer)
+                       kernel_version, busybox, localtime, config, shader, background, renderer, seatd)
         names = b"".join(os.fsencode(path.relative_to(guest)) + b"\0"
                          for path in sorted(guest.rglob("*")))
         archive = work / "initramfs.cpio"
@@ -327,6 +351,7 @@ def main():
     parser.add_argument("--config", type=Path, help="KDL file to install as /etc/drmgreet/config.kdl")
     parser.add_argument("--shader", type=Path, help="fragment shader to install as /etc/drmgreet/main.frag for GLES")
     parser.add_argument("--image", type=Path, help="background image to install as /etc/drmgreet/image.*")
+    parser.add_argument("--seatd", action="store_true", help="run the guest greeter through seatd as an unprivileged user")
     args = parser.parse_args()
     renderer = os.environ.get("GREETER_QEMU_RENDERER") or "gles"
     if renderer not in ("gles", "cpu"):
@@ -345,6 +370,8 @@ def main():
              "fc-conflist", "fc-match", "fc-list", "date", "zstd", "udevadm"]
     if renderer == "gles":
         tools.append("ldconfig")
+    if args.seatd:
+        tools.extend(("seatd", "setpriv"))
     if not args.build_only:
         tools.append("qemu-system-x86_64")
     for tool in tools:
@@ -373,7 +400,7 @@ def main():
 
     root = Path(__file__).resolve().parent
     image = build_image(root, root / "target/qemu", kernel_version,
-                        busybox, timezone_file(), config, args.shader, args.image, renderer)
+                        busybox, timezone_file(), config, args.shader, args.image, renderer, args.seatd)
     print(f"QEMU initramfs: {image}", flush=True)
     if not args.build_only:
         memory = "512" if renderer == "cpu" else "1024"

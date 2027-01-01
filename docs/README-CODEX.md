@@ -21,7 +21,7 @@
 | Create history directory | `sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf`. The owner is `greeter` |
 | Stage package files | Use `DESTDIR`. Override destinations with `PREFIX`, `BINDIR`, `DATADIR`, or `TMPFILESDIR` |
 
-- Build dependencies include Cargo, make, pkg-config, `date`, and Fontconfig development files, libinput, libudev, libxkbcommon, and xkeyboard-config data. The GLES build also uses EGL and GBM.
+- Build dependencies include Cargo, make, pkg-config, `date`, and Fontconfig development files, libinput, libudev, libxkbcommon, libseat, and xkeyboard-config data. The GLES build also uses EGL and GBM.
 - CJK and supplementary-plane Nerd Fonts glyphs are available through fallback fonts that contain them. On Arch Linux, examples are `noto-fonts-cjk` and `ttf-nerd-fonts-symbols`.
 - The runtime configuration path is `/etc/drmgreet/config.kdl`. A missing file uses built-in settings. Read, parse, and validation errors appear in `${log}`, and the greeter starts with the built-in settings.
 
@@ -36,6 +36,19 @@ command = "/usr/bin/drmgreet"
 user = "greeter"
 ```
 
+### Start through seatd
+
+Arch Linux’s packaged `seatd.service` grants socket access to the `seat` group.
+
+```sh
+sudo usermod -aG seat greeter
+sudo systemctl enable --now seatd.service
+```
+
+- Set the greetd command to `"/usr/bin/drmgreet --seatd"`. The next greeter process obtains input and DRM device descriptors through seatd.
+- Ctrl+Alt+F1 through F12 requests a VT switch through seatd. The greeter suspends input on seat disable and reprobes connectors on reacquisition.
+- Without `--seatd`, the greeter opens devices directly under its own user.
+
 ### Preview
 
 - Switch to an unused Linux VT and run `./target/release/drmgreet --preview`. The user needs read and write access to the relevant `/dev/dri/card*` and must be able to acquire DRM master. The user also needs read and write access to the seat’s keyboard event devices under `/dev/input/`.
@@ -49,7 +62,7 @@ user = "greeter"
 - Example dependencies on Arch Linux
 
   ```sh
-  sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga busybox cpio kmod fontconfig zstd tzdata mesa libglvnd python pkgconf libinput libxkbcommon xkeyboard-config systemd
+  sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga busybox cpio kmod fontconfig zstd tzdata mesa libglvnd python pkgconf libinput libxkbcommon xkeyboard-config systemd seatd
   ```
 
 - Example dependencies on Ubuntu 24.04
@@ -58,12 +71,13 @@ user = "greeter"
   sudo apt install build-essential pkg-config python3 qemu-system-x86 qemu-system-gui \
     busybox-static cpio kmod fontconfig libfontconfig-dev zstd tzdata \
     libgbm-dev libegl-dev libegl-mesa0 libgl1-mesa-dri libinput-dev libudev-dev \
-    libxkbcommon-dev xkb-data udev
+    libxkbcommon-dev xkb-data udev libseat-dev seatd
   ```
 
 | Task | Command or setting |
 | --- | --- |
 | Launch | `make test-qemu`. Uses 2D virtio-vga and Mesa software GLES |
+| Compare seatd | `make test-qemu QEMU_ARGS=--seatd`. The guest greeter runs as an unprivileged user |
 | Compare CPU | `make test-qemu GREETER_QEMU_RENDERER=cpu` |
 | Choose input files | `QEMU_ARGS='--config preview.kdl --shader preview.frag --image preview.png'` |
 | Choose resolution | `GREETER_QEMU_RESOLUTION=1920x1200`. Omit to leave the resolution unspecified |

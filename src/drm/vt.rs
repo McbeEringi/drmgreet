@@ -1,3 +1,5 @@
+use crate::seat::Seatd;
+use libseat::SeatEvent;
 use std::{
     fs::File,
     io,
@@ -37,9 +39,14 @@ struct Status {
 
 pub(crate) struct Vt {
     terminal: File,
+    direct: Option<DirectVt>,
+    seat: Option<Seatd>,
+    raw_enabled: bool,
+}
+
+struct DirectVt {
     original: Mode,
     display_mode: libc::c_int,
-    raw_enabled: bool,
     release: Arc<AtomicBool>,
     acquire: Arc<AtomicBool>,
 }
@@ -53,7 +60,7 @@ fn ioctl_result(code: libc::c_int) -> io::Result<()> {
 }
 
 impl Vt {
-    pub(crate) fn open() -> io::Result<Self> {
+    pub(crate) fn open(seatd: bool) -> io::Result<Self> {
         let terminal = File::options().read(true).write(true).open("/dev/tty")?;
         let fd = terminal.as_raw_fd();
         let mut device: libc::c_uint = 0;
@@ -73,53 +80,79 @@ impl Vt {
                 "the controlling VT is not the active Linux console",
             ));
         }
-        if original.mode != 0 || display_mode != 0 {
+        if !seatd && (original.mode != 0 || display_mode != 0) {
             return Err(io::Error::other(
                 "the Linux VT is already under graphics or process control",
             ));
         }
-        let release = Arc::new(AtomicBool::new(false));
-        let acquire = Arc::new(AtomicBool::new(false));
-        signal_hook::flag::register(libc::SIGUSR1, release.clone())?;
-        signal_hook::flag::register(libc::SIGUSR2, acquire.clone())?;
         let mut vt = Self {
             terminal,
-            original,
-            display_mode,
+            direct: None,
+            seat: None,
             raw_enabled: false,
-            release,
-            acquire,
         };
-        let mode = Mode {
-            mode: VT_PROCESS,
-            release: libc::SIGUSR1 as i16,
-            acquire: libc::SIGUSR2 as i16,
-            ..Mode::default()
-        };
-        // VT_SETMODE reads a struct vt_mode; KDSETMODE takes an integer value.
-        unsafe {
-            ioctl_result(libc::ioctl(fd, VT_SETMODE, &mode))?;
-            ioctl_result(libc::ioctl(fd, KDSETMODE, KD_GRAPHICS))?;
-        }
         crossterm::terminal::enable_raw_mode()?;
         vt.raw_enabled = true;
+        if seatd {
+            vt.seat = Some(Seatd::open()?);
+        } else {
+            let release = Arc::new(AtomicBool::new(false));
+            let acquire = Arc::new(AtomicBool::new(false));
+            signal_hook::flag::register(libc::SIGUSR1, release.clone())?;
+            signal_hook::flag::register(libc::SIGUSR2, acquire.clone())?;
+            vt.direct = Some(DirectVt {
+                original,
+                display_mode,
+                release,
+                acquire,
+            });
+            let mode = Mode {
+                mode: VT_PROCESS,
+                release: libc::SIGUSR1 as i16,
+                acquire: libc::SIGUSR2 as i16,
+                ..Mode::default()
+            };
+            unsafe {
+                ioctl_result(libc::ioctl(fd, VT_SETMODE, &mode))?;
+                ioctl_result(libc::ioctl(fd, KDSETMODE, KD_GRAPHICS))?;
+            }
+        }
         Ok(vt)
     }
 
-    pub(crate) fn release_requested(&self) -> bool {
-        self.release.swap(false, Ordering::Relaxed)
+    pub(crate) fn seat(&self) -> Option<&Seatd> {
+        self.seat.as_ref()
     }
 
-    pub(crate) fn acquire_requested(&self) -> bool {
-        self.acquire.swap(false, Ordering::Relaxed)
+    pub(crate) fn next_event(&self) -> io::Result<Option<SeatEvent>> {
+        if let Some(seat) = &self.seat {
+            return seat.next_event();
+        }
+        let Some(direct) = &self.direct else {
+            return Ok(None);
+        };
+        if direct.release.swap(false, Ordering::Relaxed) {
+            Ok(Some(SeatEvent::Disable))
+        } else if direct.acquire.swap(false, Ordering::Relaxed) {
+            Ok(Some(SeatEvent::Enable))
+        } else {
+            Ok(None)
+        }
     }
 
     pub(crate) fn acknowledge_release(&self) -> io::Result<()> {
-        self.acknowledge(1)
+        match &self.seat {
+            Some(seat) => seat.disable(),
+            None => self.acknowledge(1),
+        }
     }
 
     pub(crate) fn acknowledge_acquire(&self) -> io::Result<()> {
-        self.acknowledge(2)
+        if self.seat.is_some() {
+            Ok(())
+        } else {
+            self.acknowledge(2)
+        }
     }
 
     fn acknowledge(&self, operation: libc::c_int) -> io::Result<()> {
@@ -136,12 +169,13 @@ impl Drop for Vt {
             unsafe { libc::tcflush(fd, libc::TCIFLUSH) };
             let _ = crossterm::terminal::disable_raw_mode();
         }
+        let Some(direct) = &self.direct else { return };
         // Both saved values came from this VT and live through the calls.
         unsafe {
-            libc::ioctl(fd, KDSETMODE, self.display_mode);
+            libc::ioctl(fd, KDSETMODE, direct.display_mode);
             // A release signal can arrive just before normal process exit.
             libc::ioctl(fd, VT_RELDISP, 1 as libc::c_int);
-            libc::ioctl(fd, VT_SETMODE, &self.original);
+            libc::ioctl(fd, VT_SETMODE, &direct.original);
         }
     }
 }

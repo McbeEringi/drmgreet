@@ -27,6 +27,7 @@ input = { version = "0.8.3", default-features = false, features = ["udev"] }
 udev = "0.7"
 xkbcommon = { version = "0.7", default-features = false }
 async-io = "2"
+libseat = { version = "0.2.4", default-features = false }
 
 [features]
 default = ["gles"]

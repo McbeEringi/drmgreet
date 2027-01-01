@@ -21,7 +21,7 @@
 | 履歴ディレクトリ作成 | `sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf`。所有者は `greeter` |
 | パッケージ用ステージング | `DESTDIR`。配置先は `PREFIX`、`BINDIR`、`DATADIR`、`TMPFILESDIR` で指定可能 |
 
-- ビルドには Cargo、make、pkg-config、`date`、Fontconfig、libinput、libudev、libxkbcommon の開発ファイルと XKB 配列データが必要です。GLES ビルドには EGL・GBM も必要です。
+- ビルドには Cargo、make、pkg-config、`date`、Fontconfig、libinput、libudev、libxkbcommon、libseat の開発ファイルと XKB 配列データが必要です。GLES ビルドには EGL・GBM も必要です。
 - CJK や BMP 外の Nerd Fonts アイコンも、対象グリフを含むフォントがあればフォールバックで表示できます。Arch Linux での例は `noto-fonts-cjk` と `ttf-nerd-fonts-symbols` です。
 - 設定は `/etc/drmgreet/config.kdl`。ファイルがなければ組み込み設定で起動し、読込・構文・検証エラーがあれば `${log}` に記録して組み込み設定に戻ります。
 
@@ -36,6 +36,19 @@ command = "/usr/bin/drmgreet"
 user = "greeter"
 ```
 
+### seatd 経由で起動する
+
+Arch Linux の標準 `seatd.service` は `seat` グループにソケットへのアクセスを許可します。
+
+```sh
+sudo usermod -aG seat greeter
+sudo systemctl enable --now seatd.service
+```
+
+- greetd の `command` を `"/usr/bin/drmgreet --seatd"` に変更します。次に起動する greeter が、入力と DRM デバイスの FD を seatd から取得します。
+- `Ctrl+Alt+F1`〜`F12` は seatd に VT 切り替えを要求します。無効化通知で入力を停止し、再取得時にコネクタを再確認します。
+- `--seatd` の指定がない場合は、実行ユーザーがデバイスを直接開きます。
+
 ### プレビュー
 
 - 空いている Linux VT へ切り替え、`./target/release/drmgreet --preview` を実行します。実行ユーザーには対象の `/dev/dri/card*` の読み書きと DRM master の取得に加え、対象 seat の `/dev/input/` 以下のキーボードデバイスを読み書きする権限が必要です。
@@ -49,7 +62,7 @@ user = "greeter"
 - Arch Linux の依存パッケージ例
 
   ```sh
-  sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga busybox cpio kmod fontconfig zstd tzdata mesa libglvnd python pkgconf libinput libxkbcommon xkeyboard-config systemd
+  sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga busybox cpio kmod fontconfig zstd tzdata mesa libglvnd python pkgconf libinput libxkbcommon xkeyboard-config systemd seatd
   ```
 
 - Ubuntu 24.04 の依存パッケージ例
@@ -58,12 +71,13 @@ user = "greeter"
   sudo apt install build-essential pkg-config python3 qemu-system-x86 qemu-system-gui \
     busybox-static cpio kmod fontconfig libfontconfig-dev zstd tzdata \
     libgbm-dev libegl-dev libegl-mesa0 libgl1-mesa-dri libinput-dev libudev-dev \
-    libxkbcommon-dev xkb-data udev
+    libxkbcommon-dev xkb-data udev libseat-dev seatd
   ```
 
 | 目的 | コマンド・指定 |
 | --- | --- |
 | 起動 | `make test-qemu`。2D virtio-vga と Mesa のソフトウェア GLES |
+| seatd で比較 | `make test-qemu QEMU_ARGS=--seatd`。ゲストの greeter は非特権ユーザーで実行 |
 | CPU で比較 | `make test-qemu GREETER_QEMU_RENDERER=cpu` |
 | ファイルを指定 | `QEMU_ARGS='--config preview.kdl --shader preview.frag --image preview.png'` |
 | 解像度 | `GREETER_QEMU_RESOLUTION=1920x1200`。省略時は明示指定なし |

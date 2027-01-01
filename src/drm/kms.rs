@@ -10,6 +10,7 @@ use crate::Result;
 use crate::{
     config::Settings,
     event_log,
+    seat::{SeatDevice, Seatd},
     ui::layout::{Layout, Shape},
 };
 #[cfg(feature = "gles")]
@@ -34,11 +35,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Card(File);
+struct Card {
+    file: File,
+    seat_device: Option<SeatDevice>,
+}
 
 impl AsFd for Card {
     fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0.as_fd()
+        self.file.as_fd()
     }
 }
 
@@ -160,7 +164,7 @@ fn assign_crtc(
     false
 }
 
-fn open_card() -> Result<(Card, Vec<Output>)> {
+fn open_card(seat: Option<&Seatd>) -> Result<(Card, Vec<Output>)> {
     let mut candidates: Vec<_> = fs::read_dir("/dev/dri")
         .map_err(|error| io::Error::new(error.kind(), format!("cannot list /dev/dri: {error}")))?
         .filter_map(|entry| entry.ok())
@@ -177,8 +181,20 @@ fn open_card() -> Result<(Card, Vec<Output>)> {
     let mut errors = Vec::new();
     for path in candidates {
         let opened = (|| {
-            let card = Card(File::options().read(true).write(true).open(&path)?);
-            card.acquire_master_lock()?;
+            let card = if let Some(seat) = seat {
+                let (fd, lease) = seat.open_device(&path)?;
+                Card {
+                    file: File::from(fd),
+                    seat_device: Some(lease),
+                }
+            } else {
+                let card = Card {
+                    file: File::options().read(true).write(true).open(&path)?,
+                    seat_device: None,
+                };
+                card.acquire_master_lock()?;
+                card
+            };
             let outputs = Output::find(&card, Probe::All)?;
             if outputs.is_empty() {
                 return Err(io::Error::other(
@@ -305,8 +321,8 @@ pub(crate) struct Display {
 impl Display {
     pub(crate) fn open(settings: &Settings, vt: Vt) -> Result<Self> {
         let hotplug = Monitor::open()?;
-        let (card, outputs) = open_card()?;
-        let card_device = card.0.metadata()?.rdev();
+        let (card, outputs) = open_card(vt.seat())?;
+        let card_device = card.file.metadata()?.rdev();
         event_log::log(format_args!(
             "selected DRM card {}:{}",
             libc::major(card_device),
@@ -381,7 +397,7 @@ impl Display {
         #[cfg(feature = "gles")]
         if !outputs.is_empty() {
             let sizes: Vec<_> = outputs.iter().map(|output| output.mode.size()).collect();
-            self.renderer = Some(Renderer::open(self.card.0.try_clone()?, &sizes).map_err(
+            self.renderer = Some(Renderer::open(self.card.file.try_clone()?, &sizes).map_err(
                 |error| {
                     io::Error::other(format!("could not start GLES on the DRM device: {error}"))
                 },
@@ -408,19 +424,30 @@ impl Display {
         &mut self,
         mut set_input_active: impl FnMut(bool) -> io::Result<()>,
     ) -> io::Result<bool> {
-        if self.vt.release_requested() && self.active {
-            set_input_active(false)?;
-            self.card.release_master_lock()?;
-            self.active = false;
-            self.vt.acknowledge_release()?;
-        }
-        let acquired = self.vt.acquire_requested();
-        if acquired {
-            self.vt.acknowledge_acquire()?;
-            self.card.acquire_master_lock()?;
-            set_input_active(true)?;
-            self.active = true;
-            self.needs_modeset = !self.outputs.is_empty();
+        let mut acquired = false;
+        while let Some(event) = self.vt.next_event()? {
+            match event {
+                libseat::SeatEvent::Disable if self.active => {
+                    set_input_active(false)?;
+                    if self.card.seat_device.is_none() {
+                        self.card.release_master_lock()?;
+                    }
+                    self.active = false;
+                    self.vt.acknowledge_release()?;
+                    acquired = false;
+                }
+                libseat::SeatEvent::Enable if !self.active => {
+                    self.vt.acknowledge_acquire()?;
+                    if self.card.seat_device.is_none() {
+                        self.card.acquire_master_lock()?;
+                    }
+                    set_input_active(true)?;
+                    self.active = true;
+                    self.needs_modeset = !self.outputs.is_empty();
+                    acquired = true;
+                }
+                _ => {}
+            }
         }
         let changes = self.hotplug.changes(self.card_device)?;
         let probe = if acquired {
@@ -681,7 +708,7 @@ fn present(
 impl Drop for Display {
     fn drop(&mut self) {
         self.clear_outputs();
-        if self.active {
+        if self.active && self.card.seat_device.is_none() {
             let _ = self.card.release_master_lock();
         }
     }

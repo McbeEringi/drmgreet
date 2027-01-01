@@ -380,7 +380,12 @@ fn paint(
 }
 
 impl<'a> Screen<'a> {
-    pub(crate) fn open(settings: &'a Settings, started: Instant, preview: bool) -> Result<Self> {
+    pub(crate) fn open(
+        settings: &'a Settings,
+        started: Instant,
+        preview: bool,
+        seatd: bool,
+    ) -> Result<Self> {
         let stopping = Arc::new(AtomicBool::new(false));
         for signal in [
             signal_hook::consts::SIGTERM,
@@ -391,21 +396,22 @@ impl<'a> Screen<'a> {
         }
         let resized = Arc::new(AtomicBool::new(false));
         signal_hook::flag::register(libc::SIGWINCH, resized.clone())?;
-        let vt = Vt::open().map_err(|error| {
+        let vt = Vt::open(seatd).map_err(|error| {
             io::Error::new(
                 error.kind(),
-                format!("DRM needs a controlling Linux text VT: {error}"),
+                format!("could not acquire the controlling Linux VT: {error}"),
             )
         })?;
         event_log::log(format_args!("VT acquired and terminal raw mode enabled"));
         let (input, display) = thread::scope(|scope| -> Result<_> {
             let system_layout = scope.spawn(input::system_layout);
-            let devices = Input::open_devices()?;
+            let seat = vt.seat().cloned();
+            let devices = Input::open_devices(seat.clone())?;
             let display = Display::open(settings, vt)?;
             let system_layout = system_layout
                 .join()
                 .map_err(|_| "system XKB lookup panicked")?;
-            let input = Input::new(devices, &settings.keyboard, system_layout)?;
+            let input = Input::new(devices, seat, &settings.keyboard, system_layout)?;
             Ok((input, display))
         })?;
         let uses_battery = settings

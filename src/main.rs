@@ -4,6 +4,7 @@ mod drm;
 mod event_log;
 mod input;
 mod login;
+mod seat;
 mod ui;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -18,13 +19,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn run(preview_delay: Option<Duration>, started: Instant) -> Result<()> {
+fn run(preview_delay: Option<Duration>, started: Instant, seatd: bool) -> Result<()> {
     let preview = preview_delay.is_some();
     let settings = Settings::load();
     let connection = Connection::open(preview_delay)?;
     let (mut screen, data) = std::thread::scope(|scope| -> Result<_> {
         let data = scope.spawn(|| LoginData::load(preview, &settings));
-        let screen = Screen::open(&settings, started, preview)?;
+        let screen = Screen::open(&settings, started, preview, seatd)?;
         let data = data
             .join()
             .map_err(|_| "login data initialization panicked")?;
@@ -40,8 +41,8 @@ fn run(preview_delay: Option<Duration>, started: Instant) -> Result<()> {
     )
 }
 
-fn run_preview(delay: Duration, started: Instant) -> Result<()> {
-    run(Some(delay), started)?;
+fn run_preview(delay: Duration, started: Instant, seatd: bool) -> Result<()> {
+    run(Some(delay), started, seatd)?;
     println!("Preview: demo login accepted. No session started.");
     Ok(())
 }
@@ -54,14 +55,23 @@ fn main() {
         event_log::enable(started);
         event_log::log(format_args!("build time: {}", env!("DRMGREET_BUILD_TIME")));
     }
+    let seatd = args
+        .iter()
+        .position(|arg| arg == "--seatd")
+        .is_some_and(|index| {
+            args.remove(index);
+            // Select the backend before spawning any application threads.
+            env::set_var("LIBSEAT_BACKEND", "seatd");
+            true
+        });
     let result = match args.as_slice() {
-        [] => run(None, started),
-        [arg] if arg == "--preview" => run_preview(Duration::ZERO, started),
+        [] => run(None, started, seatd),
+        [arg] if arg == "--preview" => run_preview(Duration::ZERO, started, seatd),
         [preview, option, delay] if preview == "--preview" && option == "--auth-delay-ms" => delay
             .to_str()
             .and_then(|value| value.parse::<u32>().ok())
             .ok_or_else(|| "--auth-delay-ms expects an unsigned integer".into())
-            .and_then(|ms| run_preview(Duration::from_millis(ms.into()), started)),
+            .and_then(|ms| run_preview(Duration::from_millis(ms.into()), started, seatd)),
         [arg] if arg == "--print-default-config" => io::stdout()
             .lock()
             .write_all(DEFAULT_CONFIG.as_bytes())
@@ -79,7 +89,7 @@ fn main() {
             .map_err(Into::into),
         _ => {
             eprintln!(
-                "Usage: drmgreet [--debug-events] [--preview [--auth-delay-ms MS] | --print-default-config | --print-config-font PATH | --print-default-shader]"
+                "Usage: drmgreet [--debug-events] [--seatd] [--preview [--auth-delay-ms MS] | --print-default-config | --print-config-font PATH | --print-default-shader]"
             );
             std::process::exit(2);
         }

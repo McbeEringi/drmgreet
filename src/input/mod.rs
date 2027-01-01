@@ -1,7 +1,10 @@
 pub(crate) mod keybinds;
 mod keyboard;
 
-use crate::config::KeyboardSettings;
+use crate::{
+    config::KeyboardSettings,
+    seat::{SeatDevice, Seatd},
+};
 use crossterm::event::{KeyEvent, KeyEventKind};
 use input::{
     event::{
@@ -15,10 +18,10 @@ pub(crate) use keyboard::system_layout;
 use keyboard::Keyboard;
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs::File,
     io,
-    os::fd::{AsRawFd, OwnedFd},
+    os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd},
     path::Path,
     time::{Duration, Instant},
 };
@@ -27,7 +30,10 @@ use xkbcommon::xkb::KeyDirection;
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(33);
 
-struct Devices;
+struct Devices {
+    seat: Option<Seatd>,
+    leases: HashMap<RawFd, SeatDevice>,
+}
 
 impl LibinputInterface for Devices {
     fn open_restricted(&mut self, path: &Path, flags: i32) -> Result<OwnedFd, i32> {
@@ -44,25 +50,35 @@ impl LibinputInterface for Devices {
         {
             return Err(-libc::ENODEV);
         }
-        let flags = rustix::fs::OFlags::from_bits_retain(flags as u32);
-        rustix::fs::open(
-            path,
-            flags | rustix::fs::OFlags::CLOEXEC,
-            rustix::fs::Mode::empty(),
-        )
-        .map_err(|error| {
+        let opened = if let Some(seat) = &self.seat {
+            seat.open_device(path).map(|(fd, lease)| {
+                self.leases.insert(fd.as_raw_fd(), lease);
+                fd
+            })
+        } else {
+            let flags = rustix::fs::OFlags::from_bits_retain(flags as u32);
+            rustix::fs::open(
+                path,
+                flags | rustix::fs::OFlags::CLOEXEC,
+                rustix::fs::Mode::empty(),
+            )
+            .map_err(io::Error::from)
+        };
+        opened.map_err(|error| {
             crate::event_log::log(format_args!("could not open {}: {error}", path.display()));
-            -error.raw_os_error()
+            -error.raw_os_error().unwrap_or(libc::EIO)
         })
     }
 
     fn close_restricted(&mut self, fd: OwnedFd) {
+        self.leases.remove(&fd.as_raw_fd());
         drop(fd);
     }
 }
 
 pub(crate) struct Input {
     context: Libinput,
+    seat: Option<Seatd>,
     tty: File,
     keyboard: Keyboard,
     pending: VecDeque<KeyEvent>,
@@ -70,24 +86,33 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    pub(crate) fn open_devices() -> io::Result<Libinput> {
-        let mut context = Libinput::new_with_udev(Devices);
-        let seat = std::env::var("XDG_SEAT").unwrap_or_default();
-        let seat = if seat.is_empty() { "seat0" } else { &seat };
+    pub(crate) fn open_devices(seat: Option<Seatd>) -> io::Result<Libinput> {
+        let name = seat.as_ref().map(Seatd::name).unwrap_or_else(|| {
+            std::env::var("XDG_SEAT")
+                .ok()
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "seat0".into())
+        });
+        let mut context = Libinput::new_with_udev(Devices {
+            seat,
+            leases: HashMap::new(),
+        });
         context
-            .udev_assign_seat(seat)
-            .map_err(|()| io::Error::other(format!("could not initialize libinput on {seat}")))?;
+            .udev_assign_seat(&name)
+            .map_err(|()| io::Error::other(format!("could not initialize libinput on {name}")))?;
         Ok(context)
     }
 
     pub(crate) fn new(
         context: Libinput,
+        seat: Option<Seatd>,
         config: &KeyboardSettings,
         system_layout: KeyboardSettings,
     ) -> io::Result<Self> {
         let keyboard = Keyboard::open(config, system_layout)?;
         let mut input = Self {
             context,
+            seat,
             tty: File::open("/dev/tty")?,
             keyboard,
             pending: VecDeque::new(),
@@ -130,6 +155,18 @@ impl Input {
                     let count = event.seat_key_count();
                     match event.key_state() {
                         KeyState::Pressed if count == 1 => {
+                            if let (Some(seat), Some(number)) =
+                                (&self.seat, self.keyboard.vt_switch(code))
+                            {
+                                if let Err(error) = seat.switch_vt(number) {
+                                    crate::event_log::log(format_args!(
+                                        "seatd could not switch to VT {number}: {error}"
+                                    ));
+                                }
+                                self.repeat = None;
+                                self.pending.clear();
+                                continue;
+                            }
                             let events = self.keyboard.press(code);
                             self.keyboard.update(code, KeyDirection::Down);
                             if !events.is_empty() {
@@ -166,13 +203,25 @@ impl Input {
         let mut fds = [
             PollFd::new(&self.context, PollFlags::IN),
             PollFd::new(&self.tty, PollFlags::IN),
+            PollFd::new(&self.tty, PollFlags::empty()),
         ];
-        match poll(&mut fds, millis) {
+        let count = if let Some(seat) = &self.seat {
+            // The seat stays alive through poll and owns the connection fd.
+            let fd = unsafe { BorrowedFd::borrow_raw(seat.fd()?) };
+            fds[2] = PollFd::from_borrowed_fd(fd, PollFlags::IN);
+            3
+        } else {
+            2
+        };
+        match poll(&mut fds[..count], millis) {
             Ok(_) => {}
             Err(rustix::io::Errno::INTR) => return Ok(None),
             Err(error) => return Err(error.into()),
         }
-        if fds.iter().any(|fd| {
+        if count == 3 && !fds[2].revents().is_empty() {
+            return Ok(None);
+        }
+        if fds[..count].iter().any(|fd| {
             fd.revents()
                 .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
         }) {
