@@ -208,7 +208,7 @@ battery {
 text "${battery.status}${battery.glyph} ${battery.capacity}%" visible-if="${battery.capacity}"
 ```
 
-`visible-if` is a template. An empty result hides the entire entry. When omitted, an empty body hides the entry. Use `$${...}` to display literal template syntax. Battery readings are taken initially and updated on Linux power supply events. See the [template reference](TEMPLATE_ja.md).
+`visible-if` is a template. An empty result hides the entire entry. When omitted, an empty body hides the entry. Use `$${...}` to display literal template syntax. Battery readings are taken initially and on Linux power supply events. After the last event in a burst, drmgreet reads battery state once more after 1.2 seconds. See the [template reference](TEMPLATE_ja.md).
 
 Use `drmgreet --debug-events` to trace DRM and power supply events, including event filtering, connector probes, modesets, and battery readings. The trace goes to standard error. With greetd, add the flag to the greeter command and capture the log with `journalctl -u greetd -b -o cat`. With preview, run `drmgreet --preview --debug-events 2> /tmp/drmgreet-events.log`.
 

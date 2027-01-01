@@ -1,5 +1,11 @@
 use super::event_log;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const FOLLOW_UP_DELAY: Duration = Duration::from_millis(1200);
 
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -48,19 +54,34 @@ pub(crate) struct Reading {
 #[derive(Default)]
 pub(crate) struct Battery {
     reading: Option<Reading>,
+    retry_at: Option<Instant>,
 }
 
 impl Battery {
     pub(crate) fn update(&mut self, name: Option<&str>, changed: bool) -> Reading {
-        if changed || self.reading.is_none() {
+        if let Some(reason) = self.sample_reason(Instant::now(), changed) {
             let reading = read(Path::new("/sys/class/power_supply"), name);
             event_log::log(format_args!(
-                "battery sample: event={changed}, selected by config={name:?}, previous={:?}, current={reading:?}",
+                "battery sample: reason={reason}, selected by config={name:?}, previous={:?}, current={reading:?}",
                 self.reading
             ));
             self.reading = Some(reading);
         }
         self.reading.unwrap_or_default()
+    }
+
+    fn sample_reason(&mut self, now: Instant, changed: bool) -> Option<&'static str> {
+        if changed {
+            self.retry_at = Some(now + FOLLOW_UP_DELAY);
+            Some("event")
+        } else if self.retry_at.is_some_and(|deadline| now >= deadline) {
+            self.retry_at = None;
+            Some("event follow-up")
+        } else if self.reading.is_none() {
+            Some("initial")
+        } else {
+            None
+        }
     }
 }
 
@@ -110,6 +131,27 @@ fn read_device(path: &Path, auto: bool) -> Option<Reading> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retries_once_after_the_latest_power_event() {
+        let mut battery = Battery::default();
+        let start = Instant::now();
+        assert_eq!(battery.sample_reason(start, false), Some("initial"));
+        battery.reading = Some(Reading::default());
+        assert_eq!(battery.sample_reason(start, false), None);
+        assert_eq!(battery.sample_reason(start, true), Some("event"));
+        let latest = start + Duration::from_millis(100);
+        assert_eq!(battery.sample_reason(latest, true), Some("event"));
+        assert_eq!(battery.sample_reason(start + FOLLOW_UP_DELAY, false), None);
+        assert_eq!(
+            battery.sample_reason(latest + FOLLOW_UP_DELAY, false),
+            Some("event follow-up")
+        );
+        assert_eq!(
+            battery.sample_reason(latest + FOLLOW_UP_DELAY * 2, false),
+            None
+        );
+    }
 
     #[test]
     fn discovers_a_system_battery_and_respects_explicit_selection() -> std::io::Result<()> {

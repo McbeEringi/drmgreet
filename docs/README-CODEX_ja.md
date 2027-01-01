@@ -208,7 +208,7 @@ battery {
 text "${battery.status}${battery.glyph} ${battery.capacity}%" visible-if="${battery.capacity}"
 ```
 
-`visible-if` はテンプレートとして評価し、空文字なら項目全体を非表示にします。省略時は本文が空なら非表示です。`$${...}` は文字どおりの `${...}` を表示します。電池の状態は初回と電源デバイスのイベント受信時に取得します。詳細は [テンプレート仕様](TEMPLATE_ja.md) を参照してください。
+`visible-if` はテンプレートとして評価し、空文字なら項目全体を非表示にします。省略時は本文が空なら非表示です。`$${...}` は文字どおりの `${...}` を表示します。電池の状態は初回と電源デバイスのイベント受信時に取得し、最後のイベントから1.2秒後に一度だけ読み直します。詳細は [テンプレート仕様](TEMPLATE_ja.md) を参照してください。
 
 `drmgreet --debug-events` を指定すると、DRM と電源デバイスのイベント、受理・除外の判定、コネクタの再検出、映像出力の再設定、電池の取得値を標準エラー出力で確認できます。greetd では起動コマンドにオプションを追加し、`journalctl -u greetd -b -o cat` で確認します。プレビューでは `drmgreet --preview --debug-events 2> /tmp/drmgreet-events.log` で記録できます。
 
