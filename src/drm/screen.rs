@@ -1,4 +1,10 @@
-use super::{input::Input, kms::Display, text::Canvas};
+use super::{
+    input::Input,
+    keyboard::{self, Keyboard},
+    kms::Display,
+    text::Canvas,
+    vt::Vt,
+};
 use crate::core::{
     battery::Battery,
     config::{AnimationSettings, Entry, Settings},
@@ -29,8 +35,8 @@ fn safe(text: &str) -> String {
 
 pub(crate) struct Screen<'a> {
     settings: &'a Settings,
-    display: Display,
     input: Input,
+    display: Display,
     resized: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
     text: HashMap<u8, TextOutput>,
@@ -385,8 +391,23 @@ impl<'a> Screen<'a> {
         }
         let resized = Arc::new(AtomicBool::new(false));
         signal_hook::flag::register(libc::SIGWINCH, resized.clone())?;
-        let display = Display::open(settings)?;
-        let input = Input::open()?;
+        let vt = Vt::open().map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("DRM needs a controlling Linux text VT: {error}"),
+            )
+        })?;
+        crate::core::event_log::log(format_args!("VT acquired and terminal raw mode enabled"));
+        let (input, display) = thread::scope(|scope| -> Result<_> {
+            let system_layout = scope.spawn(keyboard::system_layout);
+            let devices = Input::open_devices()?;
+            let display = Display::open(settings, vt)?;
+            let system_layout = system_layout
+                .join()
+                .map_err(|_| "system XKB lookup panicked")?;
+            let input = Input::new(devices, Keyboard::open(&settings.keyboard, system_layout)?)?;
+            Ok((input, display))
+        })?;
         let uses_battery = settings.panel.iter().flat_map(|panel| &panel.entry).any(|entry| {
             matches!(entry, Entry::Text(_, _, Some(condition)) if condition.uses_battery())
                 || matches!(entry, Entry::Text(crate::core::config::TextSettings::Template(template), ..) if template.uses_battery())
@@ -488,7 +509,9 @@ impl<'a> Screen<'a> {
                 return Err("interrupted".into());
             }
             redraw |= self.resized.swap(false, Ordering::Relaxed);
-            let display_active = self.display.update()?;
+            let display_active = self
+                .display
+                .update(|active| self.input.set_active(active))?;
             if display_active && self.startup_time.is_some() {
                 let fade_duration =
                     Duration::from_millis(self.settings.animation.image_fade_ms.into());

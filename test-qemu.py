@@ -15,6 +15,7 @@ GUEST_INIT = r'''#!/bin/sh
 export PATH=/usr/bin
 export LANG=C.UTF-8
 export TERM=linux
+export XKB_CONFIG_ROOT=/usr/share/X11/xkb
 {
     IFS= read -r HOME
     for name in XDG_CONFIG_HOME XDG_CONFIG_DIRS XDG_DATA_HOME XDG_DATA_DIRS FONTCONFIG_FILE FONTCONFIG_PATH FC_LANG; do
@@ -42,6 +43,9 @@ mount -t devtmpfs devtmpfs /dev || fail 'cannot mount devtmpfs'
 for driver in virtio_pci virtio_gpu i8042 atkbd; do
     modprobe "$driver" || fail "cannot load $driver"
 done
+/usr/lib/systemd/systemd-udevd --daemon || fail 'cannot start udev'
+udevadm trigger --action=add --subsystem-match=input || fail 'cannot enumerate input devices'
+udevadm settle --timeout=5 || fail 'cannot initialize input devices'
 [ -c /dev/tty1 ] || fail 'guest has no Linux VT'
 [ -e /dev/dri/card0 ] || fail 'virtio-gpu did not create a DRM card'
 
@@ -208,10 +212,38 @@ def add_mesa(guest):
         add_binary(guest, path)
 
 
+def add_input_support(guest):
+    daemon = next((path for path in (Path("/usr/lib/systemd/systemd-udevd"),
+                                     Path("/lib/systemd/systemd-udevd")) if path.is_file()), None)
+    if daemon is None:
+        raise ValueError("systemd-udevd is required to classify guest input devices")
+    add_binary(guest, daemon, "/usr/lib/systemd/systemd-udevd")
+    add_binary(guest, Path(shutil.which("udevadm")), "/usr/bin/udevadm")
+    # The guest only needs input classification. No host permissions or seat rules are needed.
+    rules = guest / "etc/udev/rules.d/60-drmgreet-input.rules"
+    rules.parent.mkdir(parents=True, exist_ok=True)
+    rules.write_text('SUBSYSTEM=="input", ACTION=="add", IMPORT{builtin}="input_id"\n')
+    configured_root = os.environ.get("XKB_CONFIG_ROOT")
+    roots = [Path(configured_root)] if configured_root else [
+        Path("/usr/share/xkeyboard-config-2"), Path("/usr/share/X11/xkb"),
+    ]
+    root = next((path for path in roots if (path / "rules/evdev").is_file()), None)
+    if root is None:
+        raise ValueError("XKB layout data is required (install xkeyboard-config or xkb-data)")
+    shutil.copytree(root, guest / "usr/share/X11/xkb")
+    quirks = Path("/usr/share/libinput")
+    if quirks.is_dir():
+        shutil.copytree(quirks, guest / "usr/share/libinput")
+    locale = Path("/usr/share/X11/locale")
+    for name in ("compose.dir", "locale.alias", "en_US.UTF-8/Compose"):
+        if (locale / name).is_file():
+            copy_into(guest, locale / name)
+
+
 def populate_guest(work, guest, binary, version, busybox, localtime, config, shader, background, renderer):
     pattern, shader = prepare_config(work, binary, config, shader)
     prepare_fonts(work, pattern)
-    for relative in ("proc", "sys", "dev", "var/cache/fontconfig", os.getcwd().lstrip("/")):
+    for relative in ("proc", "sys", "dev", "run", "var/cache/fontconfig", os.getcwd().lstrip("/")):
         (guest / relative).mkdir(parents=True, exist_ok=True)
     for name in ("mount", "setsid", "fc-match", "date", "kmod"):
         add_binary(guest, Path(shutil.which(name)), f"/usr/bin/{name}")
@@ -222,6 +254,7 @@ def populate_guest(work, guest, binary, version, busybox, localtime, config, sha
     (guest / "usr/bin/modprobe").symlink_to("kmod")
     (guest / "bin").symlink_to("usr/bin")
     add_modules(guest, version)
+    add_input_support(guest)
     if renderer == "gles":
         add_mesa(guest)
     copy_into(guest, localtime, "/etc/localtime")
@@ -309,7 +342,7 @@ def main():
     if host.machine != "x86_64":
         raise ValueError("this script requires an x86_64 host")
     tools = ["cargo", "cpio", "depmod", "modprobe", "ldd", "setsid", "mount", "kmod",
-             "fc-conflist", "fc-match", "fc-list", "date", "zstd"]
+             "fc-conflist", "fc-match", "fc-list", "date", "zstd", "udevadm"]
     if renderer == "gles":
         tools.append("ldconfig")
     if not args.build_only:

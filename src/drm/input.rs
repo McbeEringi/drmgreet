@@ -1,262 +1,196 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use super::keyboard::Keyboard;
+use crossterm::event::{KeyEvent, KeyEventKind};
+use input::{
+    event::{
+        device::DeviceEvent,
+        keyboard::{KeyState, KeyboardEvent, KeyboardEventTrait},
+        Event, EventTrait,
+    },
+    DeviceCapability, Libinput, LibinputInterface,
+};
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
+    collections::VecDeque,
     fs::File,
-    io::{self, Read},
+    io,
+    os::fd::{AsRawFd, OwnedFd},
+    path::Path,
     time::{Duration, Instant},
 };
+use xkbcommon::xkb::KeyDirection;
 
-const ESCAPE_WAIT: Duration = Duration::from_millis(20);
+const REPEAT_DELAY: Duration = Duration::from_millis(400);
+const REPEAT_INTERVAL: Duration = Duration::from_millis(33);
+
+struct Devices;
+
+impl LibinputInterface for Devices {
+    fn open_restricted(&mut self, path: &Path, flags: i32) -> Result<OwnedFd, i32> {
+        let name = path.file_name().ok_or(-libc::ENODEV)?;
+        let device = udev::Device::from_syspath(&Path::new("/sys/class/input").join(name))
+            .map_err(|_| -libc::ENODEV)?;
+        if !["ID_INPUT_KEYBOARD", "ID_INPUT_KEY"]
+            .iter()
+            .any(|property| {
+                device
+                    .property_value(property)
+                    .is_some_and(|value| value == "1")
+            })
+        {
+            return Err(-libc::ENODEV);
+        }
+        let flags = rustix::fs::OFlags::from_bits_retain(flags as u32);
+        rustix::fs::open(
+            path,
+            flags | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map_err(|error| {
+            crate::core::event_log::log(format_args!("could not open {}: {error}", path.display()));
+            -error.raw_os_error()
+        })
+    }
+
+    fn close_restricted(&mut self, fd: OwnedFd) {
+        drop(fd);
+    }
+}
 
 pub(super) struct Input {
+    context: Libinput,
     tty: File,
-    bytes: Vec<u8>,
-    pending_since: Option<Instant>,
+    keyboard: Keyboard,
+    pending: VecDeque<KeyEvent>,
+    repeat: Option<(u32, Instant)>,
 }
 
 impl Input {
-    pub(super) fn open() -> io::Result<Self> {
-        Ok(Self {
+    pub(super) fn open_devices() -> io::Result<Libinput> {
+        let mut context = Libinput::new_with_udev(Devices);
+        let seat = std::env::var("XDG_SEAT").unwrap_or_default();
+        let seat = if seat.is_empty() { "seat0" } else { &seat };
+        context
+            .udev_assign_seat(seat)
+            .map_err(|()| io::Error::other(format!("could not initialize libinput on {seat}")))?;
+        Ok(context)
+    }
+
+    pub(super) fn new(context: Libinput, keyboard: Keyboard) -> io::Result<Self> {
+        let mut input = Self {
+            context,
             tty: File::open("/dev/tty")?,
-            bytes: Vec::new(),
-            pending_since: None,
-        })
+            keyboard,
+            pending: VecDeque::new(),
+            repeat: None,
+        };
+        input.dispatch()?;
+        Ok(input)
+    }
+
+    pub(super) fn set_active(&mut self, active: bool) -> io::Result<()> {
+        if active {
+            self.context
+                .resume()
+                .map_err(|()| io::Error::other("could not resume libinput"))?;
+        } else {
+            self.context.suspend();
+            for _ in &mut self.context {}
+            self.keyboard.reset();
+            self.pending.clear();
+            self.repeat = None;
+        }
+        Ok(())
+    }
+
+    fn dispatch(&mut self) -> io::Result<()> {
+        self.context.dispatch()?;
+        for event in &mut self.context {
+            match event {
+                Event::Device(DeviceEvent::Added(event)) => {
+                    let device = event.device();
+                    if device.has_capability(DeviceCapability::Keyboard) {
+                        crate::core::event_log::log(format_args!(
+                            "libinput keyboard added: {}",
+                            device.name()
+                        ));
+                    }
+                }
+                Event::Keyboard(KeyboardEvent::Key(event)) => {
+                    let code = event.key();
+                    let count = event.seat_key_count();
+                    match event.key_state() {
+                        KeyState::Pressed if count == 1 => {
+                            let events = self.keyboard.press(code);
+                            self.keyboard.update(code, KeyDirection::Down);
+                            if !events.is_empty() {
+                                self.repeat = self
+                                    .keyboard
+                                    .repeats(code)
+                                    .then(|| (code, Instant::now() + REPEAT_DELAY));
+                                self.pending.extend(events);
+                            }
+                        }
+                        KeyState::Released if count == 0 => {
+                            self.keyboard.update(code, KeyDirection::Up);
+                            if self.repeat.is_some_and(|(held, _)| held == code) {
+                                self.repeat = None;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn read(&mut self, timeout: Duration) -> io::Result<Option<KeyEvent>> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            let now = Instant::now();
-            let expired = self
-                .pending_since
-                .is_some_and(|since| now - since >= ESCAPE_WAIT);
-            if let Some((length, key)) = decode(&self.bytes, expired) {
-                self.bytes.drain(..length);
-                self.pending_since = (!self.bytes.is_empty()).then_some(now);
-                if key.is_some() {
-                    return Ok(key);
-                }
-                continue;
-            }
-            let remaining = deadline.saturating_duration_since(now);
-            let wait = self.pending_since.map_or(remaining, |since| {
-                remaining.min(ESCAPE_WAIT.saturating_sub(now - since))
-            });
-            let milliseconds = wait.as_millis() as i32 + i32::from(!wait.is_zero());
-            let mut fd = [PollFd::new(&self.tty, PollFlags::IN)];
-            match poll(&mut fd, milliseconds) {
-                Ok(0)
-                    if !expired
-                        && self
-                            .pending_since
-                            .is_some_and(|since| since.elapsed() >= ESCAPE_WAIT) =>
-                {
-                    continue
-                }
-                Ok(0) | Err(rustix::io::Errno::INTR) => return Ok(None),
-                Ok(_) => {}
-                Err(error) => return Err(error.into()),
-            }
-            if fd[0]
-                .revents()
+        if let Some(event) = self.pending.pop_front() {
+            return Ok(Some(event));
+        }
+        let timeout = self.repeat.map_or(timeout, |(_, due)| {
+            timeout.min(due.saturating_duration_since(Instant::now()))
+        });
+        let millis = timeout.as_millis() as i32 + i32::from(!timeout.is_zero());
+        let mut fds = [
+            PollFd::new(&self.context, PollFlags::IN),
+            PollFd::new(&self.tty, PollFlags::IN),
+        ];
+        match poll(&mut fds, millis) {
+            Ok(_) => {}
+            Err(rustix::io::Errno::INTR) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        }
+        if fds.iter().any(|fd| {
+            fd.revents()
                 .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "terminal disconnected",
-                ));
-            }
-            let mut input = [0; 64];
-            let count = match self.tty.read(&mut input) {
-                Ok(0) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "terminal disconnected",
-                    ))
-                }
-                Ok(count) => count,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => return Ok(None),
-                Err(error) => return Err(error),
-            };
-            self.bytes.extend_from_slice(&input[..count]);
-            self.pending_since = Some(Instant::now());
+        }) {
+            return Err(io::Error::other("libinput or controlling VT disconnected"));
         }
-    }
-}
-
-fn decode(bytes: &[u8], expired: bool) -> Option<(usize, Option<KeyEvent>)> {
-    let first = *bytes.first()?;
-    if first != 0x1b {
-        return decode_char(bytes).or_else(|| expired.then_some((1, None)));
-    }
-    let Some(&second) = bytes.get(1) else {
-        return expired.then(|| event(1, KeyCode::Esc, KeyModifiers::NONE));
-    };
-    if second == b'[' || second == b'O' {
-        let start = if bytes.starts_with(b"\x1b[[") { 3 } else { 2 };
-        if let Some(end) = bytes
-            .iter()
-            .enumerate()
-            .skip(start)
-            .find_map(|(index, byte)| (0x40..=0x7e).contains(byte).then_some(index))
-        {
-            let sequence = &bytes[1..=end];
-            return Some((end + 1, special(sequence)));
-        }
-        return (expired || bytes.len() >= 32).then_some((bytes.len(), None));
-    }
-    decode_char(&bytes[1..])
-        .map(|(length, key)| {
-            (
-                length + 1,
-                key.map(|mut key| {
-                    key.modifiers.insert(KeyModifiers::ALT);
-                    key
-                }),
-            )
-        })
-        .or_else(|| expired.then_some((bytes.len(), None)))
-}
-
-fn event(length: usize, code: KeyCode, modifiers: KeyModifiers) -> (usize, Option<KeyEvent>) {
-    (length, Some(KeyEvent::new(code, modifiers)))
-}
-
-fn decode_char(bytes: &[u8]) -> Option<(usize, Option<KeyEvent>)> {
-    let none = KeyModifiers::NONE;
-    Some(match bytes[0] {
-        b'\r' => event(1, KeyCode::Enter, none),
-        b'\t' => event(1, KeyCode::Tab, none),
-        8 | 127 => event(1, KeyCode::Backspace, none),
-        // The default Linux console keymap maps Print Screen to Control_backslash.
-        0x1c => event(1, KeyCode::PrintScreen, none),
-        code @ 1..=26 => event(
-            1,
-            KeyCode::Char(char::from(b'a' + code - 1)),
-            KeyModifiers::CONTROL,
-        ),
-        code @ 0x20..=0x7e => event(1, KeyCode::Char(char::from(code)), none),
-        lead @ 0xc2..=0xf4 => {
-            let width = if lead < 0xe0 {
-                2
-            } else if lead < 0xf0 {
-                3
-            } else {
-                4
-            };
-            let bytes = bytes.get(..width)?;
-            match std::str::from_utf8(bytes)
-                .ok()
-                .and_then(|text| text.chars().next())
-            {
-                Some(ch) => event(width, KeyCode::Char(ch), none),
-                None => (1, None),
+        let input_ready = fds[0].revents().contains(PollFlags::IN);
+        if fds[1].revents().contains(PollFlags::IN) {
+            // Leave the kernel keymap enabled for VT switching, but discard its text input.
+            if unsafe { libc::tcflush(self.tty.as_raw_fd(), libc::TCIFLUSH) } < 0 {
+                return Err(io::Error::last_os_error());
             }
         }
-        _ => (1, None),
-    })
-}
-
-fn special(sequence: &[u8]) -> Option<KeyEvent> {
-    let kind = sequence[0];
-    let final_byte = *sequence.last()?;
-    let mut modifiers = KeyModifiers::NONE;
-    let code = match sequence {
-        [b'[', b'[', b'A'..=b'E'] => KeyCode::F(final_byte - b'A' + 1),
-        b"[P" => KeyCode::Pause,
-        b"[57361u" => KeyCode::PrintScreen,
-        b"[57362u" => KeyCode::Pause,
-        b"[Z" => {
-            modifiers = KeyModifiers::SHIFT;
-            KeyCode::BackTab
+        if input_ready {
+            self.dispatch()?;
         }
-        _ => {
-            let parameters = std::str::from_utf8(&sequence[1..sequence.len() - 1]).ok()?;
-            let (number, modifier) = match parameters.split_once(';') {
-                Some((number, modifier)) => {
-                    (number, Some(modifier.parse::<u8>().ok()?.checked_sub(1)?))
-                }
-                None => (parameters, None),
-            };
-            if let Some(bits) = modifier {
-                if bits > 7 {
-                    return None;
-                }
-                if bits & 1 != 0 {
-                    modifiers.insert(KeyModifiers::SHIFT);
-                }
-                if bits & 2 != 0 {
-                    modifiers.insert(KeyModifiers::ALT);
-                }
-                if bits & 4 != 0 {
-                    modifiers.insert(KeyModifiers::CONTROL);
+        let now = Instant::now();
+        if self.pending.is_empty() {
+            if let Some((code, due)) = self.repeat {
+                if now >= due {
+                    self.repeat = Some((code, now + REPEAT_INTERVAL));
+                    self.pending
+                        .extend(self.keyboard.press(code).into_iter().map(|mut event| {
+                            event.kind = KeyEventKind::Repeat;
+                            event
+                        }));
                 }
             }
-            match (kind, final_byte, number) {
-                (b'[', b'~', "1" | "7") => KeyCode::Home,
-                (b'[', b'~', "2") => KeyCode::Insert,
-                (b'[', b'~', "3") => KeyCode::Delete,
-                (b'[', b'~', "4" | "8") => KeyCode::End,
-                (b'[', b'~', "5") => KeyCode::PageUp,
-                (b'[', b'~', "6") => KeyCode::PageDown,
-                (b'[', b'~', number) => {
-                    let numbers = [
-                        11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24, 25, 26, 28, 29, 31, 32, 33,
-                        34, 42, 43, 44, 45,
-                    ];
-                    let number = number.parse::<u8>().ok()?;
-                    KeyCode::F(
-                        (numbers.iter().position(|&candidate| candidate == number)? + 1) as u8,
-                    )
-                }
-                (b'[' | b'O', b'A', "" | "1") => KeyCode::Up,
-                (b'[' | b'O', b'B', "" | "1") => KeyCode::Down,
-                (b'[' | b'O', b'C', "" | "1") => KeyCode::Right,
-                (b'[' | b'O', b'D', "" | "1") => KeyCode::Left,
-                (b'[' | b'O', b'H', "" | "1") => KeyCode::Home,
-                (b'[' | b'O', b'F', "" | "1") => KeyCode::End,
-                (b'O', b'P'..=b'S', "" | "1") | (b'[', b'P'..=b'S', "1") => {
-                    KeyCode::F(final_byte - b'P' + 1)
-                }
-                _ => return None,
-            }
         }
-    };
-    Some(KeyEvent::new(code, modifiers))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::{config::Settings, keybinds::Action};
-
-    #[test]
-    fn linux_console_pause_never_dispatches_f1() {
-        let bindings = Settings::default().keybinds;
-        let (_, pause) = decode(b"\x1b[P", false).unwrap();
-        let (_, f1) = decode(b"\x1b[[A", false).unwrap();
-        assert_eq!(pause.unwrap().code, KeyCode::Pause);
-        assert_eq!(bindings.action(pause.unwrap()), None);
-        assert_eq!(bindings.action(f1.unwrap()), Some(Action::Shutdown));
-    }
-
-    #[test]
-    fn recognizes_console_print_and_partial_input() {
-        let bindings = Settings::default().keybinds;
-        let (_, f12) = decode(b"\x1b[24~", false).unwrap();
-        assert_eq!(bindings.action(f12.unwrap()), Some(Action::Capture));
-        for bytes in [b"\x1c".as_slice(), b"\x1b[57361u"] {
-            let (length, print) = decode(bytes, false).unwrap();
-            assert_eq!(length, bytes.len());
-            assert_eq!(print.unwrap().code, KeyCode::PrintScreen);
-            assert_eq!(bindings.action(print.unwrap()), None);
-        }
-        assert!(decode(b"\x1b[[", false).is_none());
-        assert!(decode(&"あ".as_bytes()[..2], false).is_none());
-        assert_eq!(
-            decode("あ".as_bytes(), false).unwrap().1.unwrap().code,
-            KeyCode::Char('あ')
-        );
-        assert_eq!(decode(b"\x1b", true).unwrap().1.unwrap().code, KeyCode::Esc);
+        Ok(self.pending.pop_front())
     }
 }

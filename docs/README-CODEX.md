@@ -3,7 +3,7 @@
 | Feature | Implementation |
 | --- | --- |
 | Authentication and session launch | greetd over a Unix socket, with PAM prompts and notices displayed in the form |
-| Input | Terminal input through the Linux VT keymap |
+| Input | Keyboard events from libinput, translated by libxkbcommon. The kernel still handles VT switching |
 | Rendering | Direct DRM/KMS output. The default build uses GBM, EGL, and OpenGL ES 3.0. The CPU build draws into DRM dumb buffers |
 | Multiple displays | The same form on usable outputs of the selected DRM card, with layout computed per output |
 | Fonts | Fontconfig resolves fonts and `ab_glyph` rasterizes glyphs on demand. GLES stores them in a monochrome atlas |
@@ -21,7 +21,7 @@
 | Create history directory | `sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf`. The owner is `greeter` |
 | Stage package files | Use `DESTDIR`. Override destinations with `PREFIX`, `BINDIR`, `DATADIR`, or `TMPFILESDIR` |
 
-- Build dependencies include Cargo, make, pkg-config, `date`, and Fontconfig development files. The GLES build also uses EGL and GBM.
+- Build dependencies include Cargo, make, pkg-config, `date`, and Fontconfig development files, libinput, libudev, libxkbcommon, and xkeyboard-config data. The GLES build also uses EGL and GBM.
 - CJK and supplementary-plane Nerd Fonts glyphs are available through fallback fonts that contain them. On Arch Linux, examples are `noto-fonts-cjk` and `ttf-nerd-fonts-symbols`.
 - The runtime configuration path is `/etc/drmgreet/config.kdl`. A missing file uses built-in settings. Read, parse, and validation errors appear in `${log}`, and the greeter starts with the built-in settings.
 
@@ -38,7 +38,7 @@ user = "greeter"
 
 ### Preview
 
-- Switch to an unused Linux VT and run `./target/release/drmgreet --preview`. The user needs read and write access to the relevant `/dev/dri/card*` and must be able to acquire DRM master.
+- Switch to an unused Linux VT and run `./target/release/drmgreet --preview`. The user needs read and write access to the relevant `/dev/dri/card*` and must be able to acquire DRM master. The user also needs read and write access to the seat’s keyboard event devices under `/dev/input/`.
 - Choose Hyprland or Sway and `demo` or `guest`. The demo password is `demo`.
 - Use `--preview --auth-delay-ms 1500` to simulate pending verification. Preview uses demo authentication and leaves session startup and login history untouched.
 - For a TUI comparison, build commit `17ccb31` in a separate worktree and run the resulting `greeter-rust --preview` on the same VT.
@@ -49,7 +49,7 @@ user = "greeter"
 - Example dependencies on Arch Linux
 
   ```sh
-  sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga busybox cpio kmod fontconfig zstd tzdata mesa libglvnd python pkgconf
+  sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga busybox cpio kmod fontconfig zstd tzdata mesa libglvnd python pkgconf libinput libxkbcommon xkeyboard-config systemd
   ```
 
 - Example dependencies on Ubuntu 24.04
@@ -57,7 +57,8 @@ user = "greeter"
   ```sh
   sudo apt install build-essential pkg-config python3 qemu-system-x86 qemu-system-gui \
     busybox-static cpio kmod fontconfig libfontconfig-dev zstd tzdata \
-    libgbm-dev libegl-dev libegl-mesa0 libgl1-mesa-dri
+    libgbm-dev libegl-dev libegl-mesa0 libgl1-mesa-dri libinput-dev libudev-dev \
+    libxkbcommon-dev xkb-data udev
   ```
 
 | Task | Command or setting |
@@ -72,7 +73,7 @@ user = "greeter"
 | Build initramfs only | `make test-qemu QEMU_ARGS=--build-only`. Output is `target/qemu/drmgreet-initramfs.img` |
 
 - Make passes the generated `config.kdl` and, for GLES, `main.frag` and the first regular `image.*` file in the project root. When using `GREETER_QEMU_CONFIG`, pass `--shader` explicitly through `QEMU_ARGS` if you also want to send a shader.
-- The guest includes the host’s Fontconfig settings, candidate fonts for the KDL `font` pattern, and installed Nerd Fonts.
+- The guest runs udev for input classification and includes the host’s XKB data. It also includes the host’s Fontconfig settings, candidate fonts for the KDL `font` pattern, and installed Nerd Fonts.
 - The guest boots without a disk or network. QEMU uses TCG if KVM is unavailable. The GTK window displays guest VT1. Press Enter after preview exits to run it again.
 
 ## Configuration
@@ -85,6 +86,7 @@ user = "greeter"
 | `capture` | PNG path and success notice. Example `capture path="/tmp/drmgreet-{}.png" notice="{} captured!"` |
 | `battery` | UPower device selection, state labels, and charge glyphs. See the [template reference](TEMPLATE_ja.md) |
 | `keybinds` | Per-action bindings, listed below |
+| `keyboard` | XKB overrides, for example `keyboard layout="jp" model="jp106" variant="" options=""` |
 | `display-padding` | Display inset. Defaults to 16 px and can shrink on small outputs |
 | `panel` | Position and entry order. Providing any panel replaces the built-in panel list |
 | `animation` | Transition durations in milliseconds |
@@ -144,7 +146,9 @@ See [the built-in KDL](../src/core/default.kdl) for a complete example. `drmgree
 - A `keybinds` action node replaces that action’s entire list. An action node with no keys disables the action. Duplicate bindings are configuration errors. Letter bindings require Ctrl or Alt. `BackTab` and `Shift+Tab` are equivalent.
 - Power actions call `systemctl` and display failures in the notice entry. Preview displays the request.
 - Capture saves a PNG of the first active output. `{}` in `path` expands to the Unix timestamp in milliseconds. `{}` in `notice` expands to the saved path. Existing files are preserved.
-- If the VT sends the same byte for Print Screen and Ctrl+Backslash, the input decoder treats both as `Print`.
+- Print Screen and Pause have distinct keysyms. Ctrl+Backslash remains a separate keyboard input.
+- Explicit `keyboard` properties take precedence over the host’s X11 keyboard settings from systemd-localed. If those settings are unavailable, XKB uses its defaults. An explicit layout selects its base variant unless a variant is specified.
+- The current VT’s kernel keymap still controls VT-switch shortcuts. Libinput closes input devices while the greeter’s VT is inactive.
 
 ### Login and history
 
@@ -206,7 +210,7 @@ int entry_id = tag & 15;
 
 | Stage | Behavior |
 | --- | --- |
-| VT acquisition | Enables raw mode so the terminal can buffer input during display setup |
+| VT acquisition | Enables raw mode for the controlling VT and opens libinput before display setup. Initial keyboard events are buffered by the input devices |
 | Before the first frame | Loads sessions, history, and users concurrently with display initialization and uses that data to choose initial focus |
 | After the first frame | Applies the wallpaper upload when ready. UPower is queried asynchronously when a template references the battery |
 | DRM reprobe | Probes all connectors at startup and VT reacquisition. A selected-card `HOTPLUG=1` change targets its `CONNECTOR` ID or all connectors when the ID is absent |

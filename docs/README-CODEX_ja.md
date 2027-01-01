@@ -3,7 +3,7 @@
 | 機能 | 実装 |
 | --- | --- |
 | 認証・セッション起動 | Unix ソケット経由で greetd に要求し、PAM の入力要求と通知を表示 |
-| 入力 | Linux VT のキーマップを通した端末入力 |
+| 入力 | libinput でキーボードイベントを読み、libxkbcommon で変換。VT 切り替えはカーネルで処理 |
 | 描画 | DRM/KMS に直接出力。既定は GBM・EGL・OpenGL ES 3.0。CPU ビルドは DRM dumb buffer に描画 |
 | マルチディスプレイ | 選択した DRM カード上の出力に同じフォームを表示。配置と大きさは出力ごとに計算 |
 | フォント | Fontconfig で解決し、必要なグリフを `ab_glyph` でラスタライズ。GLES では単色アトラスに保持 |
@@ -21,7 +21,7 @@
 | 履歴ディレクトリ作成 | `sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/drmgreet.conf`。所有者は `greeter` |
 | パッケージ用ステージング | `DESTDIR`。配置先は `PREFIX`、`BINDIR`、`DATADIR`、`TMPFILESDIR` で指定可能 |
 
-- ビルドには Cargo、make、pkg-config、`date`、Fontconfig の開発ファイルが必要です。GLES ビルドには EGL・GBM も必要です。
+- ビルドには Cargo、make、pkg-config、`date`、Fontconfig、libinput、libudev、libxkbcommon の開発ファイルと XKB 配列データが必要です。GLES ビルドには EGL・GBM も必要です。
 - CJK や BMP 外の Nerd Fonts アイコンも、対象グリフを含むフォントがあればフォールバックで表示できます。Arch Linux での例は `noto-fonts-cjk` と `ttf-nerd-fonts-symbols` です。
 - 設定は `/etc/drmgreet/config.kdl`。ファイルがなければ組み込み設定で起動し、読込・構文・検証エラーがあれば `${log}` に記録して組み込み設定に戻ります。
 
@@ -38,7 +38,7 @@ user = "greeter"
 
 ### プレビュー
 
-- 空いている Linux VT へ切り替え、`./target/release/drmgreet --preview` を実行します。実行ユーザーには対象の `/dev/dri/card*` の読み書きと DRM master の取得が必要です。
+- 空いている Linux VT へ切り替え、`./target/release/drmgreet --preview` を実行します。実行ユーザーには対象の `/dev/dri/card*` の読み書きと DRM master の取得に加え、対象 seat の `/dev/input/` 以下のキーボードデバイスを読み書きする権限が必要です。
 - セッションは Hyprland または Sway、ユーザーは `demo` または `guest`、パスワードは `demo` です。
 - `--preview --auth-delay-ms 1500` で認証待ちを再現できます。プレビューではデモ認証を使い、実セッションや履歴を操作しません。
 - 旧 TUI 版との比較は別 worktree のコミット `17ccb31` をビルドし、生成された `greeter-rust --preview` を同じ VT で実行します。
@@ -49,7 +49,7 @@ user = "greeter"
 - Arch Linux の依存パッケージ例
 
   ```sh
-  sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga busybox cpio kmod fontconfig zstd tzdata mesa libglvnd python pkgconf
+  sudo pacman -S --needed qemu-system-x86 qemu-ui-gtk qemu-hw-display-virtio-gpu qemu-hw-display-virtio-vga busybox cpio kmod fontconfig zstd tzdata mesa libglvnd python pkgconf libinput libxkbcommon xkeyboard-config systemd
   ```
 
 - Ubuntu 24.04 の依存パッケージ例
@@ -57,7 +57,8 @@ user = "greeter"
   ```sh
   sudo apt install build-essential pkg-config python3 qemu-system-x86 qemu-system-gui \
     busybox-static cpio kmod fontconfig libfontconfig-dev zstd tzdata \
-    libgbm-dev libegl-dev libegl-mesa0 libgl1-mesa-dri
+    libgbm-dev libegl-dev libegl-mesa0 libgl1-mesa-dri libinput-dev libudev-dev \
+    libxkbcommon-dev xkb-data udev
   ```
 
 | 目的 | コマンド・指定 |
@@ -72,7 +73,7 @@ user = "greeter"
 | initramfs の生成のみ | `make test-qemu QEMU_ARGS=--build-only`。出力は `target/qemu/drmgreet-initramfs.img` |
 
 - Make は生成した `config.kdl` と、GLES では `main.frag` およびプロジェクト直下の最初の通常ファイル `image.*` を渡します。`GREETER_QEMU_CONFIG` を使い、シェーダーも渡す場合は `QEMU_ARGS` で `--shader` を指定します。
-- ホストの Fontconfig 設定、KDL の `font` に合う候補、インストール済みの Nerd Fonts を取り込みます。
+- ゲストは udev で入力デバイスを分類します。ホストの XKB データ、Fontconfig 設定、KDL の `font` に合う候補、インストール済みの Nerd Fonts を取り込みます。
 - ゲストはディスク・ネットワークなしで起動し、KVM が利用できない場合は TCG に切り替わります。GTK ウィンドウでゲストの VT1 を表示し、終了後は Enter で再試行できます。
 
 ## 設定
@@ -85,6 +86,7 @@ user = "greeter"
 | `capture` | PNG の保存先と成功通知。例は `capture path="/tmp/drmgreet-{}.png" notice="{} captured!"` |
 | `battery` | UPower のデバイス、状態ラベル、残量グリフ。[テンプレート仕様](TEMPLATE_ja.md)を参照 |
 | `keybinds` | 操作ごとのキー割り当て。下表を参照 |
+| `keyboard` | XKB 設定の上書き。例は `keyboard layout="jp" model="jp106" variant="" options=""` |
 | `display-padding` | 出力端からの余白。既定は 16 px。小さい出力では縮小 |
 | `panel` | 位置と entry の順序。1 個以上指定した場合、組み込みのパネル一式を置換 |
 | `animation` | 各補間の時間。単位は ms |
@@ -144,7 +146,9 @@ user = "greeter"
 - `keybinds` で列挙したキーは、その操作の既定値を置き換えます。キーを省いた操作ノードは無効になります。重複割り当ては設定エラーです。文字キーには Ctrl または Alt が必要です。`BackTab` と `Shift+Tab` は同じ扱いです。
 - 電源操作は `systemctl` を実行し、失敗は notice に表示します。プレビューでは要求内容を表示します。
 - 撮影対象は最初の有効な出力です。`path` の `{}` は Unix 時刻のミリ秒、`notice` の `{}` は保存先に展開します。同名ファイルは上書きしません。
-- VT が Print Screen を Ctrl+Backslash と同じバイトで渡す場合、両方を `Print` として扱います。
+- Print Screen と Pause は別の keysym として扱います。Ctrl+Backslash も独立した入力です。
+- 明示した `keyboard` の設定を優先し、省略項目は systemd-localed の X11 配列設定から取得します。取得できない場合は XKB の既定値を使います。配列を明示し variant を省略した場合は、その配列の基本 variant を使います。
+- VT 切り替えにはカーネルのコンソール配列を使います。VT を手放す際は libinput のデバイスを閉じます。
 
 ### ログインと履歴
 
@@ -206,7 +210,7 @@ int entry_id = tag & 15;
 
 | 段階 | 挙動 |
 | --- | --- |
-| VT 確保 | raw mode に切り替え、描画準備中の入力を端末バッファで受ける |
+| VT 確保 | 制御端末を raw mode にし、描画初期化前に libinput を開く。初期入力は入力デバイスに蓄積 |
 | 初回描画まで | セッション・履歴・ユーザー情報を描画初期化と並行取得。初期フォーカスを決めて描画 |
 | 初回描画後 | 壁紙の転送結果を反映。テンプレートがバッテリーを参照する場合、UPower は描画と並行して取得 |
 | DRM 再列挙 | 起動と VT 再取得時は全コネクタ。対象カードの `HOTPLUG=1` では `CONNECTOR` の対象、未指定時は全コネクタ |

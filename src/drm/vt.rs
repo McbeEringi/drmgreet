@@ -130,10 +130,12 @@ impl Vt {
 
 impl Drop for Vt {
     fn drop(&mut self) {
+        let fd = self.terminal.as_raw_fd();
         if self.raw_enabled {
+            // The kernel still feeds the tty while libinput handles keyboard events.
+            unsafe { libc::tcflush(fd, libc::TCIFLUSH) };
             let _ = crossterm::terminal::disable_raw_mode();
         }
-        let fd = self.terminal.as_raw_fd();
         // Both saved values came from this VT and live through the calls.
         unsafe {
             libc::ioctl(fd, KDSETMODE, self.display_mode);

@@ -4,6 +4,7 @@ mod font_match;
 mod gles;
 mod hotplug;
 mod input;
+mod keyboard;
 mod kms;
 mod screen;
 mod text;

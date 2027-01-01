@@ -992,7 +992,9 @@ mod tests {
         assert_eq!(painter.image_opacity, 0.0);
         painter.image_fade_animation = Some((Instant::now() - duration / 2, duration));
         painter.finish(0, [0.0; 4], 0.0, 0.0);
-        assert!((126..=129).contains(&read_frame(&painter)[pixel(16, 0) + 1]));
+        let halfway_alpha = (255.0 * 0.5_f32.powf(0.2)).round() as u8;
+        let actual_alpha = read_frame(&painter)[pixel(16, 0) + 1];
+        assert!(actual_alpha.abs_diff(halfway_alpha) <= 2);
         assert!(painter.image_fade_animation.is_some());
 
         painter.image_fade_animation = Some((Instant::now() - duration, duration));

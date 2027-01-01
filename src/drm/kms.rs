@@ -303,14 +303,7 @@ pub(crate) struct Display {
 }
 
 impl Display {
-    pub(crate) fn open(settings: &Settings) -> Result<Self> {
-        let vt = Vt::open().map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("DRM needs a controlling Linux text VT: {error}"),
-            )
-        })?;
-        event_log::log(format_args!("VT acquired and terminal raw mode enabled"));
+    pub(crate) fn open(settings: &Settings, vt: Vt) -> Result<Self> {
         let hotplug = Monitor::open()?;
         let (card, outputs) = open_card()?;
         let card_device = card.0.metadata()?.rdev();
@@ -411,8 +404,12 @@ impl Display {
         }
     }
 
-    pub(crate) fn update(&mut self) -> io::Result<bool> {
+    pub(crate) fn update(
+        &mut self,
+        mut set_input_active: impl FnMut(bool) -> io::Result<()>,
+    ) -> io::Result<bool> {
         if self.vt.release_requested() && self.active {
+            set_input_active(false)?;
             self.card.release_master_lock()?;
             self.active = false;
             self.vt.acknowledge_release()?;
@@ -421,6 +418,7 @@ impl Display {
         if acquired {
             self.vt.acknowledge_acquire()?;
             self.card.acquire_master_lock()?;
+            set_input_active(true)?;
             self.active = true;
             self.needs_modeset = !self.outputs.is_empty();
         }

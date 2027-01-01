@@ -17,6 +17,39 @@ pub(crate) const DEFAULT_CONFIG: &str = include_str!("default.kdl");
 
 const CONFIG_PATH: &str = "/etc/drmgreet/config.kdl";
 
+#[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct KeyboardSettings {
+    pub(crate) layout: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) variant: Option<String>,
+    pub(crate) options: Option<String>,
+}
+
+impl KeyboardSettings {
+    fn parse(node: &KdlNode) -> Result<Self> {
+        if node.children().is_some() {
+            return Err(invalid(node, "keyboard properties"));
+        }
+        let mut settings = Self::default();
+        for (name, value) in properties(node, node.entries())? {
+            let target = match name {
+                "layout" => &mut settings.layout,
+                "model" => &mut settings.model,
+                "variant" => &mut settings.variant,
+                "options" => &mut settings.options,
+                _ => return Err(format!("keyboard: unknown property {name}").into()),
+            };
+            let value = string(node, value)?;
+            if value.contains('\0') {
+                return Err(format!("keyboard: {name} contains a NUL byte").into());
+            }
+            *target = Some(value);
+        }
+        Ok(settings)
+    }
+}
+
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Settings {
     pub(crate) display_padding: u16,
@@ -25,6 +58,7 @@ pub(crate) struct Settings {
     pub(crate) battery: BatterySettings,
     pub(crate) capture: CaptureSettings,
     pub(crate) keybinds: Keybinds,
+    pub(crate) keyboard: KeyboardSettings,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
     pub(crate) panel: Vec<PanelSettings>,
     pub(crate) animation: AnimationSettings,
@@ -39,6 +73,7 @@ impl Default for Settings {
             battery: BatterySettings::default(),
             capture: CaptureSettings::default(),
             keybinds: Keybinds::default(),
+            keyboard: KeyboardSettings::default(),
             session_dirs: None,
             panel: Vec::new(),
             animation: AnimationSettings::default(),
@@ -566,6 +601,7 @@ impl Settings {
                 }
                 "battery" => settings.battery = parse_battery(node)?,
                 "capture" => settings.capture = CaptureSettings::parse(node, settings.capture)?,
+                "keyboard" => settings.keyboard = KeyboardSettings::parse(node)?,
                 "keybinds" => parse_keybinds(node, &mut settings.keybinds)?,
                 "session-dirs" => {
                     settings.session_dirs = Some(
