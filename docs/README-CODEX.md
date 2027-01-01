@@ -159,7 +159,7 @@ user = "greeter"
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
 | `battery` | Battery device and display settings. Defaults to UPower’s aggregate display device. |
 | `password-mask` | Mask for password and secret PAM input. Defaults to `"*"`. Mix characters with inclusive Unicode ranges such as `"●○◐-◓"` or `"a-zA-Z0-9"`. Put a literal hyphen first or last. One candidate is chosen per input character. With `""`, the placeholder disappears once you type and the input stays hidden. |
-| `capture` | PNG screenshot path and success notice. Bound to `Print` by default. |
+| `capture` | PNG screenshot path and success notice. Bound to `F12` by default. |
 | `keybinds` | Override an action by listing its keys. See the built-in template for the full list. |
 | `session-dirs` | A list of directory paths to search for Wayland `.desktop` files. By default, drmgreet searches the `wayland-sessions` subdirectory of each entry in `XDG_DATA_DIRS`. |
 
@@ -179,7 +179,7 @@ Use `Ctrl+`, `Alt+`, and `Shift+` for modifiers. Letter bindings require Ctrl or
 
 F1 requests shutdown and F2 requests reboot through systemd. Power actions use the greeter account’s existing permissions. Failures appear in the notice area. Preview mode displays the request in the notice area.
 
-`Print` saves a PNG of the first active DRM output. In `path`, `{}` expands to the Unix timestamp in milliseconds. In `notice`, it expands to the saved path. Existing files are preserved. On the standard Linux console keymap, Print Screen sends the same input as Ctrl+Backslash and both trigger `Print`. With a custom keymap that sends a different sequence, bind `capture` to a key such as `F12`.
+`F12` saves a PNG of the first active DRM output. In `path`, `{}` expands to the Unix timestamp in milliseconds. In `notice`, it expands to the saved path. Existing files are preserved. On the standard Linux console keymap, Print Screen sends the same input as Ctrl+Backslash and both trigger `Print`. To use `Print`, assign it to `capture` in `keybinds` if the VT receives it.
 
 ```kdl
 capture path="/tmp/drmgreet-{}.png" notice="{} captured!"

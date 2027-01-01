@@ -243,10 +243,13 @@ mod tests {
     #[test]
     fn recognizes_console_print_and_partial_input() {
         let bindings = Settings::default().keybinds;
+        let (_, f12) = decode(b"\x1b[24~", false).unwrap();
+        assert_eq!(bindings.action(f12.unwrap()), Some(Action::Capture));
         for bytes in [b"\x1c".as_slice(), b"\x1b[57361u"] {
             let (length, print) = decode(bytes, false).unwrap();
             assert_eq!(length, bytes.len());
-            assert_eq!(bindings.action(print.unwrap()), Some(Action::Capture));
+            assert_eq!(print.unwrap().code, KeyCode::PrintScreen);
+            assert_eq!(bindings.action(print.unwrap()), None);
         }
         assert!(decode(b"\x1b[[", false).is_none());
         assert!(decode(&"あ".as_bytes()[..2], false).is_none());

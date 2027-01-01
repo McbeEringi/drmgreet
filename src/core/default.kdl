@@ -33,7 +33,7 @@ keybinds {
     quit "Ctrl+c"
     shutdown "F1"
     reboot "F2"
-    capture "Print"
+    capture "F12"
 }
 
 // Path {} is replaced with the Unix timestamp in milliseconds.
