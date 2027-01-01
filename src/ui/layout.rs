@@ -685,7 +685,7 @@ panel width=120 radius=0 { separator; }
 display-padding 16
 
 panel position="left top" width=200 margin=8 {
-    text "${cmd:0:ignored by layout}"
+    text "ignored by layout"
     session
 }
 

@@ -42,6 +42,11 @@ keybinds {
 // Path {} is replaced with the Unix timestamp in milliseconds.
 capture path="/tmp/drmgreet-{}.png" notice="{} captured!"
 
+// Define a named command, then reference ${cmd.hostname} in text or visible-if.
+// cmd hostname update=0 {
+//     script "hostname"
+// }
+
 display-padding 16
 
 panel position=center align=center width=320 padding=4 gap=4 radius=6 margin=8 {

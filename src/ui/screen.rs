@@ -1,6 +1,6 @@
 use super::{
     layout::{tag, Content, Layout, Shape, CELL_HEIGHT, CELL_WIDTH},
-    text::{output::TextOutput, template::TextFrame},
+    text::{commands::Commands, output::TextOutput, template::TextFrame},
 };
 use crate::Result;
 use crate::{
@@ -39,6 +39,7 @@ pub(crate) struct Screen<'a> {
     resized: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
     text: HashMap<u8, TextOutput>,
+    commands: Commands<'a>,
     battery: Option<Battery>,
     started: Instant,
     preview: bool,
@@ -433,6 +434,7 @@ impl<'a> Screen<'a> {
             resized,
             stopping,
             text: HashMap::new(),
+            commands: Commands::new(settings),
             battery,
             started,
             preview,
@@ -523,7 +525,9 @@ impl<'a> Screen<'a> {
                 ui_log::prepend(&mut self.log, &messages);
                 self.log_revision = self.log_revision.wrapping_add(1);
             }
+            self.commands.update(self.startup_time.as_deref());
             let mut text_frame = TextFrame::new(self.startup_time.as_deref());
+            text_frame.commands = Some(&self.commands);
             text_frame.preview = self.preview;
             text_frame.keybinds = Some(&self.settings.keybinds);
             text_frame.log = &self.log;

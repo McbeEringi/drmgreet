@@ -89,6 +89,7 @@ user = "greeter"
 | `keyboard` | XKB overrides, for example `keyboard layout="jp" model="jp106" variant="" options=""` |
 | `display-padding` | Display inset. Defaults to 16 px and can shrink on small outputs |
 | `panel` | Position and entry order. Providing any panel replaces the built-in panel list |
+| `cmd` | Named command definitions. Use `update=0` to run once. Commands start after the first DRM frame and receive `STARTUP_TIME` in milliseconds |
 | `animation` | Transition durations in milliseconds |
 
 See [the built-in KDL](../src/default.kdl) for a complete example. `drmgreet --print-config-font PATH` prints the effective font pattern for a given file.
@@ -117,7 +118,7 @@ See [the built-in KDL](../src/default.kdl) for a complete example. `drmgreet --p
 | `session` / `user` / `password` | Input fields. Empty fields show dimmed labels. Long input scrolls to keep its end visible |
 | `notice placeholder="Welcome back!" verifying="..."` | Reserves one line when empty. Shows `verifying` while authentication is pending and the current attempt has no notice. Omitting `verifying` uses the placeholder |
 | `text "${date:%F %R}"` | Template text. An empty expansion takes no space |
-| `text "Host: ${cmd:5:hostname}"` | Embeds stdout from `/bin/sh -c` every 5 seconds. Use `0` to run once. Commands start after the first DRM frame and receive `STARTUP_TIME` in milliseconds |
+| `text "Host: ${cmd.hostname}"` | Embeds shared stdout from the top-level `cmd hostname update=5 { script "hostname"; }` definition. The same reference works in `visible-if` |
 | `separator thickness=1` | Horizontal rule between the left and right padding. Set an explicit width for a panel containing only separators |
 
 - `wrap=#true` wraps text after panel width is resolved. Wrapping prefers whitespace and falls back to character boundaries. The default is `#false`. Trailing newlines count as blank lines.

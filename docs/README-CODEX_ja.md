@@ -89,6 +89,7 @@ user = "greeter"
 | `keyboard` | XKB 設定の上書き。例は `keyboard layout="jp" model="jp106" variant="" options=""` |
 | `display-padding` | 出力端からの余白。既定は 16 px。小さい出力では縮小 |
 | `panel` | 位置と entry の順序。1 個以上指定した場合、組み込みのパネル一式を置換 |
+| `cmd` | 名前付きコマンドの定義。`update=0` は一度だけ。初回描画後に実行し、単位なしのミリ秒を `STARTUP_TIME` で渡す |
 | `animation` | 各補間の時間。単位は ms |
 
 [組み込み KDL](../src/default.kdl) に設定一式があります。`drmgreet --print-config-font PATH` は指定したファイルの有効なフォントパターンを出力します。
@@ -117,7 +118,7 @@ user = "greeter"
 | `session` / `user` / `password` | 入力欄。空欄ではラベルを薄く表示。長い入力値は末尾が見えるようにスクロール |
 | `notice placeholder="Welcome back!" verifying="..."` | 空でも 1 行確保。認証待ちで当該試行の通知がないときは `verifying` を表示。省略時は `placeholder` を使用 |
 | `text "${date:%F %R}"` | テンプレート。空の展開結果は領域を消費しない |
-| `text "Host: ${cmd:5:hostname}"` | `/bin/sh -c` の標準出力を 5 秒間隔で埋め込む。`0` は一度だけ。初回描画後に実行し、単位なしのミリ秒を `STARTUP_TIME` で渡す |
+| `text "Host: ${cmd.hostname}"` | トップレベルの `cmd hostname update=5 { script "hostname"; }` が出力した結果を共有。`visible-if` からも参照できる |
 | `separator thickness=1` | 左右の padding の間に水平線を描画。区切りだけのパネルでは幅を指定する |
 
 - `text` の `wrap=#true` は確定した幅に収まるよう空白を優先して折り返し、必要に応じて文字境界で折り返します。既定は `#false`。末尾改行も空行として扱います。

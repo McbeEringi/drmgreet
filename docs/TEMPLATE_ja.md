@@ -36,23 +36,32 @@
 
 ## コマンド出力
 
-| 設定 | 意味 |
+| 項目 | 意味 |
 | --- | --- |
-| `${cmd:5:hostname}` | 本文内で `/bin/sh -c` の標準出力を埋め込む。2 個目の `:` から終端まではシェルに渡すコマンド |
-| 間隔 | 式ごとの必須項目。秒単位の非負整数で、`0` は一度だけ実行 |
-| 実行中・失敗時 | 直近の成功時の標準出力を保持。成功した出力がなければ空文字 |
+| `cmd ID update=秒数 { script "…"; }` | トップレベルのコマンド定義。ID には ASCII 英数字、ハイフン、アンダースコアを使用 |
+| `${cmd.ID}` | `/bin/sh -c` の標準出力。本文と `visible-if` の両方で使用可能 |
+| `update` | 必須の実行間隔。秒単位の非負整数で、`0` は一度だけ実行 |
+| 実行状態 | ID ごとに共有。参照があるコマンドは、参照元のパネルが非表示でも評価を続ける |
+| 実行中・失敗時 | 直近の成功出力を保持。初回成功までは空文字 |
 | `STARTUP_TIME` | コマンド環境に渡す、単位なしのミリ秒。コマンドは初回描画後に開始 |
 | 実行上限 | 1 回あたり 5 秒、標準出力は 16 KiB |
 
-- 1 つの本文に複数のコマンド式や日時などの参照を混在できます。`visible-if` にはコマンド式を指定できません。
-- コマンド内の `}` は `\}` と書きます。KDL の raw string を使うとバックスラッシュをそのまま記述できます。
-- 以前の `text cmd="hostname" update=5` は `text "${cmd:5:hostname}"` に移行します。`update` を省略していた場合は `1` を指定します。
+- 未定義の参照と ID の重複は設定エラーです。参照のないコマンドは実行しません。
+- `visible-if` は標準出力の空・非空で判定します。判定用のシェルコマンドは、表示条件が成立したときに文字を出力してください。
+- 以前の `${cmd:秒数:コマンド}` は、トップレベルの `cmd` 定義と `${cmd.ID}` に書き換えます。`script` 内でシェルの `${STARTUP_TIME}` などをそのまま使えます。
 
 ```kdl
-text "Host: ${cmd:5:hostname}"
-text "${date:%F %R}  ${cmd:60:uptime -p}"
-text #"Startup: ${cmd:0:printf '%s ms' "${STARTUP_TIME\}"}"#
-text #"${cmd:0:awk '{print $1\}' /etc/hostname}"#
+cmd hostname update=5 {
+    script "hostname"
+}
+
+cmd startup update=0 {
+    script #"printf '%s ms' "${STARTUP_TIME}""#
+}
+
+// Place these entries inside a panel.
+text "Host: ${cmd.hostname}" visible-if="${cmd.hostname}"
+text "Startup: ${cmd.startup}"
 ```
 
 ## バッテリー

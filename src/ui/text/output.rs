@@ -1,13 +1,4 @@
-use super::template::{CommandSpec, Template, TemplateRevision, TextFrame};
-use std::{
-    io::{self, Read},
-    os::{fd::AsRawFd, unix::process::CommandExt},
-    process::{Child, ChildStdout, Command, Stdio},
-    time::{Duration, Instant},
-};
-
-const OUTPUT_LIMIT: usize = 16 * 1024;
-const TIME_LIMIT: Duration = Duration::from_secs(5);
+use super::template::{Template, TemplateRevision, TextFrame};
 
 #[derive(Default)]
 pub(crate) struct TextOutput {
@@ -15,80 +6,6 @@ pub(crate) struct TextOutput {
     condition_revision: Option<TemplateRevision>,
     condition_visible: bool,
     template_revision: Option<TemplateRevision>,
-    commands: Vec<CommandOutput>,
-}
-
-#[derive(Default)]
-struct CommandOutput {
-    text: String,
-    last_run: Option<Instant>,
-    running: Option<Running>,
-}
-
-struct Running {
-    child: Child,
-    stdout: ChildStdout,
-    output: Vec<u8>,
-    reaped: bool,
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        // The shell and commands it started share a separate process group.
-        if !self.reaped {
-            unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
-            let _ = self.child.wait();
-        }
-    }
-}
-
-impl Running {
-    fn start(cmd: &str, startup_time: &str) -> io::Result<Self> {
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", cmd])
-            .env("STARTUP_TIME", startup_time)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()?;
-        let stdout = child.stdout.take().expect("piped stdout");
-        let running = Self {
-            child,
-            stdout,
-            output: Vec::new(),
-            reaped: false,
-        };
-        let fd = running.stdout.as_raw_fd();
-        if unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(running)
-    }
-
-    fn poll(&mut self) -> io::Result<Option<String>> {
-        let mut buffer = [0; 4096];
-        loop {
-            match self.stdout.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(n) if self.output.len() + n <= OUTPUT_LIMIT => {
-                    self.output.extend_from_slice(&buffer[..n]);
-                }
-                Ok(_) => return Err(io::Error::other("text command output is too large")),
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
-                Err(error) => return Err(error),
-            }
-        }
-        let status = self.child.try_wait()?;
-        self.reaped = status.is_some();
-        match status {
-            Some(status) if status.success() => {
-                Ok(Some(String::from_utf8_lossy(&self.output).into_owned()))
-            }
-            Some(_) => Err(io::Error::other("text command failed")),
-            None => Ok(None),
-        }
-    }
 }
 
 impl TextOutput {
@@ -123,53 +40,16 @@ impl TextOutput {
 
     fn update(&mut self, settings: &Template, frame: &TextFrame) -> bool {
         let revision = settings.revision(frame);
-        let mut commands_changed = false;
-        if let Some(startup) = frame.startup_time.filter(|_| settings.has_commands()) {
-            self.commands
-                .resize_with(settings.commands().len(), CommandOutput::default);
-            let now = Instant::now();
-            for (output, command) in self.commands.iter_mut().zip(settings.commands()) {
-                commands_changed |= output.update(command, startup, now);
-            }
-        }
-        if !revision.1 || (!commands_changed && self.template_revision == Some(revision)) {
+        if !revision.1 || self.template_revision == Some(revision) {
             return false;
         }
         self.template_revision = Some(revision);
-        let next = settings.render_with_commands(frame, |index| {
-            self.commands
-                .get(index)
-                .map_or("", |output| output.text.as_str())
-        });
+        let next = settings.render(frame);
         if self.text == next {
             return false;
         }
         self.text = next;
         true
-    }
-}
-
-impl CommandOutput {
-    fn update(&mut self, command: &CommandSpec, startup_time: &str, now: Instant) -> bool {
-        if let Some(running) = &mut self.running {
-            match running.poll() {
-                Ok(Some(text)) => {
-                    self.running = None;
-                    if self.text != text {
-                        self.text = text;
-                        return true;
-                    }
-                }
-                Ok(None) if self.last_run.is_some_and(|start| now - start < TIME_LIMIT) => {}
-                _ => self.running = None,
-            }
-        } else if self.last_run.is_none_or(|start| {
-            command.interval > 0 && now - start >= Duration::from_secs(command.interval.into())
-        }) {
-            self.last_run = Some(now);
-            self.running = Running::start(&command.script, startup_time).ok();
-        }
-        false
     }
 }
 
@@ -322,49 +202,55 @@ mod tests {
     }
 
     #[test]
-    fn expands_multiple_command_outputs_after_startup() -> crate::Result<()> {
-        let settings = Template::parse(
-            r#"${cmd:0:printf '%s\n' 'Welcome back!'}Startup: ${cmd:0:printf '%s' "${STARTUP_TIME\}"} ms | ${cmd:0:printf '12:30'}"#,
+    fn shares_command_output_with_visible_if_across_entries() -> crate::Result<()> {
+        use super::super::commands::Commands;
+        use crate::config::Settings;
+        use std::time::{Duration, Instant};
+
+        let settings = Settings::parse(
+            r##"
+panel {
+    session
+    user
+    password
+    text "First: ${cmd.status}" visible-if="${cmd.status}"
+    text "Second" visible-if="${cmd.status}"
+}
+cmd status update=0 {
+    script #"printf '%s' "${STARTUP_TIME}""#
+}
+cmd unused update=0 {
+    script "true"
+}
+"##,
         )?;
-        let mut greeting = TextOutput::default();
-        greeting.update(&settings, &TextFrame::at(0, None));
-        assert!(greeting.commands.is_empty());
+        let mut commands = Commands::new(&settings);
+        assert!(commands.output("unused").is_none());
+        let mut entries = [TextOutput::default(), TextOutput::default()];
+        let update = |entries: &mut [TextOutput], commands: &Commands<'_>, startup| {
+            let mut frame = TextFrame::at(0, startup);
+            frame.commands = Some(commands);
+            for (output, entry) in entries.iter_mut().zip(&settings.panel[0].entry[3..]) {
+                if let crate::config::Entry::Text(body, _, condition) = entry {
+                    output.update_entry(body, condition.as_ref(), &frame);
+                }
+            }
+        };
+
+        commands.update(None);
+        update(&mut entries, &commands, None);
+        assert!(entries.iter().all(|entry| entry.displayed().is_empty()));
+        assert_eq!(commands.output("status"), Some(""));
         let deadline = Instant::now() + Duration::from_secs(2);
-        let frame = TextFrame::at(0, Some("25"));
-        while greeting.text != "Welcome back!\nStartup: 25 ms | 12:30" {
-            greeting.update(&settings, &frame);
+        while commands.output("status") != Some("25") {
+            commands.update(Some("25"));
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(!greeting.update(&settings, &frame));
-        assert!(greeting
-            .commands
-            .iter()
-            .all(|command| command.running.is_none()));
+        update(&mut entries, &commands, Some("25"));
+        assert_eq!(entries[0].displayed(), "First: 25");
+        assert_eq!(entries[1].displayed(), "Second");
+        assert_eq!(commands.revision(), 1);
         Ok(())
-    }
-
-    #[test]
-    fn each_command_uses_its_own_interval_and_retains_output_until_replaced() {
-        let command = |interval| CommandSpec {
-            script: "true".into(),
-            interval,
-        };
-        let now = Instant::now();
-        let mut fast = CommandOutput {
-            last_run: Some(now),
-            text: "old".into(),
-            ..Default::default()
-        };
-        let mut slow = CommandOutput {
-            last_run: Some(now),
-            ..Default::default()
-        };
-        let due = now + Duration::from_secs(1);
-        assert!(!fast.update(&command(1), "25", due));
-        assert!(!slow.update(&command(5), "25", due));
-        assert!(fast.running.is_some());
-        assert!(slow.running.is_none());
-        assert_eq!(fast.text, "old");
     }
 }

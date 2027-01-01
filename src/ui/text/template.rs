@@ -1,3 +1,4 @@
+use super::commands::Commands;
 use crate::Result;
 use crate::{
     battery::{BatterySettings, Reading},
@@ -8,7 +9,7 @@ use std::{borrow::Cow, cell::OnceCell, ffi::CString, mem::MaybeUninit, ptr};
 #[cfg_attr(test, derive(Debug, PartialEq))]
 enum Part {
     Text(String),
-    Command(usize),
+    Command(String),
     StartupTime,
     Build,
     Preview,
@@ -23,15 +24,9 @@ enum Part {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
-pub(super) struct CommandSpec {
-    pub(super) script: String,
-    pub(super) interval: u32,
-}
-
-#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Template {
     parts: Vec<Part>,
-    commands: Vec<CommandSpec>,
+    uses_commands: bool,
     has_date: bool,
     has_log: bool,
     needs_startup_time: bool,
@@ -41,7 +36,7 @@ pub(crate) struct Template {
 impl Template {
     pub(crate) fn parse(source: &str) -> Result<Self> {
         let mut parts = Vec::new();
-        let mut commands = Vec::new();
+        let mut uses_commands = false;
         let mut rest = source;
         let mut has_date = false;
         let mut has_log = false;
@@ -49,7 +44,7 @@ impl Template {
         let mut uses_battery = false;
         while let Some((literal, tail)) = rest.split_once("${") {
             if let Some(literal) = literal.strip_suffix('$') {
-                if let Some((escaped, next)) = expression(tail) {
+                if let Some((escaped, next)) = tail.split_once('}') {
                     parts.push(Part::Text(format!("{literal}${{{escaped}}}")));
                     rest = next;
                 } else {
@@ -61,24 +56,10 @@ impl Template {
             if !literal.is_empty() {
                 parts.push(Part::Text(literal.into()));
             }
-            let (variable, next) = expression(tail).ok_or("text template: missing closing }")?;
-            if let Some(command) = variable.strip_prefix("cmd:") {
-                let (interval, script) = command
-                    .split_once(':')
-                    .ok_or("text template: expected cmd:SECONDS:COMMAND")?;
-                let interval = interval
-                    .parse::<u32>()
-                    .map_err(|_| "text template: command interval must be an unsigned integer")?;
-                if script.trim().is_empty() || script.contains('\0') {
-                    return Err(
-                        "text template: expected a nonempty shell command without NUL bytes".into(),
-                    );
-                }
-                parts.push(Part::Command(commands.len()));
-                commands.push(CommandSpec {
-                    script: script.replace(r"\}", "}"),
-                    interval,
-                });
+            let (variable, next) = tail.split_once('}').ok_or("text template: missing closing }")?;
+            if let Some(id) = variable.strip_prefix("cmd.") {
+                uses_commands = true;
+                parts.push(Part::Command(id.into()));
             } else if variable == "startup_time" {
                 needs_startup_time = true;
                 parts.push(Part::StartupTime);
@@ -121,7 +102,7 @@ impl Template {
         }
         Ok(Self {
             parts,
-            commands,
+            uses_commands,
             has_date,
             has_log,
             needs_startup_time,
@@ -129,12 +110,11 @@ impl Template {
         })
     }
 
-    pub(crate) fn has_commands(&self) -> bool {
-        !self.commands.is_empty()
-    }
-
-    pub(super) fn commands(&self) -> &[CommandSpec] {
-        &self.commands
+    pub(crate) fn command_ids(&self) -> impl Iterator<Item = &str> {
+        self.parts.iter().filter_map(|part| match part {
+            Part::Command(id) => Some(id.as_str()),
+            _ => None,
+        })
     }
 
     pub(crate) fn uses_battery(&self) -> bool {
@@ -146,6 +126,7 @@ impl Template {
             if self.has_date { frame.second } else { 0 },
             !self.needs_startup_time || frame.startup_time.is_some(),
             if self.has_log { frame.log_revision } else { 0 },
+            if self.uses_commands { frame.commands.map_or(0, Commands::revision) } else { 0 },
             if self.uses_battery {
                 frame.battery
             } else {
@@ -155,40 +136,14 @@ impl Template {
     }
 
     pub(crate) fn render(&self, frame: &TextFrame) -> String {
-        self.render_with_commands(frame, |_| "")
-    }
-
-    pub(super) fn render_with_commands<'a>(
-        &self,
-        frame: &TextFrame,
-        command_output: impl Fn(usize) -> &'a str,
-    ) -> String {
         let mut output = String::new();
         for part in &self.parts {
-            if let Part::Command(index) = part {
-                output.push_str(command_output(*index));
-            } else if let Some(value) = part.value(frame) {
+            if let Some(value) = part.value(frame) {
                 value.append(&mut output, 0);
             }
         }
         output
     }
-}
-
-fn expression(tail: &str) -> Option<(&str, &str)> {
-    if !tail.starts_with("cmd:") {
-        return tail.split_once('}');
-    }
-    // Only command expressions allow a right brace escaped by a backslash.
-    let end = tail.match_indices('}').find_map(|(index, _)| {
-        let slashes = tail.as_bytes()[..index]
-            .iter()
-            .rev()
-            .take_while(|&&byte| byte == b'\\')
-            .count();
-        (slashes % 2 == 0).then_some(index)
-    })?;
-    Some((&tail[..end], &tail[end + 1..]))
 }
 
 enum Value<'a> {
@@ -224,7 +179,7 @@ impl Part {
     fn value<'a>(&'a self, frame: &'a TextFrame<'_>) -> Option<Value<'a>> {
         let text = match self {
             Self::Text(text) => text.as_str(),
-            Self::Command(_) => return None,
+            Self::Command(id) => frame.commands?.output(id)?,
             Self::StartupTime => frame.startup_time?,
             Self::Build => env!("DRMGREET_BUILD_TIME"),
             Self::Preview if frame.preview => "preview mode",
@@ -289,7 +244,7 @@ fn keybind_value(bindings: &Keybinds, action: Action) -> Option<Value<'_>> {
     Some(Value::String(Cow::Owned(text)))
 }
 
-pub(crate) type TemplateRevision = (libc::time_t, bool, u64, Reading);
+pub(crate) type TemplateRevision = (libc::time_t, bool, u64, u64, Reading);
 
 pub(crate) struct TextFrame<'a> {
     second: libc::time_t,
@@ -298,6 +253,7 @@ pub(crate) struct TextFrame<'a> {
     pub(crate) log: &'a str,
     pub(crate) keybinds: Option<&'a Keybinds>,
     pub(crate) log_revision: u64,
+    pub(crate) commands: Option<&'a Commands<'a>>,
     pub(crate) battery: Reading,
     pub(crate) battery_settings: Option<&'a BatterySettings>,
     local: OnceCell<Option<libc::tm>>,
@@ -317,6 +273,7 @@ impl<'a> TextFrame<'a> {
             log: "",
             keybinds: None,
             log_revision: 0,
+            commands: None,
             battery: Reading::default(),
             battery_settings: None,
             local: OnceCell::new(),

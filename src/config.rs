@@ -6,7 +6,7 @@ use crate::{
 };
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs, io,
     num::NonZeroU16,
     path::{Path, PathBuf},
@@ -61,6 +61,7 @@ pub(crate) struct Settings {
     pub(crate) keyboard: KeyboardSettings,
     pub(crate) session_dirs: Option<Vec<PathBuf>>,
     pub(crate) panel: Vec<PanelSettings>,
+    pub(crate) commands: BTreeMap<String, CommandSpec>,
     pub(crate) animation: AnimationSettings,
 }
 
@@ -76,6 +77,7 @@ impl Default for Settings {
             keyboard: KeyboardSettings::default(),
             session_dirs: None,
             panel: Vec::new(),
+            commands: BTreeMap::new(),
             animation: AnimationSettings::default(),
         };
         Self::parse_over(DEFAULT_CONFIG, defaults).expect("valid built-in configuration")
@@ -204,13 +206,7 @@ fn parse_text(node: &KdlNode) -> Result<(Template, bool, Option<Template>)> {
     let mut visible_if = None;
     for (key, value) in properties(node, entries)? {
         match key {
-            "visible-if" => {
-                let condition = Template::parse(&string(node, value)?)?;
-                if condition.has_commands() {
-                    return Err("text: command expressions are only allowed in the body".into());
-                }
-                visible_if = Some(condition);
-            }
+            "visible-if" => visible_if = Some(Template::parse(&string(node, value)?)?),
             "wrap" => {
                 wrap = value
                     .as_bool()
@@ -533,6 +529,46 @@ fn parse_battery(node: &KdlNode) -> Result<BatterySettings> {
     Ok(settings)
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct CommandSpec {
+    pub(crate) script: String,
+    pub(crate) interval: u32,
+}
+
+fn parse_command(node: &KdlNode) -> Result<(String, CommandSpec)> {
+    let Some((id, entries)) = node
+        .entries()
+        .split_first()
+        .filter(|(id, _)| id.name().is_none())
+    else {
+        return Err(invalid(node, "cmd ID update=SECONDS { script COMMAND; }"));
+    };
+    let id = string(node, id.value())?;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(invalid(
+            node,
+            "command ID with ASCII letters, digits, hyphens, or underscores",
+        ));
+    }
+    let interval = match properties(node, entries)?.as_slice() {
+        [("update", value)] => unsigned(node, value)?,
+        _ => return Err(invalid(node, "one update=SECONDS property")),
+    };
+    let child = match node.children().map(KdlDocument::nodes) {
+        Some([child]) if child.name().value() == "script" && child.children().is_none() => child,
+        _ => return Err(invalid(node, "a block with one script node")),
+    };
+    let script = string(child, argument(child)?)?;
+    if script.trim().is_empty() || script.contains('\0') {
+        return Err(invalid(child, "a nonempty shell command without NUL bytes"));
+    }
+    Ok((id, CommandSpec { script, interval }))
+}
+
 impl Settings {
     pub(crate) fn parse(contents: &str) -> Result<Self> {
         Self::parse_over(contents, Self::default())
@@ -561,7 +597,7 @@ impl Settings {
         let mut seen = HashSet::new();
         for node in document.nodes() {
             let key = node.name().value();
-            if key != "panel" && !seen.insert(key) {
+            if !matches!(key, "panel" | "cmd") && !seen.insert(key) {
                 return Err(format!("duplicate setting {key}").into());
             }
             match key {
@@ -590,6 +626,14 @@ impl Settings {
                     );
                 }
                 "panel" => panels.push(PanelSettings::parse(node)?),
+                "cmd" => {
+                    let (id, command) = parse_command(node)?;
+                    if settings.commands.contains_key(&id) {
+                        return Err(format!("duplicate command ID {id:?}").into());
+                    }
+                    settings.commands.insert(id, command);
+                }
+
                 "animation" => {
                     settings.animation = AnimationSettings::parse(node, settings.animation)?
                 }
@@ -624,7 +668,26 @@ impl Settings {
         if fields != [1; 3] {
             return Err("configure exactly one session, user and password entry".into());
         }
+        for id in settings.command_ids() {
+            if !settings.commands.contains_key(id) {
+                return Err(format!("undefined command template reference cmd.{id}").into());
+            }
+        }
         Ok(settings)
+    }
+
+    pub(crate) fn command_ids(&self) -> impl Iterator<Item = &str> {
+        self.panel
+            .iter()
+            .flat_map(|panel| &panel.entry)
+            .filter_map(|entry| match entry {
+                Entry::Text(body, _, condition) => Some(
+                    body.command_ids()
+                        .chain(condition.iter().flat_map(Template::command_ids)),
+                ),
+                _ => None,
+            })
+            .flatten()
     }
 
     pub(crate) fn load() -> Self {
@@ -885,7 +948,7 @@ animation {
     }
 
     #[test]
-    fn text_accepts_command_expressions_only_in_the_body() -> Result<()> {
+    fn text_accepts_named_commands_in_body_and_condition() -> Result<()> {
         let parse = |source: &str| {
             let document = source.parse::<KdlDocument>()?;
             parse_text(&document.nodes()[0])
@@ -894,19 +957,22 @@ animation {
             parse(r#"text "$HOME""#)?,
             (Template::parse("$HOME")?, false, None)
         );
-        assert!(parse(r#"text "${cmd:0:hostname}""#)?.0.has_commands());
-        assert!(
-            parse(r##"text #"${cmd:0:awk '{print $1\}' /etc/hostname}"#"##)?
-                .0
-                .has_commands()
+        let (body, _, condition) = parse(r#"text "${cmd.hostname}" visible-if="${cmd.online}""#)?;
+        assert_eq!(body.command_ids().collect::<Vec<_>>(), ["hostname"]);
+        assert_eq!(
+            condition.unwrap().command_ids().collect::<Vec<_>>(),
+            ["online"]
         );
-        assert!(!parse(r#"text "$${cmd:0:hostname}""#)?.0.has_commands());
+        assert_eq!(
+            parse(r#"text "$${cmd.hostname}""#)?.0.command_ids().count(),
+            0
+        );
         assert_eq!(
             parse(r#"text "fixed" wrap=#true"#)?,
             (Template::parse("fixed")?, true, None)
         );
         assert!(parse(r#"text "${log}" wrap=#true"#)?.1);
-        assert!(parse(r#"text "${cmd:5:hostname}" wrap=#true"#)?.1);
+        assert!(parse(r#"text "${cmd.hostname}" wrap=#true"#)?.1);
         assert!(parse(r#"text "Battery" visible-if="${battery.state}""#)?
             .2
             .is_some());
@@ -915,8 +981,7 @@ animation {
             r#"text cmd="hostname" update=0"#,
             r#"text "fixed" visible-if="${cmd:0:hostname}""#,
             r#"text "${cmd:hostname}""#,
-            r#"text "${cmd:-1:hostname}""#,
-            r#"text "${cmd:0:}""#,
+            r#"text "${cmd:5:hostname}""#,
             r#"text "fixed" visible-if="${unknown}""#,
             r#"text "fixed" wrap="true""#,
             r#"text "fixed" update=1"#,
@@ -925,6 +990,34 @@ animation {
             r#"text "${unknown}""#,
         ] {
             assert!(parse(invalid).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn validates_named_commands_and_forward_references() -> Result<()> {
+        let panel = r#"
+panel {
+    session
+    user
+    password
+    text "${cmd.host}" visible-if="${cmd.online}"
+}
+"#;
+        let host = r#"cmd host update=5 { script "hostname"; }"#;
+        let online = r#"cmd online update=0 { script "printf 1"; }"#;
+        let settings = Settings::parse(&format!("{panel}\n{host}\n{online}"))?;
+        assert_eq!(settings.commands["host"].interval, 5);
+        assert_eq!(settings.commands["online"].script, "printf 1");
+        for invalid in [
+            format!("{panel}\n{host}"),
+            format!("{host}\n{host}"),
+            r#"cmd host { script "hostname"; }"#.into(),
+            r#"cmd host update=-1 { script "hostname"; }"#.into(),
+            r#"cmd "host.name" update=0 { script "hostname"; }"#.into(),
+            r#"cmd host update=0 { script ""; }"#.into(),
+        ] {
+            assert!(Settings::parse(&invalid).is_err(), "{invalid}");
         }
         Ok(())
     }
