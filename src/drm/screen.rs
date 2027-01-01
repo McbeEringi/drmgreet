@@ -490,7 +490,9 @@ impl<'a> Screen<'a> {
             redraw |= self.resized.swap(false, Ordering::Relaxed);
             let display_active = self.display.update()?;
             if display_active && self.startup_time.is_some() {
-                redraw |= self.display.poll_background();
+                let fade_duration =
+                    Duration::from_millis(self.settings.animation.image_fade_ms.into());
+                redraw |= self.display.poll_background(fade_duration);
             }
             let messages = crate::core::ui_log::take();
             if !messages.is_empty() {
@@ -545,7 +547,7 @@ impl<'a> Screen<'a> {
                 self.alignment.clear();
             }
             let redraw_ui = redraw || modeset || self.animating_fields();
-            let shader_animated = self.display.uses_shader_time();
+            let shader_animated = self.display.shader_animated();
             let measuring_startup = self.startup_time.is_none();
             if redraw_ui || moving || shader_animated {
                 self.draw(form, sessions, focus, redraw_ui, frame_start, false)?;

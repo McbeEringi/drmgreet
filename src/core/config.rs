@@ -215,6 +215,7 @@ pub(crate) struct AnimationSettings {
     pub(crate) selection_ms: u32,
     pub(crate) placeholder_fade_ms: u32,
     pub(crate) notice_fade_ms: u32,
+    pub(crate) image_fade_ms: u32,
 }
 
 impl Default for AnimationSettings {
@@ -225,6 +226,7 @@ impl Default for AnimationSettings {
             selection_ms: 120,
             placeholder_fade_ms: 120,
             notice_fade_ms: 120,
+            image_fade_ms: 250,
         }
     }
 }
@@ -395,6 +397,7 @@ impl AnimationSettings {
                 "selection-ms" => animation.selection_ms = value,
                 "placeholder-fade-ms" => animation.placeholder_fade_ms = value,
                 "notice-fade-ms" => animation.notice_fade_ms = value,
+                "image-fade-ms" => animation.image_fade_ms = value,
                 _ => return Err(format!("animation: unknown setting {key}").into()),
             }
         }
@@ -836,6 +839,7 @@ session-dirs "/usr/share/wayland-sessions"
 animation {
     focus-ms 0
     placeholder-fade-ms 75
+    image-fade-ms 400
 }
 "#,
         )?;
@@ -850,6 +854,7 @@ animation {
             AnimationSettings {
                 focus_ms: 0,
                 placeholder_fade_ms: 75,
+                image_fade_ms: 400,
                 ..AnimationSettings::default()
             }
         );

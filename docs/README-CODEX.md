@@ -256,6 +256,7 @@ animation {
     selection-ms 120
     placeholder-fade-ms 120
     notice-fade-ms 120
+    image-fade-ms 250
 }
 ```
 
@@ -276,7 +277,7 @@ drmgreet automatically reads `/etc/drmgreet/main.frag`. The GLSL ES 3.00 shader 
 
 `uniform float time` receives monotonic seconds since process startup. If `time` is active in the linked shader, drmgreet composites every frame. A declaration optimized out by the linker leaves rendering driven by input and UI changes.
 
-The built-in GLES shader uses the first `/etc/drmgreet/image.*` match as the background and applies a centered cover crop. PNG, JPEG, and WebP are supported. If the match cannot be decoded or is absent, the shader receives a transparent 1×1 texture with `image_resolution = vec2(0.0)`. Custom shaders can declare `uniform sampler2D image` and `uniform vec2 image_resolution` to use the background. Texture coordinates start at the bottom left.
+The built-in GLES shader uses the first `/etc/drmgreet/image.*` match as the background and applies a centered cover crop. PNG, JPEG, and WebP are supported. If the match cannot be decoded or is absent, the shader receives a transparent 1×1 texture with `image_resolution = vec2(0.0)`. Custom shaders can declare `uniform sampler2D image` and `uniform vec2 image_resolution` to use the background. Texture coordinates start at the bottom left. The built-in shader multiplies the background alpha by `uniform float image_fade`. The value starts at 0 and rises linearly to 1 over `image-fade-ms` after the image is uploaded. Set the duration to 0 for immediate display.
 
 drmgreet reads the Wayland session name and `Exec` entry from each `.desktop` file and passes the command and its arguments to greetd. For example, `Exec=start-hyprland` in `hyprland.desktop` launches Hyprland. Standard arguments and quoting are supported. The state file records the last username and the session ID for each user. The session field starts empty if there is no matching remembered session.
 

@@ -76,4 +76,5 @@ animation {
     selection-ms 120
     placeholder-fade-ms 120
     notice-fade-ms 120
+    image-fade-ms 250
 }

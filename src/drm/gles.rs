@@ -13,6 +13,7 @@ use std::{
     path::Path,
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
+    time::{Duration, Instant},
 };
 
 const PLATFORM_GBM: egl::Enum = 0x31d7;
@@ -178,8 +179,8 @@ impl Renderer {
         Ok(())
     }
 
-    pub(crate) fn uses_time(&self) -> bool {
-        self.painter.time.is_some()
+    pub(crate) fn shader_animated(&self) -> bool {
+        self.painter.time.is_some() || self.painter.image_fade_animation.is_some()
     }
 
     pub(crate) fn swap(
@@ -481,6 +482,9 @@ pub(crate) struct Painter {
     atlas: glow::Texture,
     background: Option<glow::Texture>,
     background_job: Option<Receiver<Background>>,
+    image_fade: Option<glow::UniformLocation>,
+    image_opacity: f32,
+    image_fade_animation: Option<(Instant, Duration)>,
     targets: Vec<UiTarget>,
     vao: glow::VertexArray,
     vertex_buffer: glow::Buffer,
@@ -506,6 +510,7 @@ impl Painter {
             let focus_rect = gl.get_uniform_location(composite, "focus_rect");
             let focus_radius = gl.get_uniform_location(composite, "focus_radius");
             let time = active_uniform_location(&gl, composite, "time", glow::FLOAT);
+            let image_fade = active_uniform_location(&gl, composite, "image_fade", glow::FLOAT);
             let atlas = gl.create_texture()?;
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(atlas));
@@ -558,6 +563,9 @@ impl Painter {
                 atlas,
                 background,
                 background_job,
+                image_fade,
+                image_opacity: 0.0,
+                image_fade_animation: None,
                 targets,
                 vao,
                 vertex_buffer,
@@ -570,7 +578,7 @@ impl Painter {
         }
     }
 
-    pub(crate) fn poll_background(&mut self) -> bool {
+    pub(crate) fn poll_background(&mut self, fade_duration: Duration) -> bool {
         let Some(job) = &self.background_job else {
             return false;
         };
@@ -586,6 +594,11 @@ impl Painter {
                     Ok(texture) => {
                         if let Some(old) = std::mem::replace(&mut self.background, texture) {
                             unsafe { self.gl.delete_texture(old) };
+                        }
+                        if self.image_fade.is_some() && !fade_duration.is_zero() {
+                            self.image_fade_animation = Some((Instant::now(), fade_duration));
+                        } else {
+                            self.image_opacity = 1.0;
                         }
                         crate::core::event_log::log(format_args!("background image uploaded"));
                         true
@@ -757,6 +770,13 @@ impl Painter {
 
     fn finish(&mut self, index: usize, focus_rect: [f32; 4], focus_radius: f32, time: f32) {
         self.flush();
+        if let Some((started, duration)) = self.image_fade_animation {
+            let elapsed = started.elapsed();
+            self.image_opacity = (elapsed.as_secs_f64() / duration.as_secs_f64()).min(1.0) as f32;
+            if elapsed >= duration {
+                self.image_fade_animation = None;
+            }
+        }
         let target = &self.targets[index];
         let bottom_left = |[x, top, width, height]: [f32; 4]| {
             [x, f32::from(target.size.1) - top - height, width, height]
@@ -783,6 +803,8 @@ impl Painter {
             if let Some(location) = &self.time {
                 self.gl.uniform_1_f32(Some(location), time);
             }
+            self.gl
+                .uniform_1_f32(self.image_fade.as_ref(), self.image_opacity);
             self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             // The legacy KMS page-flip path has no explicit input fence.
             self.gl.finish();
@@ -946,7 +968,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         painter.background_job = Some(receiver);
         assert!(
-            !painter.poll_background(),
+            !painter.poll_background(Duration::ZERO),
             "pending image leaves the first frame intact"
         );
         sender.send(Ok(Some(RgbaImage::from_fn(4, 2, |x, y| {
@@ -958,12 +980,24 @@ mod tests {
                 [0, 255, 0, 255]
             })
         }))))?;
+        let duration = Duration::from_secs(60);
         assert!(
-            painter.poll_background(),
+            painter.poll_background(duration),
             "completed image requests a redraw"
         );
-        assert!(!painter.poll_background(), "image is only uploaded once");
+        assert!(
+            !painter.poll_background(Duration::ZERO),
+            "image is only uploaded once"
+        );
+        assert_eq!(painter.image_opacity, 0.0);
+        painter.image_fade_animation = Some((Instant::now() - duration / 2, duration));
         painter.finish(0, [0.0; 4], 0.0, 0.0);
+        assert!((126..=129).contains(&read_frame(&painter)[pixel(16, 0) + 1]));
+        assert!(painter.image_fade_animation.is_some());
+
+        painter.image_fade_animation = Some((Instant::now() - duration, duration));
+        painter.finish(0, [0.0; 4], 0.0, 0.0);
+        assert!(painter.image_fade_animation.is_none());
         let frame = read_frame(&painter);
         assert_eq!(&frame[pixel(16, 0)..][..3], &[0, 255, 0]);
         assert_eq!(&frame[pixel(16, 31)..][..3], &[0, 0, 255]);
@@ -992,6 +1026,7 @@ void main() {
         painter.focus_rect = None;
         painter.focus_radius = None;
         painter.time = active_uniform_location(&painter.gl, animated, "time", glow::FLOAT);
+        painter.image_fade = None;
         assert!(painter.time.is_some());
         assert!(active_uniform_location(&painter.gl, animated, "time", glow::FLOAT_VEC2).is_none());
         for (time, expected) in [(0.25, 64), (0.75, 191)] {

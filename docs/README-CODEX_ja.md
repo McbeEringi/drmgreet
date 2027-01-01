@@ -256,6 +256,7 @@ animation {
     selection-ms 120
     placeholder-fade-ms 120
     notice-fade-ms 120
+    image-fade-ms 250
 }
 ```
 
@@ -276,7 +277,7 @@ drmgreet は `/etc/drmgreet/main.frag` を自動で読み込みます。GLSL ES 
 
 `uniform float time` には、プロセス起動からの経過秒数を渡します。リンク後に `time` が有効な uniform として残っていれば、drmgreet はフレームごとに合成し直します。宣言だけで使われない場合は、入力や UI アニメーションに応じて描画します。
 
-GLES の既定シェーダーは、`/etc/drmgreet/image.*` の最初の一件を背景として読み込み、中央基準の `cover` で拡大・切り抜きします。対応形式は PNG、JPEG、WebP です。該当ファイルがないかデコードできない場合は、透過の 1×1 テクスチャと `image_resolution = vec2(0.0)` を渡します。画像を使用するカスタムシェーダーでは `uniform sampler2D image` と `uniform vec2 image_resolution` を宣言できます。テクスチャの原点は左下です。
+GLES の既定シェーダーは、`/etc/drmgreet/image.*` の最初の一件を背景として読み込み、中央基準の `cover` で拡大・切り抜きします。対応形式は PNG、JPEG、WebP です。該当ファイルがないかデコードできない場合は、透過の 1×1 テクスチャと `image_resolution = vec2(0.0)` を渡します。画像を使用するカスタムシェーダーでは `uniform sampler2D image` と `uniform vec2 image_resolution` を宣言できます。テクスチャの原点は左下です。既定シェーダーでは背景のアルファに `uniform float image_fade` を掛けます。値は画像を GPU に転送してから `image-fade-ms` ミリ秒かけて 0 から 1 まで線形に変化します。0 を設定すると即時表示します。
 
 `.desktop` から Wayland セッションの名前と `Exec` を読み、コマンドと引数を greetd に渡します。たとえば `hyprland.desktop` の `Exec=start-hyprland` で Hyprland を起動できます。標準的な引数と引用符に対応しています。状態ファイルには直近のユーザー名とユーザー別のセッション ID を記録します。 対応するセッション履歴がなければ、セッション欄は空欄で始まります。
 

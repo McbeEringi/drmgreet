@@ -7,6 +7,7 @@ precision highp float;
 uniform highp sampler2D ui_texture;
 uniform highp sampler2D image;
 uniform vec2 image_resolution;
+uniform float image_fade;
 uniform vec2 resolution;
 // Monotonic seconds since process startup.
 uniform float time;
@@ -49,7 +50,7 @@ void main() {
     // background
     // diffuse = vec3(pixel/resolution, sin(time)*.5+.5);
     vec4 img = cover(pixel + (tag!=0 ? (hash22(pixel)-.5)*16. : vec2(0)));
-    diffuse = mix(diffuse, img.rgb, img.a);
+    diffuse = mix(diffuse, img.rgb, img.a * image_fade);
 
     // panel
     diffuse = mix(diffuse, vec3(.1), (tag >> 4)!=0?.8:0.);

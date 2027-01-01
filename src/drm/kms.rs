@@ -456,10 +456,12 @@ impl Display {
         self.needs_modeset
     }
 
-    pub(crate) fn uses_shader_time(&self) -> bool {
+    pub(crate) fn shader_animated(&self) -> bool {
         #[cfg(feature = "gles")]
         {
-            self.renderer.as_ref().is_some_and(Renderer::uses_time)
+            self.renderer
+                .as_ref()
+                .is_some_and(Renderer::shader_animated)
         }
         #[cfg(not(feature = "gles"))]
         {
@@ -467,12 +469,12 @@ impl Display {
         }
     }
 
-    pub(crate) fn poll_background(&mut self) -> bool {
+    pub(crate) fn poll_background(&mut self, _fade_duration: std::time::Duration) -> bool {
         #[cfg(feature = "gles")]
         {
             self.renderer
                 .as_mut()
-                .is_some_and(|renderer| renderer.painter.poll_background())
+                .is_some_and(|renderer| renderer.painter.poll_background(_fade_duration))
         }
         #[cfg(not(feature = "gles"))]
         {
