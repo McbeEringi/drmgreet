@@ -54,7 +54,7 @@ void main() {
     // background
     // diffuse = vec3(pixel/resolution, sin(time)*.5+.5);
     vec4 img = cover(pixel + (tag!=0 ? (hash22(pixel)-.5)*16. : vec2(0)));
-    diffuse = mix(diffuse, img.rgb, img.a * image_fade);
+    diffuse = mix(diffuse, img.rgb, img.a * pow(image_fade,.2));
 
     // panel
     diffuse = mix(diffuse, vec3(.1), (tag >> 4)!=0?.8:0.);
