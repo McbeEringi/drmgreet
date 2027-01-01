@@ -62,6 +62,7 @@ panel position="bottom left" align=left padding=4 gap=4 radius=6 margin=8 {
     text """
          ${keybind.shutdown}
          ${keybind.reboot}
+         ${keybind.capture}
     """
 }
 
