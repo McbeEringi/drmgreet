@@ -13,6 +13,7 @@ use crate::{
         form::{Field, Form, Prompt, SelectionSlide},
         sessions::{self, Session},
     },
+    seat::SeatMode,
     ui::log as ui_log,
 };
 use crossterm::event::KeyEvent;
@@ -384,7 +385,7 @@ impl<'a> Screen<'a> {
         settings: &'a Settings,
         started: Instant,
         preview: bool,
-        seatd: bool,
+        seat_mode: SeatMode,
     ) -> Result<Self> {
         let stopping = Arc::new(AtomicBool::new(false));
         for signal in [
@@ -396,7 +397,7 @@ impl<'a> Screen<'a> {
         }
         let resized = Arc::new(AtomicBool::new(false));
         signal_hook::flag::register(libc::SIGWINCH, resized.clone())?;
-        let vt = Vt::open(seatd).map_err(|error| {
+        let vt = Vt::open(seat_mode).map_err(|error| {
             io::Error::new(
                 error.kind(),
                 format!("could not acquire the controlling Linux VT: {error}"),

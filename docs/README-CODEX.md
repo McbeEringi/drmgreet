@@ -36,22 +36,28 @@ command = "/usr/bin/drmgreet"
 user = "greeter"
 ```
 
-### Start through seatd
+### Device backend
 
-Arch Linux’s packaged `seatd.service` grants socket access to the `seat` group.
+| Invocation | Behavior |
+| --- | --- |
+| Default | Lets libseat select an available backend. Falls back to direct VT management if libseat cannot open a session |
+| `LIBSEAT_BACKEND=logind` | Selects logind. Requires an active PAM session on the target seat |
+| `--seatd` | Selects seatd. The greeter needs permission to connect to the seatd socket |
+| `--direct` | Opens input and DRM devices as the running user and manages the VT directly |
+
+- The standard greetd command `command = "/usr/bin/drmgreet"` works with logind when the greetd PAM stack registers an active session through `pam_systemd.so`.
+- With libseat, Ctrl+Alt+F1 through F12 requests a VT switch. The greeter suspends input on seat disable and reprobes connectors on reacquisition. With logind, the VT switch request is subject to the system’s polkit policy.
+- Use `--debug-events` to see libseat’s backend selection or the reason for falling back to direct access.
+- To use seatd on Arch Linux, the packaged service grants socket access to the `seat` group.
 
 ```sh
 sudo usermod -aG seat greeter
 sudo systemctl enable --now seatd.service
 ```
 
-- Set the greetd command to `"/usr/bin/drmgreet --seatd"`. The next greeter process obtains input and DRM device descriptors through seatd.
-- Ctrl+Alt+F1 through F12 requests a VT switch through seatd. The greeter suspends input on seat disable and reprobes connectors on reacquisition.
-- Without `--seatd`, the greeter opens devices directly under its own user.
-
 ### Preview
 
-- Switch to an unused Linux VT and run `./target/release/drmgreet --preview`. The user needs read and write access to the relevant `/dev/dri/card*` and must be able to acquire DRM master. The user also needs read and write access to the seat’s keyboard event devices under `/dev/input/`.
+- Switch to an unused Linux VT and run `./target/release/drmgreet --preview`. Libseat can grant access to the active seat’s DRM and keyboard devices. Direct mode requires the user to be able to open those devices and acquire DRM master.
 - Choose Hyprland or Sway and `demo` or `guest`. The demo password is `demo`.
 - Use `--preview --auth-delay-ms 1500` to simulate pending verification. Preview uses demo authentication and leaves session startup and login history untouched.
 - For a TUI comparison, build commit `17ccb31` in a separate worktree and run the resulting `greeter-rust --preview` on the same VT.

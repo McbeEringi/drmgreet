@@ -1,4 +1,7 @@
-use crate::seat::Seatd;
+use crate::{
+    event_log,
+    seat::{ManagedSeat, SeatMode},
+};
 use libseat::SeatEvent;
 use std::{
     fs::File,
@@ -40,7 +43,7 @@ struct Status {
 pub(crate) struct Vt {
     terminal: File,
     direct: Option<DirectVt>,
-    seat: Option<Seatd>,
+    seat: Option<ManagedSeat>,
     raw_enabled: bool,
 }
 
@@ -60,29 +63,20 @@ fn ioctl_result(code: libc::c_int) -> io::Result<()> {
 }
 
 impl Vt {
-    pub(crate) fn open(seatd: bool) -> io::Result<Self> {
+    pub(crate) fn open(mode: SeatMode) -> io::Result<Self> {
         let terminal = File::options().read(true).write(true).open("/dev/tty")?;
         let fd = terminal.as_raw_fd();
         let mut device: libc::c_uint = 0;
         let mut status = Status::default();
-        let mut original = Mode::default();
-        let mut display_mode: libc::c_int = 0;
         // The kernel writes these structures synchronously into the supplied storage.
         unsafe {
             ioctl_result(libc::ioctl(fd, libc::TIOCGDEV, &mut device))?;
             ioctl_result(libc::ioctl(fd, VT_GETSTATE, &mut status))?;
-            ioctl_result(libc::ioctl(fd, VT_GETMODE, &mut original))?;
-            ioctl_result(libc::ioctl(fd, KDGETMODE, &mut display_mode))?;
         }
         if libc::major(device.into()) != 4 || libc::minor(device.into()) != u32::from(status.active)
         {
             return Err(io::Error::other(
                 "the controlling VT is not the active Linux console",
-            ));
-        }
-        if !seatd && (original.mode != 0 || display_mode != 0) {
-            return Err(io::Error::other(
-                "the Linux VT is already under graphics or process control",
             ));
         }
         let mut vt = Self {
@@ -93,9 +87,36 @@ impl Vt {
         };
         crossterm::terminal::enable_raw_mode()?;
         vt.raw_enabled = true;
-        if seatd {
-            vt.seat = Some(Seatd::open()?);
+        let seat = match mode {
+            SeatMode::Direct => None,
+            SeatMode::Auto | SeatMode::Managed => match ManagedSeat::open() {
+                Ok(seat) => {
+                    seat.wait_until_enabled()?;
+                    event_log::log(format_args!("using libseat for {}", seat.name()));
+                    Some(seat)
+                }
+                Err(error) if matches!(mode, SeatMode::Auto) => {
+                    event_log::log(format_args!("{error}; trying direct VT access"));
+                    None
+                }
+                Err(error) => return Err(error),
+            },
+        };
+        if let Some(seat) = seat {
+            vt.seat = Some(seat);
         } else {
+            let mut original = Mode::default();
+            let mut display_mode: libc::c_int = 0;
+            unsafe {
+                ioctl_result(libc::ioctl(fd, VT_GETMODE, &mut original))?;
+                ioctl_result(libc::ioctl(fd, KDGETMODE, &mut display_mode))?;
+            }
+            if original.mode != 0 || display_mode != 0 {
+                return Err(io::Error::other(
+                    "the Linux VT is already under graphics or process control",
+                ));
+            }
+            event_log::log(format_args!("using direct VT access"));
             let release = Arc::new(AtomicBool::new(false));
             let acquire = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(libc::SIGUSR1, release.clone())?;
@@ -120,7 +141,7 @@ impl Vt {
         Ok(vt)
     }
 
-    pub(crate) fn seat(&self) -> Option<&Seatd> {
+    pub(crate) fn seat(&self) -> Option<&ManagedSeat> {
         self.seat.as_ref()
     }
 

@@ -36,22 +36,28 @@ command = "/usr/bin/drmgreet"
 user = "greeter"
 ```
 
-### seatd 経由で起動する
+### デバイスのバックエンド
 
-Arch Linux の標準 `seatd.service` は `seat` グループにソケットへのアクセスを許可します。
+| 起動指定 | 挙動 |
+| --- | --- |
+| 既定 | libseat が利用可能なバックエンドを選択。libseat のセッションを開けない場合は直接 VT を管理 |
+| `LIBSEAT_BACKEND=logind` | logind を指定。対象 seat のアクティブな PAM セッションが必要 |
+| `--seatd` | seatd を指定。greeter に seatd ソケットへの接続権限が必要 |
+| `--direct` | libseat を使わず、実行ユーザーが入力・DRM デバイスを直接開く |
+
+- greetd の PAM に `pam_systemd.so` があり、対応する logind セッションが作成される環境では、通常の `command = "/usr/bin/drmgreet"` で起動できます。
+- libseat 経由では `Ctrl+Alt+F1`〜`F12` で VT 切り替えを要求します。無効化通知で入力を停止し、再取得時にコネクタを再確認します。logind 経由の VT 切り替えにはシステムの polkit ポリシーが適用されます。
+- `--debug-events` で libseat の選択結果、または直接アクセスへ切り替えた理由を確認できます。
+- seatd を使う場合、Arch Linux の標準サービスは `seat` グループにソケットへのアクセスを許可します。
 
 ```sh
 sudo usermod -aG seat greeter
 sudo systemctl enable --now seatd.service
 ```
 
-- greetd の `command` を `"/usr/bin/drmgreet --seatd"` に変更します。次に起動する greeter が、入力と DRM デバイスの FD を seatd から取得します。
-- `Ctrl+Alt+F1`〜`F12` は seatd に VT 切り替えを要求します。無効化通知で入力を停止し、再取得時にコネクタを再確認します。
-- `--seatd` の指定がない場合は、実行ユーザーがデバイスを直接開きます。
-
 ### プレビュー
 
-- 空いている Linux VT へ切り替え、`./target/release/drmgreet --preview` を実行します。実行ユーザーには対象の `/dev/dri/card*` の読み書きと DRM master の取得に加え、対象 seat の `/dev/input/` 以下のキーボードデバイスを読み書きする権限が必要です。
+- 空いている Linux VT へ切り替え、`./target/release/drmgreet --preview` を実行します。実行ユーザーには対象の `/dev/dri/card*` の読み書きと DRM master の取得に加え、対象 seat のキーボードデバイスを取得できる権限が必要です。libseat が使える場合は、そのバックエンドがデバイスの取得を仲介します。
 - セッションは Hyprland または Sway、ユーザーは `demo` または `guest`、パスワードは `demo` です。
 - `--preview --auth-delay-ms 1500` で認証待ちを再現できます。プレビューではデモ認証を使い、実セッションや履歴を操作しません。
 - 旧 TUI 版との比較は別 worktree のコミット `17ccb31` をビルドし、生成された `greeter-rust --preview` を同じ VT で実行します。

@@ -10,7 +10,7 @@ use crate::Result;
 use crate::{
     config::Settings,
     event_log,
-    seat::{SeatDevice, Seatd},
+    seat::{ManagedSeat, SeatDevice},
     ui::layout::{Layout, Shape},
 };
 #[cfg(feature = "gles")]
@@ -36,8 +36,9 @@ use std::{
 };
 
 struct Card {
-    file: File,
+    // The logind backend needs the fd to stay open while releasing the device.
     seat_device: Option<SeatDevice>,
+    file: File,
 }
 
 impl AsFd for Card {
@@ -164,7 +165,7 @@ fn assign_crtc(
     false
 }
 
-fn open_card(seat: Option<&Seatd>) -> Result<(Card, Vec<Output>)> {
+fn open_card(seat: Option<&ManagedSeat>) -> Result<(Card, Vec<Output>)> {
     let mut candidates: Vec<_> = fs::read_dir("/dev/dri")
         .map_err(|error| io::Error::new(error.kind(), format!("cannot list /dev/dri: {error}")))?
         .filter_map(|entry| entry.ok())

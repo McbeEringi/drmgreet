@@ -3,7 +3,7 @@ mod keyboard;
 
 use crate::{
     config::KeyboardSettings,
-    seat::{SeatDevice, Seatd},
+    seat::{ManagedSeat, SeatDevice},
 };
 use crossterm::event::{KeyEvent, KeyEventKind};
 use input::{
@@ -31,7 +31,7 @@ const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(33);
 
 struct Devices {
-    seat: Option<Seatd>,
+    seat: Option<ManagedSeat>,
     leases: HashMap<RawFd, SeatDevice>,
 }
 
@@ -78,7 +78,7 @@ impl LibinputInterface for Devices {
 
 pub(crate) struct Input {
     context: Libinput,
-    seat: Option<Seatd>,
+    seat: Option<ManagedSeat>,
     tty: File,
     keyboard: Keyboard,
     pending: VecDeque<KeyEvent>,
@@ -86,8 +86,8 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    pub(crate) fn open_devices(seat: Option<Seatd>) -> io::Result<Libinput> {
-        let name = seat.as_ref().map(Seatd::name).unwrap_or_else(|| {
+    pub(crate) fn open_devices(seat: Option<ManagedSeat>) -> io::Result<Libinput> {
+        let name = seat.as_ref().map(ManagedSeat::name).unwrap_or_else(|| {
             std::env::var("XDG_SEAT")
                 .ok()
                 .filter(|name| !name.is_empty())
@@ -105,7 +105,7 @@ impl Input {
 
     pub(crate) fn new(
         context: Libinput,
-        seat: Option<Seatd>,
+        seat: Option<ManagedSeat>,
         config: &KeyboardSettings,
         system_layout: KeyboardSettings,
     ) -> io::Result<Self> {
@@ -160,7 +160,7 @@ impl Input {
                             {
                                 if let Err(error) = seat.switch_vt(number) {
                                     crate::event_log::log(format_args!(
-                                        "seatd could not switch to VT {number}: {error}"
+                                        "libseat could not switch to VT {number}: {error}"
                                     ));
                                 }
                                 self.repeat = None;

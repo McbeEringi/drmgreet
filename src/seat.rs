@@ -8,33 +8,43 @@ use std::{
     rc::Rc,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) enum SeatMode {
+    Auto,
+    Managed,
+    Direct,
+}
+
 #[derive(Clone)]
-pub(crate) struct Seatd {
+pub(crate) struct ManagedSeat {
     seat: Rc<RefCell<Seat>>,
     events: Rc<RefCell<VecDeque<SeatEvent>>>,
 }
 
 pub(crate) struct SeatDevice {
-    seat: Seatd,
+    seat: ManagedSeat,
     device: Option<Device>,
 }
 
-impl Seatd {
+impl ManagedSeat {
     pub(crate) fn open() -> io::Result<Self> {
         let events = Rc::new(RefCell::new(VecDeque::new()));
         let listener = Rc::clone(&events);
-        let seat = Seat::open(move |_, event| listener.borrow_mut().push_back(event))
-            .map_err(|error| io::Error::other(format!("could not open seatd seat: {error}")))?;
-        let result = Self {
+        let seat = Seat::open(move |_, event| listener.borrow_mut().push_back(event)).map_err(
+            |error| io::Error::other(format!("could not open a libseat session: {error}")),
+        )?;
+        Ok(Self {
             seat: Rc::new(RefCell::new(seat)),
             events,
-        };
-        result.seat.borrow_mut().dispatch(0)?;
-        match result.events.borrow_mut().pop_front() {
-            Some(SeatEvent::Enable) => {}
-            _ => return Err(io::Error::other("seatd did not enable the active VT")),
+        })
+    }
+
+    pub(crate) fn wait_until_enabled(&self) -> io::Result<()> {
+        self.seat.borrow_mut().dispatch(1000)?;
+        match self.events.borrow_mut().pop_front() {
+            Some(SeatEvent::Enable) => Ok(()),
+            _ => Err(io::Error::other("libseat did not enable the active VT")),
         }
-        Ok(result)
     }
 
     pub(crate) fn name(&self) -> String {
@@ -74,7 +84,7 @@ impl Drop for SeatDevice {
     fn drop(&mut self) {
         if let Some(device) = self.device.take() {
             if let Err(error) = self.seat.seat.borrow_mut().close_device(device) {
-                crate::event_log::log(format_args!("seatd could not close device: {error}"));
+                crate::event_log::log(format_args!("libseat could not close device: {error}"));
             }
         }
     }

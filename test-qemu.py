@@ -296,7 +296,7 @@ done
 # Allocate VT2 for testing Ctrl+Alt+F2 and returning to the greeter.
 printf 'QEMU seatd: VT2\n' >/dev/tty2
 """
-        preview_launch = "setpriv --reuid 1000 --regid 1000 --clear-groups /usr/bin/drmgreet --seatd"
+        preview_launch = "setpriv --reuid 1000 --regid 1000 --clear-groups /usr/bin/drmgreet"
     init = (GUEST_INIT.replace("@RENDERER_ENV@", renderer_env)
             .replace("@SEATD_SETUP@", seatd_setup)
             .replace("@PREVIEW_LAUNCH@", preview_launch))
