@@ -5,15 +5,19 @@ precision highp float;
 // G bits 7–4: panel ID (0 outside; 1–15 configured in order).
 // G bits 3–0: entry ID (0 panel background; 1–15 entries in panel order).
 uniform highp sampler2D ui_texture;
+uniform vec2 resolution;
+
 uniform highp sampler2D image;
 uniform vec2 image_resolution;
 uniform float image_fade;
-uniform vec2 resolution;
-// Monotonic seconds since process startup.
-uniform float time;
+
 // Animated focus rectangle in pixels from the bottom left.
 uniform vec4 focus_rect;
 uniform float focus_radius;
+
+// Monotonic seconds since process startup.
+uniform float time;
+
 out vec4 color;
 
 float rounded_rect(vec2 pixel, vec4 rect, float radius) {
