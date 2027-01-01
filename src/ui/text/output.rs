@@ -1,5 +1,4 @@
-use super::template::{Template, TemplateRevision, TextFrame};
-use crate::config::TextSettings;
+use super::template::{CommandSpec, Template, TemplateRevision, TextFrame};
 use std::{
     io::{self, Read},
     os::{fd::AsRawFd, unix::process::CommandExt},
@@ -15,8 +14,14 @@ pub(crate) struct TextOutput {
     text: String,
     condition_revision: Option<TemplateRevision>,
     condition_visible: bool,
-    last_run: Option<Instant>,
     template_revision: Option<TemplateRevision>,
+    commands: Vec<CommandOutput>,
+}
+
+#[derive(Default)]
+struct CommandOutput {
+    text: String,
+    last_run: Option<Instant>,
     running: Option<Running>,
 }
 
@@ -97,7 +102,7 @@ impl TextOutput {
 
     pub(crate) fn update_entry(
         &mut self,
-        settings: &TextSettings,
+        settings: &Template,
         condition: Option<&Template>,
         frame: &TextFrame,
     ) -> bool {
@@ -116,31 +121,36 @@ impl TextOutput {
         was_visible != visible || (visible && changed)
     }
 
-    fn update(&mut self, settings: &TextSettings, frame: &TextFrame) -> bool {
-        let next = match settings {
-            TextSettings::Template(template) => {
-                let revision = template.revision(frame);
-                if !revision.1 || self.template_revision == Some(revision) {
-                    return false;
-                }
-                self.template_revision = Some(revision);
-                template.render(frame)
+    fn update(&mut self, settings: &Template, frame: &TextFrame) -> bool {
+        let revision = settings.revision(frame);
+        let mut commands_changed = false;
+        if let Some(startup) = frame.startup_time.filter(|_| settings.has_commands()) {
+            self.commands
+                .resize_with(settings.commands().len(), CommandOutput::default);
+            let now = Instant::now();
+            for (output, command) in self.commands.iter_mut().zip(settings.commands()) {
+                commands_changed |= output.update(command, startup, now);
             }
-            TextSettings::Command { cmd, update } => {
-                return frame
-                    .startup_time
-                    .is_some_and(|startup| self.update_command(cmd, *update, startup));
-            }
-        };
+        }
+        if !revision.1 || (!commands_changed && self.template_revision == Some(revision)) {
+            return false;
+        }
+        self.template_revision = Some(revision);
+        let next = settings.render_with_commands(frame, |index| {
+            self.commands
+                .get(index)
+                .map_or("", |output| output.text.as_str())
+        });
         if self.text == next {
             return false;
         }
         self.text = next;
         true
     }
+}
 
-    fn update_command(&mut self, cmd: &str, update: u32, startup_time: &str) -> bool {
-        let now = Instant::now();
+impl CommandOutput {
+    fn update(&mut self, command: &CommandSpec, startup_time: &str, now: Instant) -> bool {
         if let Some(running) = &mut self.running {
             match running.poll() {
                 Ok(Some(text)) => {
@@ -153,13 +163,11 @@ impl TextOutput {
                 Ok(None) if self.last_run.is_some_and(|start| now - start < TIME_LIMIT) => {}
                 _ => self.running = None,
             }
-        } else if !cmd.is_empty()
-            && self
-                .last_run
-                .is_none_or(|start| update > 0 && now - start >= Duration::from_secs(update.into()))
-        {
+        } else if self.last_run.is_none_or(|start| {
+            command.interval > 0 && now - start >= Duration::from_secs(command.interval.into())
+        }) {
             self.last_run = Some(now);
-            self.running = Running::start(cmd, startup_time).ok();
+            self.running = Running::start(&command.script, startup_time).ok();
         }
         false
     }
@@ -171,7 +179,7 @@ mod tests {
 
     #[test]
     fn preview_text_only_displays_in_preview_mode() -> crate::Result<()> {
-        let settings = TextSettings::Template(Template::parse("${preview}")?);
+        let settings = Template::parse("${preview}")?;
         let mut frame = TextFrame::at(0, None);
         let mut normal = TextOutput::default();
         assert!(!normal.update_entry(&settings, None, &frame));
@@ -187,7 +195,7 @@ mod tests {
     fn build_template_displays_a_fixed_utc_timestamp() -> crate::Result<()> {
         use crate::ui::text::template::Template;
 
-        let settings = TextSettings::Template(Template::parse("${build}")?);
+        let settings = Template::parse("${build}")?;
         let mut output = TextOutput::default();
         assert!(output.update(&settings, &TextFrame::at(0, None)));
         let bytes = output.text.as_bytes();
@@ -233,7 +241,7 @@ mod tests {
 
     #[test]
     fn visibility_template_refreshes_without_a_clock_tick() -> crate::Result<()> {
-        let text = TextSettings::Template(Template::parse("Battery")?);
+        let text = Template::parse("Battery")?;
         let condition = Template::parse("${battery.percentage}")?;
         let mut output = TextOutput::default();
         let mut frame = TextFrame::at(0, None);
@@ -256,9 +264,9 @@ mod tests {
     fn keybind_template_shows_effective_keys_in_configuration_order() -> crate::Result<()> {
         use crate::{config::Settings, ui::text::template::Template};
 
-        let text = TextSettings::Template(Template::parse(
+        let text = Template::parse(
             "${keybind.reboot} reboot [${keybind.focus-session}] ${keybind.confirm}",
-        )?);
+        )?;
         let settings = Settings::parse(r#"keybinds { reboot "F4" "Ctrl+r"; focus-session; }"#)?;
         let mut frame = TextFrame::at(0, None);
         frame.keybinds = Some(&settings.keybinds);
@@ -273,9 +281,9 @@ mod tests {
     fn templates_refresh_per_second_but_redraw_only_when_text_changes() -> crate::Result<()> {
         use crate::ui::text::template::Template;
 
-        let date = TextSettings::Template(Template::parse("Today: ${date:%F}")?);
-        let seconds = TextSettings::Template(Template::parse("${date:%s}")?);
-        let startup = TextSettings::Template(Template::parse("Startup: ${startup_time} ms")?);
+        let date = Template::parse("Today: ${date:%F}")?;
+        let seconds = Template::parse("${date:%s}")?;
+        let startup = Template::parse("Startup: ${startup_time} ms")?;
         let first = TextFrame::at(1_700_000_000, None);
         let next = TextFrame::at(1_700_000_001, Some("25"));
         let mut daily = TextOutput::default();
@@ -297,7 +305,7 @@ mod tests {
     fn log_template_changes_without_a_clock_tick() -> crate::Result<()> {
         use crate::ui::text::template::Template;
 
-        let settings = TextSettings::Template(Template::parse("${log}")?);
+        let settings = Template::parse("${log}")?;
         let mut log = TextOutput::default();
         let mut frame = TextFrame::at(0, None);
         assert!(!log.update(&settings, &frame));
@@ -314,19 +322,49 @@ mod tests {
     }
 
     #[test]
-    fn reads_multiple_lines_and_runs_once_when_update_is_zero() {
-        let settings = TextSettings::Command {
-            cmd: "printf '%s\\n' 'Welcome back!'; echo Startup: $STARTUP_TIME ms".into(),
-            update: 0,
-        };
+    fn expands_multiple_command_outputs_after_startup() -> crate::Result<()> {
+        let settings = Template::parse(
+            r#"${cmd:0:printf '%s\n' 'Welcome back!'}Startup: ${cmd:0:printf '%s' "${STARTUP_TIME\}"} ms | ${cmd:0:printf '12:30'}"#,
+        )?;
         let mut greeting = TextOutput::default();
+        greeting.update(&settings, &TextFrame::at(0, None));
+        assert!(greeting.commands.is_empty());
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !greeting.update(&settings, &TextFrame::at(0, Some("25"))) {
+        let frame = TextFrame::at(0, Some("25"));
+        while greeting.text != "Welcome back!\nStartup: 25 ms | 12:30" {
+            greeting.update(&settings, &frame);
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(greeting.text, "Welcome back!\nStartup: 25 ms\n");
-        assert!(!greeting.update(&settings, &TextFrame::at(0, Some("25"))));
-        assert!(greeting.running.is_none());
+        assert!(!greeting.update(&settings, &frame));
+        assert!(greeting
+            .commands
+            .iter()
+            .all(|command| command.running.is_none()));
+        Ok(())
+    }
+
+    #[test]
+    fn each_command_uses_its_own_interval_and_retains_output_until_replaced() {
+        let command = |interval| CommandSpec {
+            script: "true".into(),
+            interval,
+        };
+        let now = Instant::now();
+        let mut fast = CommandOutput {
+            last_run: Some(now),
+            text: "old".into(),
+            ..Default::default()
+        };
+        let mut slow = CommandOutput {
+            last_run: Some(now),
+            ..Default::default()
+        };
+        let due = now + Duration::from_secs(1);
+        assert!(!fast.update(&command(1), "25", due));
+        assert!(!slow.update(&command(5), "25", due));
+        assert!(fast.running.is_some());
+        assert!(slow.running.is_none());
+        assert_eq!(fast.text, "old");
     }
 }

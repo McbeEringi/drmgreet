@@ -117,7 +117,7 @@ user = "greeter"
 | `session` / `user` / `password` | 入力欄。空欄ではラベルを薄く表示。長い入力値は末尾が見えるようにスクロール |
 | `notice placeholder="Welcome back!" verifying="..."` | 空でも 1 行確保。認証待ちで当該試行の通知がないときは `verifying` を表示。省略時は `placeholder` を使用 |
 | `text "${date:%F %R}"` | テンプレート。空の展開結果は領域を消費しない |
-| `text cmd="hostname" update=0` | 最初の DRM フレーム後に `/bin/sh -c` で実行し、標準出力を表示。単位なしのミリ秒を `STARTUP_TIME` で渡す。`update` の既定は 1 秒、`0` は一度だけ |
+| `text "Host: ${cmd:5:hostname}"` | `/bin/sh -c` の標準出力を 5 秒間隔で埋め込む。`0` は一度だけ。初回描画後に実行し、単位なしのミリ秒を `STARTUP_TIME` で渡す |
 | `separator thickness=1` | 左右の padding の間に水平線を描画。区切りだけのパネルでは幅を指定する |
 
 - `text` の `wrap=#true` は確定した幅に収まるよう空白を優先して折り返し、必要に応じて文字境界で折り返します。既定は `#false`。末尾改行も空行として扱います。

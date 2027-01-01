@@ -8,6 +8,7 @@ use std::{borrow::Cow, cell::OnceCell, ffi::CString, mem::MaybeUninit, ptr};
 #[cfg_attr(test, derive(Debug, PartialEq))]
 enum Part {
     Text(String),
+    Command(usize),
     StartupTime,
     Build,
     Preview,
@@ -22,8 +23,15 @@ enum Part {
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
+pub(super) struct CommandSpec {
+    pub(super) script: String,
+    pub(super) interval: u32,
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Template {
     parts: Vec<Part>,
+    commands: Vec<CommandSpec>,
     has_date: bool,
     has_log: bool,
     needs_startup_time: bool,
@@ -33,6 +41,7 @@ pub(crate) struct Template {
 impl Template {
     pub(crate) fn parse(source: &str) -> Result<Self> {
         let mut parts = Vec::new();
+        let mut commands = Vec::new();
         let mut rest = source;
         let mut has_date = false;
         let mut has_log = false;
@@ -40,7 +49,7 @@ impl Template {
         let mut uses_battery = false;
         while let Some((literal, tail)) = rest.split_once("${") {
             if let Some(literal) = literal.strip_suffix('$') {
-                if let Some((escaped, next)) = tail.split_once('}') {
+                if let Some((escaped, next)) = expression(tail) {
                     parts.push(Part::Text(format!("{literal}${{{escaped}}}")));
                     rest = next;
                 } else {
@@ -52,10 +61,25 @@ impl Template {
             if !literal.is_empty() {
                 parts.push(Part::Text(literal.into()));
             }
-            let (variable, next) = tail
-                .split_once('}')
-                .ok_or("text template: missing closing }")?;
-            if variable == "startup_time" {
+            let (variable, next) = expression(tail).ok_or("text template: missing closing }")?;
+            if let Some(command) = variable.strip_prefix("cmd:") {
+                let (interval, script) = command
+                    .split_once(':')
+                    .ok_or("text template: expected cmd:SECONDS:COMMAND")?;
+                let interval = interval
+                    .parse::<u32>()
+                    .map_err(|_| "text template: command interval must be an unsigned integer")?;
+                if script.trim().is_empty() || script.contains('\0') {
+                    return Err(
+                        "text template: expected a nonempty shell command without NUL bytes".into(),
+                    );
+                }
+                parts.push(Part::Command(commands.len()));
+                commands.push(CommandSpec {
+                    script: script.replace(r"\}", "}"),
+                    interval,
+                });
+            } else if variable == "startup_time" {
                 needs_startup_time = true;
                 parts.push(Part::StartupTime);
             } else if variable == "build" {
@@ -97,11 +121,20 @@ impl Template {
         }
         Ok(Self {
             parts,
+            commands,
             has_date,
             has_log,
             needs_startup_time,
             uses_battery,
         })
+    }
+
+    pub(crate) fn has_commands(&self) -> bool {
+        !self.commands.is_empty()
+    }
+
+    pub(super) fn commands(&self) -> &[CommandSpec] {
+        &self.commands
     }
 
     pub(crate) fn uses_battery(&self) -> bool {
@@ -122,14 +155,40 @@ impl Template {
     }
 
     pub(crate) fn render(&self, frame: &TextFrame) -> String {
+        self.render_with_commands(frame, |_| "")
+    }
+
+    pub(super) fn render_with_commands<'a>(
+        &self,
+        frame: &TextFrame,
+        command_output: impl Fn(usize) -> &'a str,
+    ) -> String {
         let mut output = String::new();
         for part in &self.parts {
-            if let Some(value) = part.value(frame) {
+            if let Part::Command(index) = part {
+                output.push_str(command_output(*index));
+            } else if let Some(value) = part.value(frame) {
                 value.append(&mut output, 0);
             }
         }
         output
     }
+}
+
+fn expression(tail: &str) -> Option<(&str, &str)> {
+    if !tail.starts_with("cmd:") {
+        return tail.split_once('}');
+    }
+    // Only command expressions allow a right brace escaped by a backslash.
+    let end = tail.match_indices('}').find_map(|(index, _)| {
+        let slashes = tail.as_bytes()[..index]
+            .iter()
+            .rev()
+            .take_while(|&&byte| byte == b'\\')
+            .count();
+        (slashes % 2 == 0).then_some(index)
+    })?;
+    Some((&tail[..end], &tail[end + 1..]))
 }
 
 enum Value<'a> {
@@ -165,6 +224,7 @@ impl Part {
     fn value<'a>(&'a self, frame: &'a TextFrame<'_>) -> Option<Value<'a>> {
         let text = match self {
             Self::Text(text) => text.as_str(),
+            Self::Command(_) => return None,
             Self::StartupTime => frame.startup_time?,
             Self::Build => env!("DRMGREET_BUILD_TIME"),
             Self::Preview if frame.preview => "preview mode",

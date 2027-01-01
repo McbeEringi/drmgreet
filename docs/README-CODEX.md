@@ -117,7 +117,7 @@ See [the built-in KDL](../src/default.kdl) for a complete example. `drmgreet --p
 | `session` / `user` / `password` | Input fields. Empty fields show dimmed labels. Long input scrolls to keep its end visible |
 | `notice placeholder="Welcome back!" verifying="..."` | Reserves one line when empty. Shows `verifying` while authentication is pending and the current attempt has no notice. Omitting `verifying` uses the placeholder |
 | `text "${date:%F %R}"` | Template text. An empty expansion takes no space |
-| `text cmd="hostname" update=0` | Runs through `/bin/sh -c` after the first DRM frame and displays stdout. Receives `STARTUP_TIME` as unitless milliseconds. `update` defaults to 1 second. Set it to `0` to run once |
+| `text "Host: ${cmd:5:hostname}"` | Embeds stdout from `/bin/sh -c` every 5 seconds. Use `0` to run once. Commands start after the first DRM frame and receive `STARTUP_TIME` in milliseconds |
 | `separator thickness=1` | Horizontal rule between the left and right padding. Set an explicit width for a panel containing only separators |
 
 - `wrap=#true` wraps text after panel width is resolved. Wrapping prefers whitespace and falls back to character boundaries. The default is `#false`. Trailing newlines count as blank lines.

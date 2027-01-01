@@ -165,7 +165,7 @@ impl Default for PanelSettings {
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum Entry {
-    Text(TextSettings, bool, Option<Template>),
+    Text(Template, bool, Option<Template>),
     Session,
     User,
     Password,
@@ -188,59 +188,38 @@ impl Entry {
     }
 }
 
-#[cfg_attr(test, derive(Debug, PartialEq))]
-pub(crate) enum TextSettings {
-    Template(Template),
-    Command { cmd: String, update: u32 },
+fn startup_time_template() -> Template {
+    Template::parse("Startup: ${startup_time} ms").expect("valid built-in text template")
 }
 
-impl TextSettings {
-    fn template(source: &str) -> Self {
-        Self::Template(Template::parse(source).expect("valid built-in text template"))
+fn parse_text(node: &KdlNode) -> Result<(Template, bool, Option<Template>)> {
+    if node.children().is_some() {
+        return Err(invalid(node, "text without child nodes"));
     }
-
-    fn startup_time() -> Self {
-        Self::template("Startup: ${startup_time} ms")
-    }
-
-    fn parse(node: &KdlNode) -> Result<(Self, bool, Option<Template>)> {
-        if node.children().is_some() {
-            return Err(invalid(node, "text without child nodes"));
-        }
-        let (literal, entries) = match node.entries().split_first() {
-            Some((entry, rest)) if entry.name().is_none() => {
-                (Some(string(node, entry.value())?), rest)
-            }
-            _ => (None, node.entries()),
-        };
-        let mut cmd = None;
-        let mut update = None;
-        let mut wrap = false;
-        let mut visible_if = None;
-        for (key, value) in properties(node, entries)? {
-            match key {
-                "cmd" => cmd = Some(string(node, value)?),
-                "update" => update = Some(unsigned(node, value)?),
-                "visible-if" => visible_if = Some(Template::parse(&string(node, value)?)?),
-                "wrap" => {
-                    wrap = value
-                        .as_bool()
-                        .ok_or_else(|| invalid(node, "wrap=#true or wrap=#false"))?
+    let (literal, entries) = match node.entries().split_first() {
+        Some((entry, rest)) if entry.name().is_none() => (string(node, entry.value())?, rest),
+        _ => return Err(invalid(node, "text with one template string")),
+    };
+    let mut wrap = false;
+    let mut visible_if = None;
+    for (key, value) in properties(node, entries)? {
+        match key {
+            "visible-if" => {
+                let condition = Template::parse(&string(node, value)?)?;
+                if condition.has_commands() {
+                    return Err("text: command expressions are only allowed in the body".into());
                 }
-                _ => return Err(format!("text: unknown property {key}").into()),
+                visible_if = Some(condition);
             }
+            "wrap" => {
+                wrap = value
+                    .as_bool()
+                    .ok_or_else(|| invalid(node, "wrap=#true or wrap=#false"))?
+            }
+            _ => return Err(format!("text: unknown property {key}").into()),
         }
-        let text = match (literal, cmd, update) {
-            (Some(text), None, None) => Self::Template(Template::parse(&text)?),
-            (None, Some(cmd), update) => Self::Command {
-                cmd,
-                update: update.unwrap_or(1),
-            },
-            (Some(_), None, Some(_)) => return Err("text: update requires cmd".into()),
-            _ => return Err(invalid(node, "exactly one string argument or cmd")),
-        };
-        Ok((text, wrap, visible_if))
     }
+    Ok((Template::parse(&literal)?, wrap, visible_if))
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -319,7 +298,7 @@ fn properties<'a>(node: &KdlNode, entries: &'a [KdlEntry]) -> Result<Vec<(&'a st
 impl Entry {
     fn parse(node: &KdlNode) -> Result<Self> {
         if node.name().value() == "text" {
-            return TextSettings::parse(node)
+            return parse_text(node)
                 .map(|(text, wrap, visible_if)| Self::Text(text, wrap, visible_if));
         }
         if node.name().value() == "notice" {
@@ -363,7 +342,7 @@ impl Entry {
             "session" => Self::Session,
             "user" => Self::User,
             "password" => Self::Password,
-            "startup-time" => Self::Text(TextSettings::startup_time(), false, None),
+            "startup-time" => Self::Text(startup_time_template(), false, None),
             name => return Err(format!("panel: unknown entry {name}").into()),
         })
     }
@@ -731,7 +710,7 @@ panel {
         assert_eq!(settings.battery.glyph(50), Some("high"));
         assert!(matches!(
             &settings.panel[0].entry[3],
-            Entry::Text(TextSettings::Template(template), false, Some(condition))
+            Entry::Text(template, false, Some(condition))
                 if template.uses_battery() && condition.uses_battery()
         ));
         for legacy in ["full", "not-charging"] {
@@ -861,7 +840,7 @@ panel {
             .iter()
             .flat_map(|panel| &panel.entry)
             .any(|entry| {
-                matches!(entry, Entry::Text(text, ..) if *text == TextSettings::startup_time())
+                matches!(entry, Entry::Text(text, ..) if *text == startup_time_template())
             }));
         Ok(())
     }
@@ -906,37 +885,38 @@ animation {
     }
 
     #[test]
-    fn text_selects_one_source_and_only_commands_take_update() -> Result<()> {
+    fn text_accepts_command_expressions_only_in_the_body() -> Result<()> {
         let parse = |source: &str| {
             let document = source.parse::<KdlDocument>()?;
-            TextSettings::parse(&document.nodes()[0])
+            parse_text(&document.nodes()[0])
         };
         assert_eq!(
             parse(r#"text "$HOME""#)?,
-            (TextSettings::template("$HOME"), false, None)
+            (Template::parse("$HOME")?, false, None)
         );
-        assert_eq!(
-            parse(r#"text cmd="hostname" update=0"#)?,
-            (
-                TextSettings::Command {
-                    cmd: "hostname".into(),
-                    update: 0
-                },
-                false,
-                None
-            ),
+        assert!(parse(r#"text "${cmd:0:hostname}""#)?.0.has_commands());
+        assert!(
+            parse(r##"text #"${cmd:0:awk '{print $1\}' /etc/hostname}"#"##)?
+                .0
+                .has_commands()
         );
+        assert!(!parse(r#"text "$${cmd:0:hostname}""#)?.0.has_commands());
         assert_eq!(
             parse(r#"text "fixed" wrap=#true"#)?,
-            (TextSettings::template("fixed"), true, None)
+            (Template::parse("fixed")?, true, None)
         );
         assert!(parse(r#"text "${log}" wrap=#true"#)?.1);
-        assert!(parse(r#"text cmd="hostname" wrap=#true"#)?.1);
+        assert!(parse(r#"text "${cmd:5:hostname}" wrap=#true"#)?.1);
         assert!(parse(r#"text "Battery" visible-if="${battery.state}""#)?
             .2
             .is_some());
         for invalid in [
             r#"text template="removed""#,
+            r#"text cmd="hostname" update=0"#,
+            r#"text "fixed" visible-if="${cmd:0:hostname}""#,
+            r#"text "${cmd:hostname}""#,
+            r#"text "${cmd:-1:hostname}""#,
+            r#"text "${cmd:0:}""#,
             r#"text "fixed" visible-if="${unknown}""#,
             r#"text "fixed" wrap="true""#,
             r#"text "fixed" update=1"#,

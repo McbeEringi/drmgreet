@@ -5,7 +5,7 @@ use super::{
 use crate::Result;
 use crate::{
     battery::Battery,
-    config::{AnimationSettings, Entry, Settings, TextSettings},
+    config::{AnimationSettings, Entry, Settings},
     drm::{Canvas, Capture, Display, Vt},
     event_log,
     input::{self, keybinds::Action, Input},
@@ -407,10 +407,14 @@ impl<'a> Screen<'a> {
             let input = Input::new(devices, &settings.keyboard, system_layout)?;
             Ok((input, display))
         })?;
-        let uses_battery = settings.panel.iter().flat_map(|panel| &panel.entry).any(|entry| {
-            matches!(entry, Entry::Text(_, _, Some(condition)) if condition.uses_battery())
-                || matches!(entry, Entry::Text(TextSettings::Template(template), ..) if template.uses_battery())
-        });
+        let uses_battery = settings
+            .panel
+            .iter()
+            .flat_map(|panel| &panel.entry)
+            .any(|entry| {
+                matches!(entry, Entry::Text(_, _, Some(condition)) if condition.uses_battery())
+                    || matches!(entry, Entry::Text(template, ..) if template.uses_battery())
+            });
         let battery = if uses_battery {
             match Battery::start(settings.battery.device.clone()) {
                 Ok(battery) => Some(battery),

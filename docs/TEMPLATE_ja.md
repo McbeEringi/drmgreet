@@ -38,15 +38,21 @@
 
 | 設定 | 意味 |
 | --- | --- |
-| `text "…"` | 文字列テンプレート |
-| `text cmd="…"` | `/bin/sh -c` の標準出力。本文テンプレートとの併用は設定エラー |
-| `update` | `cmd` の再実行間隔（秒）。既定は 1、`0` は一度だけ |
+| `${cmd:5:hostname}` | 本文内で `/bin/sh -c` の標準出力を埋め込む。2 個目の `:` から終端まではシェルに渡すコマンド |
+| 間隔 | 式ごとの必須項目。秒単位の非負整数で、`0` は一度だけ実行 |
+| 実行中・失敗時 | 直近の成功時の標準出力を保持。成功した出力がなければ空文字 |
 | `STARTUP_TIME` | コマンド環境に渡す、単位なしのミリ秒。コマンドは初回描画後に開始 |
 | 実行上限 | 1 回あたり 5 秒、標準出力は 16 KiB |
 
+- 1 つの本文に複数のコマンド式や日時などの参照を混在できます。`visible-if` にはコマンド式を指定できません。
+- コマンド内の `}` は `\}` と書きます。KDL の raw string を使うとバックスラッシュをそのまま記述できます。
+- 以前の `text cmd="hostname" update=5` は `text "${cmd:5:hostname}"` に移行します。`update` を省略していた場合は `1` を指定します。
+
 ```kdl
-text "Startup: ${startup_time} ms"
-text cmd="echo Startup: $STARTUP_TIME ms" update=0
+text "Host: ${cmd:5:hostname}"
+text "${date:%F %R}  ${cmd:60:uptime -p}"
+text #"Startup: ${cmd:0:printf '%s ms' "${STARTUP_TIME\}"}"#
+text #"${cmd:0:awk '{print $1\}' /etc/hostname}"#
 ```
 
 ## バッテリー
