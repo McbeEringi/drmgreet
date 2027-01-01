@@ -674,7 +674,7 @@ mod tests {
     #[test]
     fn battery_config_accepts_a_device_name_and_a_conditional_entry() -> Result<()> {
         let settings = Settings::parse(
-            r#"battery { device "BAT1"; state charging="on" full="full"; glyph "low" "high"; }
+            r#"battery { device "BAT1"; state charging="on" fully-charged="full"; glyph "low" "high"; }
 panel {
     session
     user
@@ -690,6 +690,9 @@ panel {
             Entry::Text(TextSettings::Template(template), false, Some(condition))
                 if template.uses_battery() && condition.uses_battery()
         ));
+        for legacy in ["full", "not-charging"] {
+            assert!(Settings::parse(&format!(r#"battery {{ state {legacy}="old"; }}"#)).is_err());
+        }
         assert!(Settings::parse(r#"battery { device "../BAT1"; }"#).is_err());
         Ok(())
     }

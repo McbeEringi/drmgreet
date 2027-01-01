@@ -12,7 +12,7 @@ password-mask "*"
 battery {
     // If unset, use UPower’s aggregate display device.
     // device "BAT1"
-    state charging="󱐋" discharging="" full="󰚥" not-charging="…" unknown="?"
+    state charging="󱐋" discharging="" fully-charged="󰚥" pending-charge="…" unknown="?"
     // glyph "LOW" "MID" "HIGH" "FULL"
     glyph pattern="󰂎󱊡-󱊣"
     // glyph pettern="󰂎󰁺-󰂂󰁹"

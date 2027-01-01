@@ -214,7 +214,8 @@ mod tests {
             config::Settings,
         };
 
-        let settings = Settings::parse(r#"battery { state full="Full"; glyph "low" "high"; }"#)?;
+        let settings =
+            Settings::parse(r#"battery { state fully-charged="Full"; glyph "low" "high"; }"#)?;
         let battery = Template::parse("[${battery}]")?;
         let mut frame = TextFrame::at(0, None);
         frame.battery_settings = Some(&settings.battery);
