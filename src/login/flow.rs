@@ -1,12 +1,11 @@
-use super::{ipc::Connection, state::State};
-use crate::core::{
-    config::Settings,
+use super::{
     form::{prompt_parts, Field, Form, Prompt},
-    keybinds::Action,
+    ipc::Connection,
     sessions::{self, Session},
-    ui_log,
+    state::State,
 };
 use crate::Result;
+use crate::{config::Settings, input::keybinds::Action, ui::log as ui_log};
 use crossterm::event::KeyEvent;
 use serde_json::{json, Value};
 use std::{

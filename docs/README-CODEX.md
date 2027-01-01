@@ -91,7 +91,7 @@ user = "greeter"
 | `panel` | Position and entry order. Providing any panel replaces the built-in panel list |
 | `animation` | Transition durations in milliseconds |
 
-See [the built-in KDL](../src/core/default.kdl) for a complete example. `drmgreet --print-config-font PATH` prints the effective font pattern for a given file.
+See [the built-in KDL](../src/default.kdl) for a complete example. `drmgreet --print-config-font PATH` prints the effective font pattern for a given file.
 
 ### Panels and entries
 

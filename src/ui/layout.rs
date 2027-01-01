@@ -1,6 +1,6 @@
-use super::{
+use crate::{
     config::{Align, Entry, PanelSettings, Settings},
-    form::Field,
+    login::form::Field,
 };
 
 pub(crate) const CELL_HEIGHT: usize = 24;

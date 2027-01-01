@@ -91,7 +91,7 @@ user = "greeter"
 | `panel` | 位置と entry の順序。1 個以上指定した場合、組み込みのパネル一式を置換 |
 | `animation` | 各補間の時間。単位は ms |
 
-[組み込み KDL](../src/core/default.kdl) に設定一式があります。`drmgreet --print-config-font PATH` は指定したファイルの有効なフォントパターンを出力します。
+[組み込み KDL](../src/default.kdl) に設定一式があります。`drmgreet --print-config-font PATH` は指定したファイルの有効なフォントパターンを出力します。
 
 ### パネルと entry
 

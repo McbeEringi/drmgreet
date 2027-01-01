@@ -1,4 +1,7 @@
-use super::keyboard::Keyboard;
+pub(crate) mod keybinds;
+mod keyboard;
+
+use crate::config::KeyboardSettings;
 use crossterm::event::{KeyEvent, KeyEventKind};
 use input::{
     event::{
@@ -8,6 +11,8 @@ use input::{
     },
     DeviceCapability, Libinput, LibinputInterface,
 };
+pub(crate) use keyboard::system_layout;
+use keyboard::Keyboard;
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     collections::VecDeque,
@@ -46,7 +51,7 @@ impl LibinputInterface for Devices {
             rustix::fs::Mode::empty(),
         )
         .map_err(|error| {
-            crate::core::event_log::log(format_args!("could not open {}: {error}", path.display()));
+            crate::event_log::log(format_args!("could not open {}: {error}", path.display()));
             -error.raw_os_error()
         })
     }
@@ -56,7 +61,7 @@ impl LibinputInterface for Devices {
     }
 }
 
-pub(super) struct Input {
+pub(crate) struct Input {
     context: Libinput,
     tty: File,
     keyboard: Keyboard,
@@ -65,7 +70,7 @@ pub(super) struct Input {
 }
 
 impl Input {
-    pub(super) fn open_devices() -> io::Result<Libinput> {
+    pub(crate) fn open_devices() -> io::Result<Libinput> {
         let mut context = Libinput::new_with_udev(Devices);
         let seat = std::env::var("XDG_SEAT").unwrap_or_default();
         let seat = if seat.is_empty() { "seat0" } else { &seat };
@@ -75,7 +80,12 @@ impl Input {
         Ok(context)
     }
 
-    pub(super) fn new(context: Libinput, keyboard: Keyboard) -> io::Result<Self> {
+    pub(crate) fn new(
+        context: Libinput,
+        config: &KeyboardSettings,
+        system_layout: KeyboardSettings,
+    ) -> io::Result<Self> {
+        let keyboard = Keyboard::open(config, system_layout)?;
         let mut input = Self {
             context,
             tty: File::open("/dev/tty")?,
@@ -87,7 +97,7 @@ impl Input {
         Ok(input)
     }
 
-    pub(super) fn set_active(&mut self, active: bool) -> io::Result<()> {
+    pub(crate) fn set_active(&mut self, active: bool) -> io::Result<()> {
         if active {
             self.context
                 .resume()
@@ -109,7 +119,7 @@ impl Input {
                 Event::Device(DeviceEvent::Added(event)) => {
                     let device = event.device();
                     if device.has_capability(DeviceCapability::Keyboard) {
-                        crate::core::event_log::log(format_args!(
+                        crate::event_log::log(format_args!(
                             "libinput keyboard added: {}",
                             device.name()
                         ));
@@ -145,7 +155,7 @@ impl Input {
         Ok(())
     }
 
-    pub(super) fn read(&mut self, timeout: Duration) -> io::Result<Option<KeyEvent>> {
+    pub(crate) fn read(&mut self, timeout: Duration) -> io::Result<Option<KeyEvent>> {
         if let Some(event) = self.pending.pop_front() {
             return Ok(Some(event));
         }

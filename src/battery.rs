@@ -1,4 +1,4 @@
-use super::event_log;
+use crate::event_log;
 use crate::Result;
 use futures_lite::{
     future::{block_on, race},

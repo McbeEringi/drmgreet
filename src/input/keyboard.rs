@@ -1,4 +1,4 @@
-use crate::core::{config::KeyboardSettings, event_log, ui_log};
+use crate::{config::KeyboardSettings, event_log, ui::log as ui_log};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::{collections::HashMap, env, ffi::OsString, io, time::Duration};
 use xkbcommon::xkb::{self, compose, keysyms::*};
@@ -6,7 +6,7 @@ use zbus::zvariant::OwnedValue;
 
 const LOCALE_SERVICE: &str = "org.freedesktop.locale1";
 
-pub(super) fn system_layout() -> KeyboardSettings {
+pub(crate) fn system_layout() -> KeyboardSettings {
     let read = async {
         let bus = zbus::Connection::system().await?;
         let message = bus
@@ -201,7 +201,7 @@ fn keysym_code(sym: xkb::Keysym) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::{config::Settings, keybinds::Action};
+    use crate::{config::Settings, input::keybinds::Action};
     use xkbcommon::xkb::KeyDirection;
 
     fn keyboard(layout: &str) -> io::Result<Keyboard> {

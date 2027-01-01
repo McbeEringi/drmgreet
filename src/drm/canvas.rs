@@ -1,5 +1,5 @@
 use super::font_match::{self, Face};
-use crate::core::layout::CELL_WIDTH;
+use crate::ui::layout::CELL_WIDTH;
 use crate::Result;
 use ab_glyph::{point, Font, FontVec};
 use std::{collections::HashMap, fs, ops::Range};
@@ -211,7 +211,7 @@ pub(crate) struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
-    pub(crate) fn region(&mut self, shape: crate::core::layout::Shape, tag: u8) {
+    pub(crate) fn region(&mut self, shape: crate::ui::layout::Shape, tag: u8) {
         #[cfg(feature = "gles")]
         match &mut self.target {
             Target::Gles(painter) => {
@@ -225,10 +225,10 @@ impl Canvas<'_> {
         let _ = (shape, tag);
     }
 
-    pub(crate) fn separator(&mut self, shape: crate::core::layout::Shape, tag: u8) {
+    pub(crate) fn separator(&mut self, shape: crate::ui::layout::Shape, tag: u8) {
         #[cfg(feature = "gles")]
         self.region(
-            crate::core::layout::Shape {
+            crate::ui::layout::Shape {
                 radius: 0.0,
                 ..shape
             },
@@ -239,8 +239,8 @@ impl Canvas<'_> {
 
     pub(crate) fn paint_pixel_background(
         &mut self,
-        layout: &crate::core::layout::Layout,
-        focus: crate::core::layout::Shape,
+        layout: &crate::ui::layout::Layout,
+        focus: crate::ui::layout::Shape,
     ) {
         #[cfg(any(not(feature = "gles"), test))]
         if matches!(self.target, Target::Pixels { .. }) {
@@ -253,14 +253,8 @@ impl Canvas<'_> {
         let _ = (layout, focus);
     }
 
-    fn fill_shape(
-        &mut self,
-        shape: crate::core::layout::Shape,
-        _tag: u8,
-        _ink: u8,
-        _color: [u8; 4],
-    ) {
-        crate::core::layout::rounded_rows(
+    fn fill_shape(&mut self, shape: crate::ui::layout::Shape, _tag: u8, _ink: u8, _color: [u8; 4]) {
+        crate::ui::layout::rounded_rows(
             shape.rect,
             shape.radius,
             self.width,
@@ -290,7 +284,7 @@ impl Canvas<'_> {
         text: &str,
         rect: [f32; 4],
         padding: i32,
-        align: crate::core::config::Align,
+        align: crate::config::Align,
     ) -> i32 {
         let [left, _, width, _] = rect.map(|value| value as i32);
         let (_, ink) = self.measure(text, i32::MAX);

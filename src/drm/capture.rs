@@ -4,7 +4,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(super) struct Capture {
+pub(crate) struct Capture {
     pub(super) width: u16,
     pub(super) height: u16,
     pub(super) rgb: Vec<u8>,
@@ -25,7 +25,7 @@ impl Capture {
         Self { width, height, rgb }
     }
 
-    pub(super) fn save(&self, path: &str) -> io::Result<String> {
+    pub(crate) fn save(&self, path: &str) -> io::Result<String> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?;

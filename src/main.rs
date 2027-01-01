@@ -1,15 +1,17 @@
-mod core;
+mod battery;
+mod config;
 mod drm;
+mod event_log;
+mod input;
 mod login;
+mod ui;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-use crate::core::{
-    config::{Settings, DEFAULT_CONFIG},
-    event_log,
-};
-use crate::drm::{Screen, DEFAULT_SHADER};
+use crate::config::{Settings, DEFAULT_CONFIG};
+use crate::drm::DEFAULT_SHADER;
 use crate::login::{login, Connection, LoginData};
+use crate::ui::Screen;
 use std::{
     env,
     io::{self, Write},

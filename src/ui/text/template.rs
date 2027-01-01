@@ -1,8 +1,8 @@
-use super::{
-    battery::{BatterySettings, Reading},
-    keybinds::{Action, Keybinds},
-};
 use crate::Result;
+use crate::{
+    battery::{BatterySettings, Reading},
+    input::keybinds::{Action, Keybinds},
+};
 use std::{borrow::Cow, cell::OnceCell, ffi::CString, mem::MaybeUninit, ptr};
 
 #[cfg_attr(test, derive(Debug, PartialEq))]

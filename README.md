@@ -48,9 +48,12 @@ Fast simple and customizable greeter for greetd
 ## Source layout
 
 - [`src/main.rs`](src/main.rs) contains the CLI and wires the greeter together.
-- [`src/core`](src/core) contains configuration, templates, keybindings, form state, and layout.
-- [`src/login`](src/login) handles authentication, greetd IPC, and login history.
-- [`src/drm`](src/drm) handles VT, DRM/KMS, display events, and GLES or CPU rendering.
+- [`src/config.rs`](src/config.rs) loads and validates KDL settings. [`src/default.kdl`](src/default.kdl) holds the built-in defaults.
+- [`src/input`](src/input) handles libinput, XKB, and keybindings.
+- [`src/login`](src/login) handles form state, session discovery, greetd IPC, and login history.
+- [`src/ui`](src/ui) handles the screen, layout, and UI diagnostics. [`src/ui/text`](src/ui/text) handles template expansion and command output.
+- [`src/drm`](src/drm) handles VT ownership, DRM/KMS, display events, capture, and GLES or CPU rendering.
+- [`src/battery.rs`](src/battery.rs) reads UPower data. [`src/event_log.rs`](src/event_log.rs) traces runtime events.
 
 ## Documentation
 

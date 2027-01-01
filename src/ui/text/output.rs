@@ -1,7 +1,5 @@
-use super::{
-    config::TextSettings,
-    text_template::{Template, TemplateRevision, TextFrame},
-};
+use super::template::{Template, TemplateRevision, TextFrame};
+use crate::config::TextSettings;
 use std::{
     io::{self, Read},
     os::{fd::AsRawFd, unix::process::CommandExt},
@@ -187,7 +185,7 @@ mod tests {
 
     #[test]
     fn build_template_displays_a_fixed_utc_timestamp() -> crate::Result<()> {
-        use crate::core::text_template::Template;
+        use crate::ui::text::template::Template;
 
         let settings = TextSettings::Template(Template::parse("${build}")?);
         let mut output = TextOutput::default();
@@ -209,7 +207,7 @@ mod tests {
 
     #[test]
     fn expands_template_objects_as_lines_of_available_properties() -> crate::Result<()> {
-        use crate::core::{
+        use crate::{
             battery::{Reading, Status},
             config::Settings,
         };
@@ -256,7 +254,7 @@ mod tests {
 
     #[test]
     fn keybind_template_shows_effective_keys_in_configuration_order() -> crate::Result<()> {
-        use crate::core::{config::Settings, text_template::Template};
+        use crate::{config::Settings, ui::text::template::Template};
 
         let text = TextSettings::Template(Template::parse(
             "${keybind.reboot} reboot [${keybind.focus-session}] ${keybind.confirm}",
@@ -273,7 +271,7 @@ mod tests {
 
     #[test]
     fn templates_refresh_per_second_but_redraw_only_when_text_changes() -> crate::Result<()> {
-        use crate::core::text_template::Template;
+        use crate::ui::text::template::Template;
 
         let date = TextSettings::Template(Template::parse("Today: ${date:%F}")?);
         let seconds = TextSettings::Template(Template::parse("${date:%s}")?);
@@ -297,7 +295,7 @@ mod tests {
 
     #[test]
     fn log_template_changes_without_a_clock_tick() -> crate::Result<()> {
-        use crate::core::text_template::Template;
+        use crate::ui::text::template::Template;
 
         let settings = TextSettings::Template(Template::parse("${log}")?);
         let mut log = TextOutput::default();

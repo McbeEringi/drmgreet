@@ -1,9 +1,9 @@
-use super::battery::{BatterySettings, Status};
-use super::{
-    keybinds::{Action, Key, Keybinds},
-    text_template::Template,
-};
 use crate::Result;
+use crate::{
+    battery::{BatterySettings, Status},
+    input::keybinds::{Action, Key, Keybinds},
+    ui::text::template::Template,
+};
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 use std::{
     collections::HashSet,
@@ -177,8 +177,8 @@ pub(crate) enum Entry {
 }
 
 impl Entry {
-    pub(crate) fn field(&self) -> Option<crate::core::form::Field> {
-        use crate::core::form::Field;
+    pub(crate) fn field(&self) -> Option<crate::login::form::Field> {
+        use crate::login::form::Field;
         match self {
             Self::Text(..) | Self::Notice { .. } | Self::Separator(_) => None,
             Self::Session => Some(Field::Session),
@@ -625,7 +625,7 @@ impl Settings {
         }
         let mut fields = [0; 3];
         for (index, panel) in settings.panel.iter().enumerate() {
-            if crate::core::layout::Position::parse(&panel.position).is_none() {
+            if crate::ui::layout::Position::parse(&panel.position).is_none() {
                 return Err(format!(
                     "panel {} has an invalid position: {}",
                     index + 1,
@@ -661,7 +661,7 @@ impl Settings {
         match result {
             Ok(settings) => settings,
             Err(error) => {
-                crate::core::ui_log::report(format!(
+                crate::ui::log::report(format!(
                     "drmgreet: config {}: {error}; using the built-in configuration",
                     path.display()
                 ));
@@ -831,7 +831,7 @@ panel {
         fs::create_dir(&directory)?;
         let path = directory.join("config.kdl");
         assert_eq!(Settings::load_from(&path), Settings::default());
-        assert!(crate::core::ui_log::take().is_empty());
+        assert!(crate::ui::log::take().is_empty());
 
         fs::write(&path, "font \"custom\"\nunknown-setting 1\n")?;
         let settings = Settings::load_from(&path);
@@ -839,7 +839,7 @@ panel {
         fs::remove_dir(&directory)?;
 
         assert_eq!(settings, Settings::default());
-        let log = crate::core::ui_log::take();
+        let log = crate::ui::log::take();
         assert!(log.contains(path.to_str().unwrap()));
         assert!(log.contains("unknown setting unknown-setting"));
         assert!(log.contains("using the built-in configuration"));

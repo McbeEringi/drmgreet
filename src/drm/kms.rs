@@ -1,17 +1,17 @@
 #[cfg(feature = "gles")]
 use super::gles::Renderer;
 use super::{
+    canvas::{Canvas, Fonts, Target},
     capture::Capture,
     hotplug::{Monitor, Probe},
-    text::{Canvas, Fonts, Target},
     vt::Vt,
 };
-use crate::core::{
+use crate::Result;
+use crate::{
     config::Settings,
     event_log,
-    layout::{Layout, Shape},
+    ui::layout::{Layout, Shape},
 };
-use crate::Result;
 #[cfg(feature = "gles")]
 use drm::{buffer::PlanarBuffer, control::FbCmd2Flags};
 #[cfg(not(feature = "gles"))]

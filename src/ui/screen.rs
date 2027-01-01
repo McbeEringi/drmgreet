@@ -1,21 +1,20 @@
 use super::{
-    input::Input,
-    keyboard::{self, Keyboard},
-    kms::Display,
-    text::Canvas,
-    vt::Vt,
-};
-use crate::core::{
-    battery::Battery,
-    config::{AnimationSettings, Entry, Settings},
-    form::{Field, Form, Prompt, SelectionSlide},
-    keybinds::Action,
     layout::{tag, Content, Layout, Shape, CELL_HEIGHT, CELL_WIDTH},
-    sessions::Session,
-    text_output::TextOutput,
-    text_template::TextFrame,
+    text::{output::TextOutput, template::TextFrame},
 };
 use crate::Result;
+use crate::{
+    battery::Battery,
+    config::{AnimationSettings, Entry, Settings, TextSettings},
+    drm::{Canvas, Capture, Display, Vt},
+    event_log,
+    input::{self, keybinds::Action, Input},
+    login::{
+        form::{Field, Form, Prompt, SelectionSlide},
+        sessions::{self, Session},
+    },
+    ui::log as ui_log,
+};
 use crossterm::event::KeyEvent;
 use std::{
     borrow::Cow,
@@ -283,7 +282,7 @@ fn field_rows<'a>(form: &'a Form, sessions: &'a [Session]) -> [(&'a str, Cow<'a,
             if let Some(draft) = &form.session_edit {
                 Cow::Borrowed(draft)
             } else if let Some(args) = &form.session_command {
-                Cow::Owned(crate::core::sessions::display_command(args))
+                Cow::Owned(sessions::display_command(args))
             } else {
                 Cow::Borrowed(form.session.map_or("", |index| &sessions[index].name))
             },
@@ -397,28 +396,26 @@ impl<'a> Screen<'a> {
                 format!("DRM needs a controlling Linux text VT: {error}"),
             )
         })?;
-        crate::core::event_log::log(format_args!("VT acquired and terminal raw mode enabled"));
+        event_log::log(format_args!("VT acquired and terminal raw mode enabled"));
         let (input, display) = thread::scope(|scope| -> Result<_> {
-            let system_layout = scope.spawn(keyboard::system_layout);
+            let system_layout = scope.spawn(input::system_layout);
             let devices = Input::open_devices()?;
             let display = Display::open(settings, vt)?;
             let system_layout = system_layout
                 .join()
                 .map_err(|_| "system XKB lookup panicked")?;
-            let input = Input::new(devices, Keyboard::open(&settings.keyboard, system_layout)?)?;
+            let input = Input::new(devices, &settings.keyboard, system_layout)?;
             Ok((input, display))
         })?;
         let uses_battery = settings.panel.iter().flat_map(|panel| &panel.entry).any(|entry| {
             matches!(entry, Entry::Text(_, _, Some(condition)) if condition.uses_battery())
-                || matches!(entry, Entry::Text(crate::core::config::TextSettings::Template(template), ..) if template.uses_battery())
+                || matches!(entry, Entry::Text(TextSettings::Template(template), ..) if template.uses_battery())
         });
         let battery = if uses_battery {
             match Battery::start(settings.battery.device.clone()) {
                 Ok(battery) => Some(battery),
                 Err(error) => {
-                    crate::core::ui_log::report(format!(
-                        "drmgreet: could not start UPower reader: {error}"
-                    ));
+                    ui_log::report(format!("drmgreet: could not start UPower reader: {error}"));
                     None
                 }
             }
@@ -454,7 +451,7 @@ impl<'a> Screen<'a> {
         redraw_ui: bool,
         now: Instant,
         capture: bool,
-    ) -> Result<Option<super::capture::Capture>> {
+    ) -> Result<Option<Capture>> {
         let settings = self.settings;
         let text = &self.text;
         let time = now.duration_since(self.started).as_secs_f32();
@@ -517,9 +514,9 @@ impl<'a> Screen<'a> {
                     Duration::from_millis(self.settings.animation.image_fade_ms.into());
                 redraw |= self.display.poll_background(fade_duration);
             }
-            let messages = crate::core::ui_log::take();
+            let messages = ui_log::take();
             if !messages.is_empty() {
-                crate::core::ui_log::prepend(&mut self.log, &messages);
+                ui_log::prepend(&mut self.log, &messages);
                 self.log_revision = self.log_revision.wrapping_add(1);
             }
             let mut text_frame = TextFrame::new(self.startup_time.as_deref());
@@ -617,8 +614,8 @@ impl<'a> Screen<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::text::{Fonts, Target};
     use super::*;
+    use crate::drm::{Fonts, Target};
 
     #[test]
     fn empty_notice_layer_crossfades_as_the_placeholder() {
@@ -943,7 +940,7 @@ mod tests {
             new_notice_batch: false,
             verifying: false,
         };
-        let sessions = crate::core::sessions::load(true, None);
+        let sessions = sessions::load(true, None);
         let mut render = |form: &Form| {
             pixels.fill(0);
             paint(

@@ -1,5 +1,5 @@
+use super::DEFAULT_SHADER;
 use crate::Result;
-use crate::DEFAULT_SHADER;
 use gbm::{AsRaw, BufferObject, BufferObjectFlags, Device, Format, Surface};
 use glow::HasContext;
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbaImage};
@@ -421,7 +421,7 @@ fn composite_program(gl: &glow::Context, shader: Option<&Path>) -> Result<glow::
         match custom {
             Ok(Some(program)) => return Ok(program),
             Ok(None) => {}
-            Err(error) => crate::core::ui_log::report(format!(
+            Err(error) => crate::ui::log::report(format!(
                 "drmgreet: UI shader {}: {error}; using the built-in shader",
                 path.display(),
             )),
@@ -546,7 +546,7 @@ impl Painter {
                         let _ = sender.send(load_background(&directory, max_size));
                     }) {
                     Ok(_) => background_job = Some(receiver),
-                    Err(error) => crate::core::ui_log::report(format!(
+                    Err(error) => crate::ui::log::report(format!(
                         "drmgreet: could not start background image loader: {error}"
                     )),
                 }
@@ -600,11 +600,11 @@ impl Painter {
                         } else {
                             self.image_opacity = 1.0;
                         }
-                        crate::core::event_log::log(format_args!("background image uploaded"));
+                        crate::event_log::log(format_args!("background image uploaded"));
                         true
                     }
                     Err(error) => {
-                        crate::core::ui_log::report(format!(
+                        crate::ui::log::report(format!(
                             "drmgreet: background image upload: {error}"
                         ));
                         false
@@ -613,7 +613,7 @@ impl Painter {
             }
             Ok(None) => false,
             Err(error) => {
-                crate::core::ui_log::report(format!("drmgreet: {error}"));
+                crate::ui::log::report(format!("drmgreet: {error}"));
                 false
             }
         }
@@ -889,7 +889,7 @@ mod tests {
         );
         fs::remove_file(custom_shader)?;
         let mut painter = painter?;
-        let diagnostics = crate::core::ui_log::take();
+        let diagnostics = crate::ui::log::take();
         assert!(diagnostics.contains("UI shader"));
         assert!(diagnostics.contains("using the built-in shader"));
         assert!(
