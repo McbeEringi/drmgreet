@@ -141,7 +141,7 @@ user = "greeter"
 | `choice-prev` / `choice-next` | Left、Ctrl+H / Right、Ctrl+L |
 | `confirm` | Enter |
 | `backspace` / `cancel` / `quit` | Backspace / Esc / Ctrl+C |
-| `shutdown` / `reboot` / `capture` | F1 / F2 / F12 |
+| `shutdown` / `reboot` / `capture` | F1 / F2 / Print |
 
 - `keybinds` で列挙したキーは、その操作の既定値を置き換えます。キーを省いた操作ノードは無効になります。重複割り当ては設定エラーです。文字キーには Ctrl または Alt が必要です。`BackTab` と `Shift+Tab` は同じ扱いです。
 - 電源操作は `systemctl` を実行し、失敗は notice に表示します。プレビューでは要求内容を表示します。

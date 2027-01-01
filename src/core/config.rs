@@ -676,16 +676,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capture_config_uses_f12_and_allows_overrides() -> Result<()> {
+    fn capture_config_uses_print_and_allows_overrides() -> Result<()> {
         use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
         let settings = Settings::parse(r#"capture path="/tmp/demo-{}.png""#)?;
         assert_eq!(settings.capture.path, "/tmp/demo-{}.png");
         assert_eq!(settings.capture.notice, "{} captured!");
-        let key = KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE);
+        let key = KeyEvent::new(KeyCode::PrintScreen, KeyModifiers::NONE);
         assert_eq!(settings.keybinds.action(key), Some(Action::Capture));
-        let repeat =
-            KeyEvent::new_with_kind(KeyCode::F(12), KeyModifiers::NONE, KeyEventKind::Repeat);
+        let repeat = KeyEvent::new_with_kind(
+            KeyCode::PrintScreen,
+            KeyModifiers::NONE,
+            KeyEventKind::Repeat,
+        );
         assert_eq!(settings.keybinds.action(repeat), None);
+        let f12 = KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE);
+        assert_eq!(settings.keybinds.action(f12), None);
+        let overridden = Settings::parse(r#"keybinds { capture "F12"; }"#)?;
+        assert_eq!(overridden.keybinds.action(key), None);
+        assert_eq!(overridden.keybinds.action(f12), Some(Action::Capture));
         Ok(())
     }
 

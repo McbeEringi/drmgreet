@@ -141,7 +141,7 @@ See [the built-in KDL](../src/core/default.kdl) for a complete example. `drmgree
 | `choice-prev` / `choice-next` | Left, Ctrl+H / Right, Ctrl+L |
 | `confirm` | Enter |
 | `backspace` / `cancel` / `quit` | Backspace / Esc / Ctrl+C |
-| `shutdown` / `reboot` / `capture` | F1 / F2 / F12 |
+| `shutdown` / `reboot` / `capture` | F1 / F2 / Print |
 
 - A `keybinds` action node replaces that action’s entire list. An action node with no keys disables the action. Duplicate bindings are configuration errors. Letter bindings require Ctrl or Alt. `BackTab` and `Shift+Tab` are equivalent.
 - Power actions call `systemctl` and display failures in the notice entry. Preview displays the request.

@@ -222,7 +222,9 @@ mod tests {
         let bindings = Settings::default().keybinds;
         assert_eq!(keyboard.press(119)[0].code, KeyCode::Pause);
         assert_eq!(bindings.action(keyboard.press(119)[0]), None);
-        assert_eq!(keyboard.press(99)[0].code, KeyCode::PrintScreen);
+        let print = keyboard.press(99)[0];
+        assert_eq!(print.code, KeyCode::PrintScreen);
+        assert_eq!(bindings.action(print), Some(Action::Capture));
         assert_eq!(
             bindings.action(keyboard.press(59)[0]),
             Some(Action::Shutdown)

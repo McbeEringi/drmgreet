@@ -25,7 +25,7 @@
 | 背景 | `/etc/drmgreet/image.*` の JPEG・PNG・WebP を非同期に読み込み。GLES のカスタムシェーダーから利用可能 |
 | GPU の描画表現 | RG8 UI マスクと背景テクスチャを GLSL で合成。フォーカス、壁紙フェード、単調時刻を uniform で公開 |
 | 複数出力 | 1 枚の DRM カードに接続された出力を扱い、DRM hotplug と VT 再取得時に更新 |
-| 補助操作 | シャットダウン F1、再起動 F2、PNG キャプチャ F12 が既定。撮影先と成功通知を変更可能 |
+| 補助操作 | シャットダウン F1、再起動 F2、PNG キャプチャ Print が既定。撮影先と成功通知を変更可能 |
 
 ## 当初の設定からの対応
 
@@ -37,7 +37,7 @@
 | `-t --time-format '%F %R'` | `text "${date:%F %R}"`。秒付きは `%F %T` |
 | `edge_margin`、`--window-padding`、`text_in_center` | `display-padding`、パネル寸法、`align=center`。寸法は px |
 | `battery_id=BAT1` | `battery { device "BAT1"; }`。省略時は UPower の表示用デバイス |
-| F8 から `fbgrab` | `capture` アクションで PNG 保存。既定キーは F12 |
+| F8 から `fbgrab` | `capture` アクションで PNG 保存。既定キーは Print |
 | `clear_password=true` | 失敗時は保持。消去は password 欄で Esc |
 
 ## 拡張候補
