@@ -10,7 +10,6 @@ pub(crate) struct Monitor(OwnedFd);
 #[derive(Default)]
 pub(crate) struct Changes {
     pub(crate) outputs: Option<Probe>,
-    pub(crate) power: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +27,6 @@ impl Changes {
                 Some(_) => Probe::All,
             });
         }
-        self.power |= is_power_change(message);
     }
 }
 
@@ -107,10 +105,9 @@ impl Monitor {
                     // Devices may have changed while events were lost.
                     Some(libc::ENOBUFS) => {
                         event_log::log(format_args!(
-                            "kernel uevent queue overflow; refreshing DRM and battery"
+                            "kernel uevent queue overflow; refreshing DRM"
                         ));
                         changes.outputs = Some(Probe::All);
-                        changes.power = true;
                         continue;
                     }
                     _ => return Err(error),
@@ -131,10 +128,9 @@ impl Monitor {
             if kernel {
                 if length > buffer.len() {
                     event_log::log(format_args!(
-                        "truncated kernel uevent ({length} bytes); refreshing DRM and battery"
+                        "truncated kernel uevent ({length} bytes); refreshing DRM"
                     ));
                     changes.outputs = Some(Probe::All);
-                    changes.power = true;
                 } else {
                     changes.record(&buffer[..length], device);
                 }
@@ -148,7 +144,7 @@ fn log_message(message: &[u8], port: u32, groups: u32, kernel: bool, device: lib
     if kernel
         && !fields
             .iter()
-            .any(|field| matches!(*field, b"SUBSYSTEM=drm" | b"SUBSYSTEM=power_supply"))
+            .any(|field| matches!(*field, b"SUBSYSTEM=drm"))
     {
         return;
     }
@@ -165,11 +161,6 @@ fn log_message(message: &[u8], port: u32, groups: u32, kernel: bool, device: lib
         b"HOTPLUG=",
         b"CONNECTOR=",
         b"PROPERTY=",
-        b"POWER_SUPPLY_NAME=",
-        b"POWER_SUPPLY_TYPE=",
-        b"POWER_SUPPLY_ONLINE=",
-        b"POWER_SUPPLY_STATUS=",
-        b"POWER_SUPPLY_CAPACITY=",
     ]
     .iter()
     .filter_map(|prefix| fields.iter().find(|field| field.starts_with(prefix)))
@@ -177,17 +168,9 @@ fn log_message(message: &[u8], port: u32, groups: u32, kernel: bool, device: lib
     .collect::<Vec<_>>()
     .join(" ");
     event_log::log(format_args!(
-        "uevent port={port} groups={groups:#x} kernel={kernel} drm={} power={}: {details}",
-        kernel && drm_hotplug(message, device).is_some(),
-        kernel && is_power_change(message)
+        "uevent port={port} groups={groups:#x} kernel={kernel} drm={}: {details}",
+        kernel && drm_hotplug(message, device).is_some()
     ));
-}
-
-fn is_power_change(message: &[u8]) -> bool {
-    let fields = || message.split(|&byte| byte == 0);
-    fields().any(|field| field == b"SUBSYSTEM=power_supply")
-        && fields()
-            .any(|field| matches!(field, b"ACTION=add" | b"ACTION=change" | b"ACTION=remove"))
 }
 
 fn drm_hotplug(message: &[u8], device: libc::dev_t) -> Option<Probe> {
@@ -228,36 +211,6 @@ fn drm_hotplug(message: &[u8], device: libc::dev_t) -> Option<Probe> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn accumulates_power_and_drm_changes_in_the_same_batch() {
-        let card = libc::makedev(226, 1);
-        let mut changes = Changes::default();
-        changes.record(
-            b"ACTION=change\0SUBSYSTEM=power_supply\0POWER_SUPPLY_NAME=CMB1\0POWER_SUPPLY_STATUS=Charging\0",
-            card,
-        );
-        assert!(changes.power);
-        assert_eq!(changes.outputs, None);
-        changes.record(
-            b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0MAJOR=226\0MINOR=1\0",
-            card,
-        );
-        assert_eq!(changes.outputs, Some(Probe::All));
-        assert!(changes.power);
-    }
-
-    #[test]
-    fn recognizes_power_supply_events() {
-        for action in ["add", "change", "remove"] {
-            let event = format!("ACTION={action}\0SUBSYSTEM=power_supply\0");
-            assert!(is_power_change(event.as_bytes()));
-        }
-        assert!(!is_power_change(
-            b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0"
-        ));
-        assert!(!is_power_change(b"ACTION=bind\0SUBSYSTEM=power_supply\0"));
-    }
 
     #[test]
     fn accepts_only_hotplug_for_the_selected_card_and_batches_probes() {

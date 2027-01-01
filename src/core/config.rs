@@ -679,7 +679,7 @@ panel {
     session
     user
     password
-    text "${battery.status}" visible-if="${battery.capacity}"
+    text "${battery.state}" visible-if="${battery.percentage}"
 }"#,
         )?;
         assert_eq!(settings.battery.device.as_deref(), Some("BAT1"));
@@ -883,7 +883,7 @@ animation {
         );
         assert!(parse(r#"text "${log}" wrap=#true"#)?.1);
         assert!(parse(r#"text cmd="hostname" wrap=#true"#)?.1);
-        assert!(parse(r#"text "Battery" visible-if="${battery.status}""#)?
+        assert!(parse(r#"text "Battery" visible-if="${battery.state}""#)?
             .2
             .is_some());
         for invalid in [

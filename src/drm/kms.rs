@@ -410,7 +410,7 @@ impl Display {
         }
     }
 
-    pub(crate) fn update(&mut self) -> io::Result<(bool, bool)> {
+    pub(crate) fn update(&mut self) -> io::Result<bool> {
         if self.vt.release_requested() && self.active {
             self.card.release_master_lock()?;
             self.active = false;
@@ -435,7 +435,7 @@ impl Display {
                 self.active
             ));
             if !self.active {
-                return Ok((false, changes.power));
+                return Ok(false);
             }
             self.configure(Output::find(&self.card, probe)?)?;
             event_log::log(format_args!(
@@ -444,7 +444,7 @@ impl Display {
                 self.needs_modeset
             ));
         }
-        Ok((self.active, changes.power))
+        Ok(self.active)
     }
 
     pub(crate) fn has_outputs(&self) -> bool {

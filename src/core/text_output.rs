@@ -221,12 +221,12 @@ mod tests {
         assert!(battery.uses_battery());
         assert_eq!(battery.render(&frame), "[]");
         frame.battery = Reading {
-            capacity: Some(100),
-            status: Some(Status::Full),
+            percentage: Some(100),
+            state: Some(Status::Full),
         };
         assert_eq!(
             battery.render(&frame),
-            "[status : Full\ncapacity : 100\nglyph : high]"
+            "[state : Full\npercentage : 100\nglyph : high]"
         );
         assert_eq!(Template::parse("${battery.glyph}")?.render(&frame), "high");
         Ok(())
@@ -235,15 +235,15 @@ mod tests {
     #[test]
     fn visibility_template_refreshes_without_a_clock_tick() -> crate::Result<()> {
         let text = TextSettings::Template(Template::parse("Battery")?);
-        let condition = Template::parse("${battery.capacity}")?;
+        let condition = Template::parse("${battery.percentage}")?;
         let mut output = TextOutput::default();
         let mut frame = TextFrame::at(0, None);
         assert!(!output.update_entry(&text, Some(&condition), &frame));
-        frame.battery.capacity = Some(0);
+        frame.battery.percentage = Some(0);
         assert!(output.update_entry(&text, Some(&condition), &frame));
         assert_eq!(output.displayed(), "Battery");
         assert!(!output.update_entry(&text, Some(&condition), &frame));
-        frame.battery.capacity = None;
+        frame.battery.percentage = None;
         assert!(output.update_entry(&text, Some(&condition), &frame));
         assert_eq!(output.displayed(), "");
         assert_eq!(

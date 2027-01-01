@@ -16,9 +16,9 @@ enum Part {
     Keybind(Action),
     KeybindObject,
     BatteryObject,
-    BatteryCapacity,
+    BatteryPercentage,
     BatteryGlyph,
-    BatteryStatus,
+    BatteryState,
 }
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -68,15 +68,15 @@ impl Template {
             } else if variable == "battery" {
                 uses_battery = true;
                 parts.push(Part::BatteryObject);
-            } else if variable == "battery.capacity" {
+            } else if variable == "battery.percentage" {
                 uses_battery = true;
-                parts.push(Part::BatteryCapacity);
+                parts.push(Part::BatteryPercentage);
             } else if variable == "battery.glyph" {
                 uses_battery = true;
                 parts.push(Part::BatteryGlyph);
-            } else if variable == "battery.status" {
+            } else if variable == "battery.state" {
                 uses_battery = true;
-                parts.push(Part::BatteryStatus);
+                parts.push(Part::BatteryState);
             } else if variable == "keybind" {
                 parts.push(Part::KeybindObject);
             } else if let Some(name) = variable.strip_prefix("keybind.") {
@@ -183,8 +183,8 @@ impl Part {
             Self::BatteryObject => {
                 return Some(Value::Map(
                     [
-                        ("status", Self::BatteryStatus.value(frame)),
-                        ("capacity", Self::BatteryCapacity.value(frame)),
+                        ("state", Self::BatteryState.value(frame)),
+                        ("percentage", Self::BatteryPercentage.value(frame)),
                         ("glyph", Self::BatteryGlyph.value(frame)),
                     ]
                     .into_iter()
@@ -192,14 +192,14 @@ impl Part {
                     .collect(),
                 ));
             }
-            Self::BatteryCapacity => {
+            Self::BatteryPercentage => {
                 return Some(Value::String(Cow::Owned(
-                    frame.battery.capacity?.to_string(),
+                    frame.battery.percentage?.to_string(),
                 )));
             }
-            Self::BatteryGlyph => frame.battery_settings?.glyph(frame.battery.capacity?)?,
-            Self::BatteryStatus => {
-                let value = &frame.battery_settings?.status[frame.battery.status? as usize];
+            Self::BatteryGlyph => frame.battery_settings?.glyph(frame.battery.percentage?)?,
+            Self::BatteryState => {
+                let value = &frame.battery_settings?.status[frame.battery.state? as usize];
                 if value.is_empty() {
                     return None;
                 }

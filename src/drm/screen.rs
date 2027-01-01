@@ -2,7 +2,6 @@ use super::{input::Input, kms::Display, text::Canvas};
 use crate::core::{
     battery::Battery,
     config::{AnimationSettings, Entry, Settings},
-    event_log,
     form::{Field, Form, Prompt, SelectionSlide},
     keybinds::Action,
     layout::{tag, Content, Layout, Shape, CELL_HEIGHT, CELL_WIDTH},
@@ -395,6 +394,23 @@ impl<'a> Screen<'a> {
         let display = Display::open(settings)?;
         let input = Input::open()?;
         terminal::enable_raw_mode()?;
+        let uses_battery = settings.panel.iter().flat_map(|panel| &panel.entry).any(|entry| {
+            matches!(entry, Entry::Text(_, _, Some(condition)) if condition.uses_battery())
+                || matches!(entry, Entry::Text(crate::core::config::TextSettings::Template(template), ..) if template.uses_battery())
+        });
+        let battery = if uses_battery {
+            match Battery::start(settings.battery.device.clone()) {
+                Ok(battery) => Some(battery),
+                Err(error) => {
+                    crate::core::ui_log::report(format!(
+                        "drmgreet: could not start UPower reader: {error}"
+                    ));
+                    None
+                }
+            }
+        } else {
+            None
+        };
         Ok(Self {
             settings,
             display,
@@ -402,10 +418,7 @@ impl<'a> Screen<'a> {
             resized,
             stopping,
             text: HashMap::new(),
-            battery: settings.panel.iter().flat_map(|panel| &panel.entry).any(|entry| {
-                matches!(entry, Entry::Text(_, _, Some(condition)) if condition.uses_battery())
-                    || matches!(entry, Entry::Text(crate::core::config::TextSettings::Template(template), ..) if template.uses_battery())
-            }).then(Battery::default),
+            battery,
             started,
             preview,
             startup_time: None,
@@ -487,17 +500,15 @@ impl<'a> Screen<'a> {
                 crate::core::ui_log::prepend(&mut self.log, &messages);
                 self.log_revision = self.log_revision.wrapping_add(1);
             }
-            let (display_active, power_changed) = self.display.update()?;
+            let display_active = self.display.update()?;
             let mut text_frame = TextFrame::new(self.startup_time.as_deref());
             text_frame.preview = self.preview;
             text_frame.keybinds = Some(&self.settings.keybinds);
             text_frame.log = &self.log;
             text_frame.log_revision = self.log_revision;
             text_frame.battery_settings = Some(&self.settings.battery);
-            let mut battery_redraw = false;
-            if let Some(battery) = &mut self.battery {
-                text_frame.battery =
-                    battery.update(self.settings.battery.device.as_deref(), power_changed);
+            if let Some(battery) = &self.battery {
+                text_frame.battery = battery.reading();
             }
             for (panel, style) in self.settings.panel.iter().enumerate() {
                 for (entry, settings) in style.entry.iter().enumerate() {
@@ -509,20 +520,8 @@ impl<'a> Screen<'a> {
                             &text_frame,
                         );
                         redraw |= changed;
-                        battery_redraw |= changed
-                            && (visible_if
-                                .as_ref()
-                                .is_some_and(crate::core::text_template::Template::uses_battery)
-                                || matches!(settings, crate::core::config::TextSettings::Template(template) if template.uses_battery()));
                     }
                 }
-            }
-            redraw |= battery_redraw;
-            if power_changed {
-                event_log::log(format_args!(
-                    "power notification applied: battery monitoring={}, battery text changed={battery_redraw}, VT active={display_active}",
-                    self.battery.is_some()
-                ));
             }
             if !display_active {
                 thread::sleep(INPUT_TIMEOUT);

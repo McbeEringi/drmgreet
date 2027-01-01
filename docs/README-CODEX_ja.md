@@ -157,7 +157,7 @@ user = "greeter"
 | --- | --- |
 | `display-padding` | 画面端とパネルの間に確保する余白。既定は `16` px。 |
 | `font` | Fontconfig のパターン。既定は `monospace`。CJK や Nerd Fonts のアイコンは、字形を収録したフォントを代替候補から探します。 |
-| `battery` | 電池の選択と表示設定。デバイス名を省略すると自動選択します。 |
+| `battery` | 電池の選択と表示設定。デバイス名を省略すると UPower の統合表示デバイスを使います。 |
 | `password-mask` | パスワードと PAM の秘密入力の伏せ字。既定は `"*"`。 `"●○◐-◓"` や `"a-zA-Z0-9"` のように文字と Unicode の範囲を併記できます。範囲は両端を含み、ハイフン自体は先頭か末尾に置きます。入力1文字ごとに候補を一度選びます。`""` では入力するとプレースホルダが消え、伏せ字も表示しません。 |
 | `capture` | PNG キャプチャの保存先と成功時の通知文。既定のキーは `Print`。 |
 | `keybinds` | 操作ごとに割り当てるキーを指定します。全操作と既定のキーは組み込みテンプレートで確認できます。 |
@@ -195,22 +195,22 @@ capture path="/tmp/drmgreet-{}.png" notice="{} captured!"
 
 `${battery}` や `${keybind}` と書くと、オブジェクト全体を1行ずつ `key : value` 形式で表示します。取得できない値や未割り当ての操作の行は省略します。
 
-`battery` ブロックで電池と表示文字列を設定します。状態名は `charging`、`discharging`、`full`、`not-charging`、`unknown` です。省略した状態は空文字になります。`glyph` は残量の低い順に並べます。 位置引数は複数文字でも1引数につき1段階です。`glyph pattern="▁-█"` と書くと、`password-mask` と同じ記法で範囲を展開します。展開順と重複を保持します。同じ `glyph` ノードでは位置引数と `pattern=` のどちらか一方を使います。
+`battery` ブロックで電池と表示文字列を設定します。状態名は `charging`、`discharging`、`empty`、`fully-charged`、`pending-charge`、`pending-discharge`、`unknown` です。従来の `full` と `not-charging` も、それぞれ `fully-charged` と `pending-charge` として指定できます。省略した状態は空文字になります。`glyph` は残量の低い順に並べます。 位置引数は複数文字でも1引数につき1段階です。`glyph pattern="▁-█"` と書くと、`password-mask` と同じ記法で範囲を展開します。展開順と重複を保持します。同じ `glyph` ノードでは位置引数と `pattern=` のどちらか一方を使います。
 
 ```kdl
 battery {
     device "BAT1"
-    status charging="⚡ " full="満充電 "
+    status charging="⚡ " fully-charged="満充電 "
     glyph "󰂎" "󰁺" "󰁼" "󰁾" "󰂀" "󰂂" "󰁹"
 }
 
 // panel の中に配置
-text "${battery.status}${battery.glyph} ${battery.capacity}%" visible-if="${battery.capacity}"
+text "${battery.state}${battery.glyph} ${battery.percentage}%" visible-if="${battery.percentage}"
 ```
 
-`visible-if` はテンプレートとして評価し、空文字なら項目全体を非表示にします。省略時は本文が空なら非表示です。`$${...}` は文字どおりの `${...}` を表示します。電池の状態は初回と電源デバイスのイベント受信時に取得し、最後のイベントから1.2秒後に一度だけ読み直します。詳細は [テンプレート仕様](TEMPLATE_ja.md) を参照してください。
+`visible-if` はテンプレートとして評価し、空文字なら項目全体を非表示にします。省略時は本文が空なら非表示です。`$${...}` は文字どおりの `${...}` を表示します。電池の情報はシステム D-Bus 経由で UPower から受け取ります。初回取得と並行して描画を開始し、UPower が使えない場合は電池の値が空になります。`device` を省略すると UPower の統合表示デバイスを使います。詳細は [テンプレート仕様](TEMPLATE_ja.md) を参照してください。
 
-`drmgreet --debug-events` を指定すると、DRM と電源デバイスのイベント、受理・除外の判定、コネクタの再検出、映像出力の再設定、電池の取得値を標準エラー出力で確認できます。greetd では起動コマンドにオプションを追加し、`journalctl -u greetd -b -o cat` で確認します。プレビューでは `drmgreet --preview --debug-events 2> /tmp/drmgreet-events.log` で記録できます。
+`drmgreet --debug-events` を指定すると、DRM の通知と UPower の電池更新、DRM 通知の受理・除外の判定、コネクタの再検出、映像出力の再設定、電池の取得値を標準エラー出力で確認できます。greetd では起動コマンドにオプションを追加し、`journalctl -u greetd -b -o cat` で確認します。プレビューでは `drmgreet --preview --debug-events 2> /tmp/drmgreet-events.log` で記録できます。
 
 drmgreet は起動時と VT の再取得時に全 DRM コネクタを再プローブします。使用中のカードで `HOTPLUG=1` の変更通知を受けると、`CONNECTOR` の指定先を再プローブします。ID の指定がなければ全コネクタを再プローブします。
 

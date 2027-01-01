@@ -6,15 +6,15 @@
 | --- | --- | --- |
 | マップ | `${battery}`、`${keybind}` | 各項目を `key : value` 形式で1行ずつ表示。欠損した項目は省略 |
 | 文字列 | `${build}`、`${preview}`、`${startup_time}`、`${log}`、`${date:%F %R}`、`${keybind.reboot}` | 文字列を挿入。複数のキーは ` / ` で連結 |
-| 文字列 | `${battery.status}`、`${battery.capacity}`、`${battery.glyph}` | 設定した状態ラベル、`86` のような単位なしの残量、残量に対応するグリフを表示 |
+| 文字列 | `${battery.state}`、`${battery.percentage}`、`${battery.glyph}` | 設定した状態ラベル、`86` のような単位なしの残量、残量に対応するグリフを表示 |
 
 | 操作 | 構文例 | 挙動 |
 | --- | --- | --- |
-| プロパティ参照 | `${battery.capacity}` | 定義済みプロパティを参照。値が欠損していれば空文字 |
-| 連結 | `残量 ${battery.capacity}%` | 固定文字列と参照を並べて連結 |
+| プロパティ参照 | `${battery.percentage}` | 定義済みプロパティを参照。値が欠損していれば空文字 |
+| 連結 | `残量 ${battery.percentage}%` | 固定文字列と参照を並べて連結 |
 | 日時の書式指定 | `${date:%F %R}` | 現在のローカル時刻を `strftime` の書式で展開 |
 | エスケープ | `$${build}` | `${build}` という文字列を表示 |
-| 表示判定 | `visible-if="${battery.capacity}"` | 展開結果が空文字なら非表示。省略時は本文の展開結果で判定。空白や `0` は空文字と区別 |
+| 表示判定 | `visible-if="${battery.percentage}"` | 展開結果が空文字なら非表示。省略時は本文の展開結果で判定。空白や `0` は空文字と区別 |
 
 `${preview}` はプレビュー時に `preview mode`、通常起動時に空文字を展開します。
 

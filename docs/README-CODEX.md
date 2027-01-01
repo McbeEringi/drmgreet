@@ -157,7 +157,7 @@ user = "greeter"
 | --- | --- |
 | `display-padding` | Minimum inset between a panel and the edge of the display. Defaults to `16` px. |
 | `font` | Fontconfig pattern. Defaults to `monospace`. For CJK glyphs and Nerd Fonts icons, drmgreet searches fallback fonts for the requested glyph. |
-| `battery` | Battery device and display settings. The device is detected automatically when omitted. |
+| `battery` | Battery device and display settings. Defaults to UPower’s aggregate display device. |
 | `password-mask` | Mask for password and secret PAM input. Defaults to `"*"`. Mix characters with inclusive Unicode ranges such as `"●○◐-◓"` or `"a-zA-Z0-9"`. Put a literal hyphen first or last. One candidate is chosen per input character. With `""`, the placeholder disappears once you type and the input stays hidden. |
 | `capture` | PNG screenshot path and success notice. Bound to `Print` by default. |
 | `keybinds` | Override an action by listing its keys. See the built-in template for the full list. |
@@ -195,22 +195,22 @@ Use a `panel` block for each panel and list its entries inside in display order.
 
 Use `${battery}` or `${keybind}` to list an entire object as one `key : value` pair per line. Unavailable values and unassigned actions are omitted.
 
-The `battery` block selects the device and configures its display. Available status keys are `charging`, `discharging`, `full`, `not-charging`, and `unknown`. Omitted status labels are empty. The `glyph` list runs from lowest to highest charge. Each positional argument is one stage, including a multi-character string. Use `glyph pattern="▁-█"` to expand a range with the same syntax as `password-mask`. Patterns preserve order and duplicates. Use either positional arguments or `pattern=` on a given `glyph` node.
+The `battery` block selects the device and configures its display. Available status keys are `charging`, `discharging`, `empty`, `fully-charged`, `pending-charge`, `pending-discharge`, and `unknown`. The existing `full` and `not-charging` labels also work for `fully-charged` and `pending-charge`. Omitted status labels are empty. The `glyph` list runs from lowest to highest charge. Each positional argument is one stage, including a multi-character string. Use `glyph pattern="▁-█"` to expand a range with the same syntax as `password-mask`. Patterns preserve order and duplicates. Use either positional arguments or `pattern=` on a given `glyph` node.
 
 ```kdl
 battery {
     device "BAT1"
-    status charging="⚡ " full="Full "
+    status charging="⚡ " fully-charged="Full "
     glyph "󰂎" "󰁺" "󰁼" "󰁾" "󰂀" "󰂂" "󰁹"
 }
 
 // Place this entry inside a panel.
-text "${battery.status}${battery.glyph} ${battery.capacity}%" visible-if="${battery.capacity}"
+text "${battery.state}${battery.glyph} ${battery.percentage}%" visible-if="${battery.percentage}"
 ```
 
-`visible-if` is a template. An empty result hides the entire entry. When omitted, an empty body hides the entry. Use `$${...}` to display literal template syntax. Battery readings are taken initially and on Linux power supply events. After the last event in a burst, drmgreet reads battery state once more after 1.2 seconds. See the [template reference](TEMPLATE_ja.md).
+`visible-if` is a template. An empty result hides the entire entry. When omitted, an empty body hides the entry. Use `$${...}` to display literal template syntax. Battery data comes from UPower over the system D-Bus. The greeter starts drawing while the initial query runs. When UPower is unavailable the battery values are empty. Omit `device` to use UPower’s aggregate display device or specify a native device name such as `BAT1`. See the [template reference](TEMPLATE_ja.md).
 
-Use `drmgreet --debug-events` to trace DRM and power supply events, including event filtering, connector probes, modesets, and battery readings. The trace goes to standard error. With greetd, add the flag to the greeter command and capture the log with `journalctl -u greetd -b -o cat`. With preview, run `drmgreet --preview --debug-events 2> /tmp/drmgreet-events.log`.
+Use `drmgreet --debug-events` to trace DRM notifications and UPower battery updates, including event filtering, connector probes, modesets, and battery readings. The trace goes to standard error. With greetd, add the flag to the greeter command and capture the log with `journalctl -u greetd -b -o cat`. With preview, run `drmgreet --preview --debug-events 2> /tmp/drmgreet-events.log`.
 
 drmgreet probes all DRM connectors at startup and when it regains its VT. A `HOTPLUG=1` change on the selected card reprobes the connector named by `CONNECTOR`, or all connectors when the notification supplies no connector ID.
 

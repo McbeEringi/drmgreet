@@ -10,7 +10,7 @@ font monospace
 password-mask "*"
 
 battery {
-    // If unset, the battery is detected automatically.
+    // If unset, use UPower’s aggregate display device.
     // device "BAT1"
     status charging="󱐋" discharging="" full="󰚥" not-charging="…" unknown="?"
     // glyph "LOW" "MID" "HIGH" "FULL"
@@ -55,7 +55,7 @@ panel position="top left" align=left padding=4 gap=4 radius=6 margin=8 {
 }
 
 panel position="top right" align=right padding=4 gap=4 radius=6 margin=8 {
-    text "${battery.status}${battery.glyph} ${battery.capacity}%" visible-if="${battery.capacity}"
+    text "${battery.state}${battery.glyph} ${battery.percentage}%" visible-if="${battery.percentage}"
 }
 
 panel position="bottom left" align=left padding=4 gap=4 radius=6 margin=8 {
