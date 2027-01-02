@@ -1,6 +1,7 @@
 use std::{
-    fs::OpenOptions,
+    fs::{OpenOptions, Permissions},
     io::{self, BufWriter, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -30,7 +31,6 @@ impl Capture {
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?;
         let path = path.replace("{}", &now.as_millis().to_string());
-        use std::os::unix::fs::OpenOptionsExt;
         let file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -44,7 +44,9 @@ impl Capture {
             let mut writer = encoder.write_header()?;
             writer.write_image_data(&self.rgb)?;
             writer.finish()?;
-            file.flush()
+            file.flush()?;
+            file.get_ref()
+                .set_permissions(Permissions::from_mode(0o644))
         })();
         if let Err(error) = result {
             drop(file);
@@ -69,9 +71,11 @@ mod tests {
         };
         let saved = image.save(&path)?;
         let png = std::fs::read(&saved)?;
+        let mode = std::fs::metadata(&saved)?.permissions().mode() & 0o777;
         let collision = image.save(&saved).unwrap_err();
         let after_collision = std::fs::read(&saved)?;
         std::fs::remove_file(saved)?;
+        assert_eq!(mode, 0o644);
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert_eq!(collision.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(png, after_collision);
