@@ -532,7 +532,11 @@ impl<'a> Screen<'a> {
                 ui_log::prepend(&mut self.log, &messages);
                 self.log_revision = self.log_revision.wrapping_add(1);
             }
-            self.commands.update(self.startup_time.as_deref());
+            if let Some(notice) = self.commands.update(self.startup_time.as_deref()) {
+                form.new_notice_batch = true;
+                form.add_notice(&notice);
+                redraw = true;
+            }
             let mut text_frame = TextFrame::new(self.startup_time.as_deref());
             text_frame.commands = Some(&self.commands);
             text_frame.preview = self.preview;
@@ -602,7 +606,15 @@ impl<'a> Screen<'a> {
                 INPUT_TIMEOUT
             };
             if let Some(key) = self.input.read(timeout)? {
-                if self.settings.keybinds.action(key) == Some(Action::Capture) {
+                if let Some(Action::Command(id)) = self.settings.keybinds.action(key) {
+                    if self.preview {
+                        form.new_notice_batch = true;
+                        form.add_notice(&format!("Preview: command {id} requested."));
+                        redraw = true;
+                    } else {
+                        self.commands.trigger(&id);
+                    }
+                } else if self.settings.keybinds.action(key) == Some(Action::Capture) {
                     let result = self
                         .draw(form, sessions, focus, true, Instant::now(), true)?
                         .ok_or_else(|| io::Error::other("no active display"))

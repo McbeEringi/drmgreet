@@ -34,13 +34,21 @@ keybinds {
     backspace "Backspace"
     cancel "Esc"
     quit "Ctrl+c"
-    shutdown "F1"
-    reboot "F2"
+    cmd.shutdown "F1"
+    cmd.reboot "F2"
     capture "Print"
 }
 
 // Path {} is replaced with the Unix timestamp in milliseconds.
 capture path="/tmp/drmgreet-{}.png" notice="{} captured!"
+
+cmd shutdown {
+    script "systemctl --no-ask-password poweroff"
+}
+
+cmd reboot {
+    script "systemctl --no-ask-password reboot"
+}
 
 // Define a named command, then reference ${cmd.hostname} in text or visible-if.
 // cmd hostname update=0 {
@@ -68,8 +76,8 @@ panel position="top right" align=right padding=4 gap=4 radius=6 margin=8 {
 
 panel position="bottom left" align=left padding=4 gap=4 radius=6 margin=8 {
     text """
-         ${keybind.shutdown}
-         ${keybind.reboot}
+         ${keybind.cmd.shutdown}
+         ${keybind.cmd.reboot}
          ${keybind.capture}
     """
 }

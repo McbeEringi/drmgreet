@@ -1,7 +1,11 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+// Crossterm has no brightness variants. These codes are outside the XKB F1–F35 range.
+pub(super) const BRIGHTNESS_UP: KeyCode = KeyCode::F(36);
+pub(super) const BRIGHTNESS_DOWN: KeyCode = KeyCode::F(37);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Action {
     FocusNext,
     FocusPrev,
@@ -14,14 +18,13 @@ pub(crate) enum Action {
     Backspace,
     Cancel,
     Quit,
-    Shutdown,
-    Reboot,
+    Command(String),
     Capture,
     Insert(char),
 }
 
 impl Action {
-    pub(crate) const NAMED: [(&'static str, Self); 14] = [
+    pub(crate) const NAMED: [(&'static str, Self); 12] = [
         ("focus-next", Self::FocusNext),
         ("focus-prev", Self::FocusPrev),
         ("focus-session", Self::FocusSession),
@@ -33,15 +36,19 @@ impl Action {
         ("backspace", Self::Backspace),
         ("cancel", Self::Cancel),
         ("quit", Self::Quit),
-        ("shutdown", Self::Shutdown),
-        ("reboot", Self::Reboot),
         ("capture", Self::Capture),
     ];
 
     pub(crate) fn named(name: &str) -> Option<Self> {
+        if let Some(id) = name
+            .strip_prefix("cmd.")
+            .or_else(|| matches!(name, "shutdown" | "reboot").then_some(name))
+        {
+            return Some(Self::Command(id.into()));
+        }
         Self::NAMED
             .iter()
-            .find_map(|(label, action)| (*label == name).then_some(*action))
+            .find_map(|(label, action)| (*label == name).then(|| action.clone()))
     }
 }
 
@@ -92,6 +99,8 @@ impl Key {
                 "insert" => KeyCode::Insert,
                 "print" => KeyCode::PrintScreen,
                 "pause" => KeyCode::Pause,
+                "xf86monbrightnessup" => BRIGHTNESS_UP,
+                "xf86monbrightnessdown" => BRIGHTNESS_DOWN,
                 "home" => KeyCode::Home,
                 "end" => KeyCode::End,
                 "pageup" => KeyCode::PageUp,
@@ -140,10 +149,18 @@ impl Keybinds {
         Ok(())
     }
 
-    pub(crate) fn labels(&self, action: Action) -> impl Iterator<Item = &str> {
+    pub(crate) fn labels(&self, action: &Action) -> impl Iterator<Item = &str> {
+        let action = action.clone();
         self.0
             .iter()
             .filter_map(move |(_, bound, label)| (*bound == action).then_some(label.as_str()))
+    }
+
+    pub(crate) fn command_ids(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().filter_map(|(_, action, _)| match action {
+            Action::Command(id) => Some(id.as_str()),
+            _ => None,
+        })
     }
 
     pub(crate) fn action(&self, event: KeyEvent) -> Option<Action> {
@@ -151,12 +168,12 @@ impl Keybinds {
             return None;
         }
         let key = Key::new(event.code, event.modifiers);
-        if let Some(&(_, action, _)) = self.0.iter().find(|(bound, _, _)| *bound == key) {
+        if let Some((_, action, _)) = self.0.iter().find(|(bound, _, _)| *bound == key) {
             return (!matches!(
                 action,
-                Action::Confirm | Action::Shutdown | Action::Reboot | Action::Capture
+                Action::Confirm | Action::Command(_) | Action::Capture
             ) || event.kind != KeyEventKind::Repeat)
-                .then_some(action);
+                .then(|| action.clone());
         }
         if let KeyCode::Char(ch) = event.code {
             if !event.modifiers.contains(KeyModifiers::CONTROL) && !ch.is_control() {

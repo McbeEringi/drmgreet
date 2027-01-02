@@ -209,6 +209,8 @@ fn keysym_code(sym: xkb::Keysym) -> Option<KeyCode> {
         KEY_Page_Down | KEY_KP_Page_Down => KeyCode::PageDown,
         KEY_Print | KEY_Sys_Req => KeyCode::PrintScreen,
         KEY_Pause | KEY_Break => KeyCode::Pause,
+        KEY_XF86MonBrightnessUp => super::keybinds::BRIGHTNESS_UP,
+        KEY_XF86MonBrightnessDown => super::keybinds::BRIGHTNESS_DOWN,
         number @ KEY_F1..=KEY_F35 => KeyCode::F((number - KEY_F1 + 1) as u8),
         _ => {
             KeyCode::Char(char::from_u32(xkb::keysym_to_utf32(sym)).filter(|ch| !ch.is_control())?)
@@ -245,7 +247,7 @@ mod tests {
         assert_eq!(bindings.action(print), Some(Action::Capture));
         assert_eq!(
             bindings.action(keyboard.press(59)[0]),
-            Some(Action::Shutdown)
+            Some(Action::Command("shutdown".into()))
         );
 
         keyboard.update(29, KeyDirection::Down);
@@ -257,6 +259,22 @@ mod tests {
         assert_eq!(
             bindings.action(keyboard.press(36)[0]),
             Some(Action::Insert('j'))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn brightness_key_dispatches_a_named_command() -> crate::Result<()> {
+        let settings = Settings::parse(
+            r#"
+cmd brighten { script "true"; }
+keybinds { cmd.brighten "XF86MonBrightnessUp"; }
+"#,
+        )?;
+        let mut keyboard = keyboard("us")?;
+        assert_eq!(
+            settings.keybinds.action(keyboard.press(225)[0]),
+            Some(Action::Command("brighten".into()))
         );
         Ok(())
     }

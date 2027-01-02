@@ -458,14 +458,14 @@ fn parse_keybinds(node: &KdlNode, bindings: &mut Keybinds) -> Result<()> {
         let name = child.name().value();
         let action =
             Action::named(name).ok_or_else(|| format!("keybinds: unknown action {name}"))?;
-        if !actions.insert(action) {
+        if !actions.insert(action.clone()) {
             return Err(format!("keybinds: duplicate action {name}").into());
         }
         for value in args(child)? {
             let binding = string(child, value)?;
             let key = Key::parse(&binding)
                 .ok_or_else(|| format!("keybinds: invalid key {binding:?} for {name}"))?;
-            overrides.push((key, action, binding));
+            overrides.push((key, action.clone(), binding));
         }
     }
     bindings.replace(&actions, overrides)
@@ -532,7 +532,7 @@ fn parse_battery(node: &KdlNode) -> Result<BatterySettings> {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct CommandSpec {
     pub(crate) script: String,
-    pub(crate) interval: u32,
+    pub(crate) interval: Option<u32>,
 }
 
 fn parse_command(node: &KdlNode) -> Result<(String, CommandSpec)> {
@@ -555,8 +555,9 @@ fn parse_command(node: &KdlNode) -> Result<(String, CommandSpec)> {
         ));
     }
     let interval = match properties(node, entries)?.as_slice() {
-        [("update", value)] => unsigned(node, value)?,
-        _ => return Err(invalid(node, "one update=SECONDS property")),
+        [] => None,
+        [("update", value)] => Some(unsigned(node, value)?),
+        _ => return Err(invalid(node, "optional update=SECONDS property")),
     };
     let child = match node.children().map(KdlDocument::nodes) {
         Some([child]) if child.name().value() == "script" && child.children().is_none() => child,
@@ -594,6 +595,7 @@ impl Settings {
             }
         })?;
         let mut panels = Vec::new();
+        let mut command_ids = HashSet::new();
         let mut seen = HashSet::new();
         for node in document.nodes() {
             let key = node.name().value();
@@ -628,7 +630,7 @@ impl Settings {
                 "panel" => panels.push(PanelSettings::parse(node)?),
                 "cmd" => {
                     let (id, command) = parse_command(node)?;
-                    if settings.commands.contains_key(&id) {
+                    if !command_ids.insert(id.clone()) {
                         return Err(format!("duplicate command ID {id:?}").into());
                     }
                     settings.commands.insert(id, command);
@@ -688,6 +690,7 @@ impl Settings {
                 _ => None,
             })
             .flatten()
+            .chain(self.keybinds.command_ids())
     }
 
     pub(crate) fn load() -> Self {
@@ -1007,12 +1010,12 @@ panel {
         let host = r#"cmd host update=5 { script "hostname"; }"#;
         let online = r#"cmd online update=0 { script "printf 1"; }"#;
         let settings = Settings::parse(&format!("{panel}\n{host}\n{online}"))?;
-        assert_eq!(settings.commands["host"].interval, 5);
+        assert_eq!(settings.commands["host"].interval, Some(5));
         assert_eq!(settings.commands["online"].script, "printf 1");
         for invalid in [
             format!("{panel}\n{host}"),
             format!("{host}\n{host}"),
-            r#"cmd host { script "hostname"; }"#.into(),
+            r#"cmd host { script "hostname"; script "true"; }"#.into(),
             r#"cmd host update=-1 { script "hostname"; }"#.into(),
             r#"cmd "host.name" update=0 { script "hostname"; }"#.into(),
             r#"cmd host update=0 { script ""; }"#.into(),

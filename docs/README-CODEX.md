@@ -109,7 +109,7 @@ sudo systemctl enable --now seatd.service
 | `keyboard` | XKB overrides, for example `keyboard layout="jp" model="jp106" variant="" options=""` |
 | `display-padding` | Display inset. Defaults to 16 px and can shrink on small outputs |
 | `panel` | Position and entry order. Providing any panel replaces the built-in panel list |
-| `cmd` | Named command definitions. Use `update=0` to run once. Commands start after the first DRM frame and receive `STARTUP_TIME` in milliseconds |
+| `cmd` | Named command definitions. Omit `update` for key-triggered execution only. Use `update=0` to run once. Commands start after the first DRM frame and receive `STARTUP_TIME` in milliseconds |
 | `animation` | Transition durations in milliseconds |
 
 See [the built-in KDL](../src/default.kdl) for a complete example. `drmgreet --print-config-font PATH` prints the effective font pattern for a given file.
@@ -162,10 +162,10 @@ See [the built-in KDL](../src/default.kdl) for a complete example. `drmgreet --p
 | `choice-prev` / `choice-next` | Left, Ctrl+H / Right, Ctrl+L |
 | `confirm` | Enter |
 | `backspace` / `cancel` / `quit` | Backspace / Esc / Ctrl+C |
-| `shutdown` / `reboot` / `capture` | F1 / F2 / Print |
+| `cmd.shutdown` / `cmd.reboot` / `capture` | F1 / F2 / Print |
 
 - A `keybinds` action node replaces that action’s entire list. An action node with no keys disables the action. Duplicate bindings are configuration errors. Letter bindings require Ctrl or Alt. `BackTab` and `Shift+Tab` are equivalent.
-- Power actions call `systemctl` and display failures in the notice entry. Preview displays the request.
+- F1 and F2 call `systemctl` through named commands. Bind commands as `cmd.ID` and read their keys with `${keybind.cmd.ID}`. Key-triggered failures appear in the notice entry. Preview displays the request.
 - Capture saves a PNG of the first active output. `{}` in `path` expands to the Unix timestamp in milliseconds. `{}` in `notice` expands to the saved path. Existing files are preserved.
 - Print Screen and Pause have distinct keysyms. Ctrl+Backslash remains a separate keyboard input.
 - Explicit `keyboard` properties take precedence over the host’s X11 keyboard settings from systemd-localed. If those settings are unavailable, XKB uses its defaults. An explicit layout selects its base variant unless a variant is specified.

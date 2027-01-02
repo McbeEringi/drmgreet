@@ -56,7 +56,9 @@ impl Template {
             if !literal.is_empty() {
                 parts.push(Part::Text(literal.into()));
             }
-            let (variable, next) = tail.split_once('}').ok_or("text template: missing closing }")?;
+            let (variable, next) = tail
+                .split_once('}')
+                .ok_or("text template: missing closing }")?;
             if let Some(id) = variable.strip_prefix("cmd.") {
                 uses_commands = true;
                 parts.push(Part::Command(id.into()));
@@ -126,7 +128,11 @@ impl Template {
             if self.has_date { frame.second } else { 0 },
             !self.needs_startup_time || frame.startup_time.is_some(),
             if self.has_log { frame.log_revision } else { 0 },
-            if self.uses_commands { frame.commands.map_or(0, Commands::revision) } else { 0 },
+            if self.uses_commands {
+                frame.commands.map_or(0, Commands::revision)
+            } else {
+                0
+            },
             if self.uses_battery {
                 frame.battery
             } else {
@@ -147,7 +153,7 @@ impl Template {
 }
 
 enum Value<'a> {
-    Map(Vec<(&'static str, Value<'a>)>),
+    Map(Vec<(Cow<'a, str>, Value<'a>)>),
     String(Cow<'a, str>),
 }
 
@@ -185,13 +191,27 @@ impl Part {
             Self::Preview if frame.preview => "preview mode",
             Self::Preview => "",
             Self::Log => frame.log,
-            Self::Keybind(action) => return keybind_value(frame.keybinds?, *action),
+            Self::Keybind(action) => return keybind_value(frame.keybinds?, action),
             Self::KeybindObject => {
                 let bindings = frame.keybinds?;
                 return Some(Value::Map(
                     Action::NAMED
                         .into_iter()
-                        .filter_map(|(name, action)| Some((name, keybind_value(bindings, action)?)))
+                        .filter_map(|(name, action)| {
+                            Some((Cow::Borrowed(name), keybind_value(bindings, &action)?))
+                        })
+                        .chain(
+                            bindings
+                                .command_ids()
+                                .collect::<std::collections::BTreeSet<_>>()
+                                .into_iter()
+                                .filter_map(|id| {
+                                    Some((
+                                        Cow::Owned(format!("cmd.{id}")),
+                                        keybind_value(bindings, &Action::Command(id.into()))?,
+                                    ))
+                                }),
+                        )
                         .collect(),
                 ));
             }
@@ -203,7 +223,7 @@ impl Part {
                         ("glyph", Self::BatteryGlyph.value(frame)),
                     ]
                     .into_iter()
-                    .filter_map(|(name, value)| Some((name, value?)))
+                    .filter_map(|(name, value)| Some((Cow::Borrowed(name), value?)))
                     .collect(),
                 ));
             }
@@ -230,7 +250,7 @@ impl Part {
     }
 }
 
-fn keybind_value(bindings: &Keybinds, action: Action) -> Option<Value<'_>> {
+fn keybind_value<'a>(bindings: &'a Keybinds, action: &Action) -> Option<Value<'a>> {
     let mut labels = bindings.labels(action);
     let first = labels.next()?;
     let Some(second) = labels.next() else {

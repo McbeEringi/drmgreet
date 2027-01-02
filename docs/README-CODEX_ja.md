@@ -109,7 +109,7 @@ sudo systemctl enable --now seatd.service
 | `keyboard` | XKB 設定の上書き。例は `keyboard layout="jp" model="jp106" variant="" options=""` |
 | `display-padding` | 出力端からの余白。既定は 16 px。小さい出力では縮小 |
 | `panel` | 位置と entry の順序。1 個以上指定した場合、組み込みのパネル一式を置換 |
-| `cmd` | 名前付きコマンドの定義。`update=0` は一度だけ。初回描画後に実行し、単位なしのミリ秒を `STARTUP_TIME` で渡す |
+| `cmd` | 名前付きコマンドの定義。`update` を省略するとキー押下でのみ実行。`update=0` は一度だけ。初回描画後に実行し、単位なしのミリ秒を `STARTUP_TIME` で渡す |
 | `animation` | 各補間の時間。単位は ms |
 
 [組み込み KDL](../src/default.kdl) に設定一式があります。`drmgreet --print-config-font PATH` は指定したファイルの有効なフォントパターンを出力します。
@@ -162,10 +162,10 @@ sudo systemctl enable --now seatd.service
 | `choice-prev` / `choice-next` | Left、Ctrl+H / Right、Ctrl+L |
 | `confirm` | Enter |
 | `backspace` / `cancel` / `quit` | Backspace / Esc / Ctrl+C |
-| `shutdown` / `reboot` / `capture` | F1 / F2 / Print |
+| `cmd.shutdown` / `cmd.reboot` / `capture` | F1 / F2 / Print |
 
 - `keybinds` で列挙したキーは、その操作の既定値を置き換えます。キーを省いた操作ノードは無効になります。重複割り当ては設定エラーです。文字キーには Ctrl または Alt が必要です。`BackTab` と `Shift+Tab` は同じ扱いです。
-- 電源操作は `systemctl` を実行し、失敗は notice に表示します。プレビューでは要求内容を表示します。
+- F1・F2 は既定の名前付きコマンドで `systemctl` を実行します。`cmd.ID` を `keybinds` に指定し、`${keybind.cmd.ID}` で割り当てを参照できます。キー起動の失敗は notice に表示し、プレビューでは要求内容を表示します。
 - 撮影対象は最初の有効な出力です。`path` の `{}` は Unix 時刻のミリ秒、`notice` の `{}` は保存先に展開します。同名ファイルは上書きしません。
 - Print Screen と Pause は別の keysym として扱います。Ctrl+Backslash も独立した入力です。
 - 明示した `keyboard` の設定を優先し、省略項目は systemd-localed の X11 配列設定から取得します。取得できない場合は XKB の既定値を使います。配列を明示し variant を省略した場合は、その配列の基本 variant を使います。

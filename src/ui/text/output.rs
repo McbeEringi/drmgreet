@@ -145,9 +145,9 @@ mod tests {
         use crate::{config::Settings, ui::text::template::Template};
 
         let text = Template::parse(
-            "${keybind.reboot} reboot [${keybind.focus-session}] ${keybind.confirm}",
+            "${keybind.cmd.reboot} reboot [${keybind.focus-session}] ${keybind.confirm}",
         )?;
-        let settings = Settings::parse(r#"keybinds { reboot "F4" "Ctrl+r"; focus-session; }"#)?;
+        let settings = Settings::parse(r#"keybinds { cmd.reboot "F4" "Ctrl+r"; focus-session; }"#)?;
         let mut frame = TextFrame::at(0, None);
         frame.keybinds = Some(&settings.keybinds);
         let mut output = TextOutput::default();
