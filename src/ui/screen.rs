@@ -43,6 +43,8 @@ pub(crate) struct Screen<'a> {
     commands: Commands<'a>,
     pending_command: Option<CommandConfirmation>,
     battery: Option<Battery>,
+    text_uses_battery: bool,
+    battery_started: bool,
     started: Instant,
     preview: bool,
     startup_time: Option<String>,
@@ -456,17 +458,6 @@ impl<'a> Screen<'a> {
                 matches!(entry, Entry::Text(_, _, Some(condition)) if condition.uses_battery())
                     || matches!(entry, Entry::Text(template, ..) if template.uses_battery())
             });
-        let battery = if uses_battery {
-            match Battery::start(settings.battery.device.clone()) {
-                Ok(battery) => Some(battery),
-                Err(error) => {
-                    ui_log::report(format!("drmgreet: could not start UPower reader: {error}"));
-                    None
-                }
-            }
-        } else {
-            None
-        };
         Ok(Self {
             settings,
             display,
@@ -476,7 +467,9 @@ impl<'a> Screen<'a> {
             text: HashMap::new(),
             commands: Commands::new(settings),
             pending_command: None,
-            battery,
+            battery: None,
+            text_uses_battery: uses_battery,
+            battery_started: false,
             started,
             preview,
             startup_time: None,
@@ -586,9 +579,19 @@ impl<'a> Screen<'a> {
             text_frame.log = &self.log;
             text_frame.log_revision = self.log_revision;
             text_frame.battery_settings = Some(&self.settings.battery);
+            if !self.battery_started && (self.text_uses_battery || self.display.uses_battery()) {
+                self.battery_started = true;
+                match Battery::start(self.settings.battery.device.clone()) {
+                    Ok(battery) => self.battery = Some(battery),
+                    Err(error) => {
+                        ui_log::report(format!("drmgreet: could not start UPower reader: {error}"))
+                    }
+                }
+            }
             if let Some(battery) = &self.battery {
                 text_frame.battery = battery.reading();
             }
+            let battery_changed = self.display.update_battery(text_frame.battery);
             for (panel, style) in self.settings.panel.iter().enumerate() {
                 for (entry, settings) in style.entry.iter().enumerate() {
                     if let Entry::Text(settings, _, visible_if) = settings {
@@ -654,7 +657,7 @@ impl<'a> Screen<'a> {
             let shader_animated = self.display.shader_animated();
             let measuring_startup = self.startup_time.is_none();
             if !self.outputs_asleep {
-                if redraw_ui || moving || shader_animated || fading {
+                if redraw_ui || moving || shader_animated || fading || battery_changed {
                     self.draw(form, sessions, focus, redraw_ui, frame_start, false)?;
                     redraw = false;
                 }

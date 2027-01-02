@@ -40,13 +40,13 @@ impl BatterySettings {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
-    Charging,
-    Discharging,
-    Empty,
-    Full,
-    PendingCharge,
-    PendingDischarge,
-    Unknown,
+    Unknown = 0,
+    Charging = 1,
+    Discharging = 2,
+    Empty = 3,
+    Full = 4,
+    PendingCharge = 5,
+    PendingDischarge = 6,
 }
 
 impl Status {

@@ -506,6 +506,32 @@ impl Display {
         }
     }
 
+    pub(crate) fn uses_battery(&self) -> bool {
+        #[cfg(feature = "gles")]
+        {
+            self.renderer
+                .as_ref()
+                .is_some_and(|renderer| renderer.painter.uses_battery())
+        }
+        #[cfg(not(feature = "gles"))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn update_battery(&mut self, _reading: crate::battery::Reading) -> bool {
+        #[cfg(feature = "gles")]
+        {
+            self.renderer
+                .as_mut()
+                .is_some_and(|renderer| renderer.painter.update_battery(_reading))
+        }
+        #[cfg(not(feature = "gles"))]
+        {
+            false
+        }
+    }
+
     pub(crate) fn poll_background(&mut self, _fade_duration: std::time::Duration) -> bool {
         #[cfg(feature = "gles")]
         {

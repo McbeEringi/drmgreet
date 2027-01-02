@@ -216,6 +216,18 @@ See [the built-in KDL](../src/default.kdl) for a complete example. `drmgreet --p
 | `sampler2D image` / `vec2 image_resolution` | Bottom-left-origin wallpaper and its pixel dimensions. Until available, a transparent 1×1 texture and `vec2(0)` |
 | `float image_fade` | 0 before upload, then 0 → 1 |
 | `float time` | Monotonic seconds since process startup. An active uniform in the linked shader keeps compositing continuous |
+| `float battery.percentage` | Rounded percentage from 0 to 100, or -1 when unavailable |
+| `int battery.status` | UPower state: 0 unknown or unavailable, 1 charging, 2 discharging, 3 empty, 4 fully charged, 5 pending charge, 6 pending discharge |
+
+Declare the optional battery uniform as follows. Changes trigger recompositing when a member is active.
+
+```glsl
+struct Battery {
+    float percentage;
+    int status;
+};
+uniform Battery battery;
+```
 
 ```glsl
 vec2 ui = texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg;

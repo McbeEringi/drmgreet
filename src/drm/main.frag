@@ -18,6 +18,12 @@ uniform float focus_radius;
 // Monotonic seconds since process startup.
 uniform float time;
 
+struct Battery {
+    float percentage;
+    int status;
+};
+uniform Battery battery;
+
 out vec4 color;
 
 float rounded_rect(vec2 pixel, vec4 rect, float radius) {

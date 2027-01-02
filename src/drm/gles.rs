@@ -1,5 +1,8 @@
 use super::DEFAULT_SHADER;
-use crate::Result;
+use crate::{
+    battery::{Reading, Status},
+    Result,
+};
 use gbm::{AsRaw, BufferObject, BufferObjectFlags, Device, Format, Surface};
 use glow::HasContext;
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbaImage};
@@ -489,6 +492,9 @@ pub(crate) struct Painter {
     background: Option<glow::Texture>,
     background_job: Option<Receiver<Background>>,
     image_fade: Option<glow::UniformLocation>,
+    battery_percentage: Option<glow::UniformLocation>,
+    battery_status: Option<glow::UniformLocation>,
+    battery: Reading,
     image_opacity: f32,
     image_fade_animation: Option<(Instant, Duration)>,
     targets: Vec<UiTarget>,
@@ -516,6 +522,10 @@ impl Painter {
             let focus_rect = gl.get_uniform_location(composite, "focus_rect");
             let focus_radius = gl.get_uniform_location(composite, "focus_radius");
             let time = active_uniform_location(&gl, composite, "time", glow::FLOAT);
+            let battery_percentage =
+                active_uniform_location(&gl, composite, "battery.percentage", glow::FLOAT);
+            let battery_status =
+                active_uniform_location(&gl, composite, "battery.status", glow::INT);
             let image_fade = active_uniform_location(&gl, composite, "image_fade", glow::FLOAT);
             let atlas = gl.create_texture()?;
             gl.active_texture(glow::TEXTURE0);
@@ -570,6 +580,9 @@ impl Painter {
                 background,
                 background_job,
                 image_fade,
+                battery_percentage,
+                battery_status,
+                battery: Reading::default(),
                 image_opacity: 0.0,
                 image_fade_animation: None,
                 targets,
@@ -582,6 +595,16 @@ impl Painter {
                 vertices: Vec::new(),
             })
         }
+    }
+
+    pub(crate) fn uses_battery(&self) -> bool {
+        self.battery_percentage.is_some() || self.battery_status.is_some()
+    }
+
+    pub(crate) fn update_battery(&mut self, reading: Reading) -> bool {
+        let previous = std::mem::replace(&mut self.battery, reading);
+        (self.battery_percentage.is_some() && previous.percentage != reading.percentage)
+            || (self.battery_status.is_some() && previous.state != reading.state)
     }
 
     pub(crate) fn poll_background(&mut self, fade_duration: Duration) -> bool {
@@ -820,6 +843,14 @@ impl Painter {
                 self.image_fade.as_ref(),
                 self.image_opacity * idle_image_opacity,
             );
+            self.gl.uniform_1_f32(
+                self.battery_percentage.as_ref(),
+                self.battery.percentage.map_or(-1.0, f32::from),
+            );
+            self.gl.uniform_1_i32(
+                self.battery_status.as_ref(),
+                self.battery.state.unwrap_or(Status::Unknown) as i32,
+            );
             self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             // The legacy KMS page-flip path has no explicit input fence.
             self.gl.finish();
@@ -1037,10 +1068,15 @@ mod tests {
 precision highp float;
 uniform sampler2D ui_texture;
 uniform float time;
+struct Battery {
+    float percentage;
+    int status;
+};
+uniform Battery battery;
 out vec4 color;
 void main() {
     float ink = texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).r;
-    color = vec4(time, ink, 0.0, 1.0);
+    color = vec4(time, ink, (battery.percentage + float(battery.status)) / 255.0, 1.0);
 }
 "#,
         )?;
@@ -1053,10 +1089,21 @@ void main() {
         painter.image_fade = None;
         assert!(painter.time.is_some());
         assert!(active_uniform_location(&painter.gl, animated, "time", glow::FLOAT_VEC2).is_none());
+        painter.battery_percentage =
+            active_uniform_location(&painter.gl, animated, "battery.percentage", glow::FLOAT);
+        painter.battery_status =
+            active_uniform_location(&painter.gl, animated, "battery.status", glow::INT);
+        assert!(painter.uses_battery());
+        let reading = Reading {
+            percentage: Some(84),
+            state: Some(Status::Discharging),
+        };
+        assert!(painter.update_battery(reading));
+        assert!(!painter.update_battery(reading));
         for (time, expected) in [(0.25, 64), (0.75, 191)] {
             painter.finish(0, [0.0; 4], 0.0, time, 1.0);
             let frame = read_frame(&painter);
-            assert_eq!(&frame[pixel(4, 5)..][..2], &[expected, 255]);
+            assert_eq!(&frame[pixel(4, 5)..][..3], &[expected, 255, 86]);
         }
 
         Ok(())

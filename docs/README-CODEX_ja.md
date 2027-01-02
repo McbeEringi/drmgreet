@@ -216,6 +216,18 @@ sudo systemctl enable --now seatd.service
 | `sampler2D image` / `vec2 image_resolution` | 左下原点の壁紙とその実寸。読み込めない間は透過 1×1 テクスチャと `vec2(0)` |
 | `float image_fade` | 転送までは 0、転送後に 0 → 1 |
 | `float time` | プロセス起動からの単調時刻（秒）。リンク後も有効なら連続合成 |
+| `float battery.percentage` | 整数に丸めた 0〜100 の残量。取得できない場合は -1 |
+| `int battery.status` | UPower の状態値。0 は不明または取得不可、1 は充電中、2 は放電中、3 は空、4 は満充電、5 は充電待ち、6 は放電待ち |
+
+次の uniform 宣言を使います。リンク後にメンバーが有効なら、値の変化に応じて再合成します。
+
+```glsl
+struct Battery {
+    float percentage;
+    int status;
+};
+uniform Battery battery;
+```
 
 ```glsl
 vec2 ui = texelFetch(ui_texture, ivec2(gl_FragCoord.xy), 0).rg;
