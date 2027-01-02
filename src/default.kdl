@@ -34,9 +34,12 @@ keybinds {
     backspace "Backspace"
     cancel "Esc"
     quit "Ctrl+c"
+    capture "Print"
+
     cmd.shutdown "F1"
     cmd.reboot "F2"
-    capture "Print"
+    cmd.brighten "XF86MonBrightnessUp"
+    cmd.darken "XF86MonBrightnessDown"
 }
 
 // Path {} is replaced with the Unix timestamp in milliseconds.
@@ -46,10 +49,16 @@ cmd shutdown {
     script "systemctl --no-ask-password poweroff"
     confirm
 }
-
 cmd reboot {
     script "systemctl --no-ask-password reboot"
     confirm
+}
+
+cmd brighten {
+    script "brightnessctl s +5%"
+}
+cmd darken {
+    script "brightnessctl s 5%-"
 }
 
 // Define a named command, then reference ${cmd.hostname} in text or visible-if.
