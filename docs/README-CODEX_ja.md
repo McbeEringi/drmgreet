@@ -108,6 +108,7 @@ sudo systemctl enable --now seatd.service
 | `keybinds` | 操作ごとのキー割り当て。下表を参照 |
 | `keyboard` | XKB 設定の上書き。例は `keyboard layout="jp" model="jp106" variant="" options=""` |
 | `display-padding` | 出力端からの余白。既定は 16 px。小さい出力では縮小 |
+| `idle-display-off` | キー入力がない状態が指定秒数続くと、壁紙をフェードアウトしてから全出力を消灯。既定値の 0 で無効。消灯後の最初のキー入力で復帰し、壁紙がフェードイン |
 | `panel` | 位置と entry の順序。1 個以上指定した場合、組み込みのパネル一式を置換 |
 | `cmd` | 名前付きコマンドの定義。`update` を省略するとキー押下でのみ実行。`update=0` は一度だけ。初回描画後に実行し、単位なしのミリ秒を `STARTUP_TIME` で渡す |
 | `animation` | 各補間の時間。単位は ms |
@@ -195,7 +196,7 @@ sudo systemctl enable --now seatd.service
 | `selection-ms` | 120 | 候補を押した矢印側の 1 セル分の位置からスライド | `s(t)` |
 | `placeholder-fade-ms` | 120 | 空欄のラベルと、認証待ち前後の明るさ | `s(t)` |
 | `notice-fade-ms` | 120 | 通知・プレースホルダー・認証待ち表示のクロスフェード | `s(t)` |
-| `image-fade-ms` | 250 | 壁紙転送後の `image_fade` | `t` |
+| `image-fade-ms` | 250 | 壁紙転送後とアイドル消灯・復帰時の `image_fade` | 転送後は `t`、アイドル消灯・復帰は `s(t)` |
 
 - `t = clamp(経過時間 / 設定時間, 0, 1)`、`s(t) = t²(3 − 2t)`。
 - 既定シェーダーが壁紙のアルファに掛ける係数は `pow(image_fade, 0.2)`。設定時間を `0` にすると即時に切り替わります。

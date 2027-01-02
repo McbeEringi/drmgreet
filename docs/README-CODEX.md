@@ -108,6 +108,7 @@ sudo systemctl enable --now seatd.service
 | `keybinds` | Per-action bindings, listed below |
 | `keyboard` | XKB overrides, for example `keyboard layout="jp" model="jp106" variant="" options=""` |
 | `display-padding` | Display inset. Defaults to 16 px and can shrink on small outputs |
+| `idle-display-off` | Seconds without keyboard input before fading out the wallpaper and turning off all outputs. Defaults to 0 (disabled). The first key after power-off wakes the displays and fades the wallpaper back in |
 | `panel` | Position and entry order. Providing any panel replaces the built-in panel list |
 | `cmd` | Named command definitions. Omit `update` for key-triggered execution only. Use `update=0` to run once. Commands start after the first DRM frame and receive `STARTUP_TIME` in milliseconds |
 | `animation` | Transition durations in milliseconds |
@@ -195,7 +196,7 @@ See [the built-in KDL](../src/default.kdl) for a complete example. `drmgreet --p
 | `selection-ms` | 120 | Option slides in from one character cell on the side of the pressed arrow | `s(t)` |
 | `placeholder-fade-ms` | 120 | Placeholder appearance and password brightness during verification transitions | `s(t)` |
 | `notice-fade-ms` | 120 | Crossfade between notices, the placeholder, and verification text | `s(t)` |
-| `image-fade-ms` | 250 | `image_fade` after wallpaper upload | `t` |
+| `image-fade-ms` | 250 | `image_fade` after wallpaper upload and when turning outputs off or back on | `t` after upload, `s(t)` for idle transitions |
 
 - `t = clamp(elapsed / duration, 0, 1)`. `s(t) = t²(3 − 2t)`.
 - The built-in shader multiplies wallpaper alpha by `pow(image_fade, 0.2)`. A duration of `0` switches immediately.

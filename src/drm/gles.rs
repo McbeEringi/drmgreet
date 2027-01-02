@@ -188,10 +188,16 @@ impl Renderer {
         focus_rect: [f32; 4],
         focus_radius: f32,
         time: f32,
+        idle_image_opacity: f32,
         capture: Option<(u16, u16)>,
     ) -> io::Result<(BufferObject<()>, Option<super::capture::Capture>)> {
-        self.painter
-            .finish(self.current, focus_rect, focus_radius, time);
+        self.painter.finish(
+            self.current,
+            focus_rect,
+            focus_radius,
+            time,
+            idle_image_opacity,
+        );
         let captured = capture.map(|(width, height)| {
             let width_px = usize::from(width);
             let height_px = usize::from(height);
@@ -768,7 +774,14 @@ impl Painter {
         self.vertices.clear();
     }
 
-    fn finish(&mut self, index: usize, focus_rect: [f32; 4], focus_radius: f32, time: f32) {
+    fn finish(
+        &mut self,
+        index: usize,
+        focus_rect: [f32; 4],
+        focus_radius: f32,
+        time: f32,
+        idle_image_opacity: f32,
+    ) {
         self.flush();
         if let Some((started, duration)) = self.image_fade_animation {
             let elapsed = started.elapsed();
@@ -803,8 +816,10 @@ impl Painter {
             if let Some(location) = &self.time {
                 self.gl.uniform_1_f32(Some(location), time);
             }
-            self.gl
-                .uniform_1_f32(self.image_fade.as_ref(), self.image_opacity);
+            self.gl.uniform_1_f32(
+                self.image_fade.as_ref(),
+                self.image_opacity * idle_image_opacity,
+            );
             self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             // The legacy KMS page-flip path has no explicit input fence.
             self.gl.finish();
@@ -944,7 +959,7 @@ mod tests {
         assert_eq!(mask[pixel(20, 5) + 1], 17);
         assert_eq!(&mask[pixel(2, 19)..][..2], &[64, 34]);
 
-        painter.finish(0, [0.0; 4], 6.0, 0.0);
+        painter.finish(0, [0.0; 4], 6.0, 0.0, 1.0);
         let rgba = read_frame(&painter);
         let red = |x, y| rgba[pixel(x, y)];
         assert_eq!(red(4, 5), 255);
@@ -955,11 +970,11 @@ mod tests {
         assert_eq!(red(17, 5), 20);
 
         // Recompose the same UI texture at another focus position without repainting it.
-        painter.finish(0, [1.0, 12.0, 25.0, 8.0], 6.0, 0.0);
+        painter.finish(0, [1.0, 12.0, 25.0, 8.0], 6.0, 0.0, 1.0);
         let frame = read_frame(&painter);
         assert!((25..=26).contains(&frame[pixel(10, 15)]));
         assert_eq!(frame[pixel(4, 5)], 255);
-        painter.finish(0, [1.0, 22.0, 25.0, 8.0], 6.0, 0.0);
+        painter.finish(0, [1.0, 22.0, 25.0, 8.0], 6.0, 0.0, 1.0);
         let frame = read_frame(&painter);
         assert_eq!(frame[pixel(10, 15)], 0);
         assert!((25..=26).contains(&frame[pixel(10, 25)]));
@@ -991,14 +1006,14 @@ mod tests {
         );
         assert_eq!(painter.image_opacity, 0.0);
         painter.image_fade_animation = Some((Instant::now() - duration / 2, duration));
-        painter.finish(0, [0.0; 4], 0.0, 0.0);
+        painter.finish(0, [0.0; 4], 0.0, 0.0, 1.0);
         let halfway_alpha = (255.0 * 0.5_f32.powf(0.2)).round() as u8;
         let actual_alpha = read_frame(&painter)[pixel(16, 0) + 1];
         assert!(actual_alpha.abs_diff(halfway_alpha) <= 2);
         assert!(painter.image_fade_animation.is_some());
 
         painter.image_fade_animation = Some((Instant::now() - duration, duration));
-        painter.finish(0, [0.0; 4], 0.0, 0.0);
+        painter.finish(0, [0.0; 4], 0.0, 0.0, 1.0);
         assert!(painter.image_fade_animation.is_none());
         let frame = read_frame(&painter);
         assert_eq!(&frame[pixel(16, 0)..][..3], &[0, 255, 0]);
@@ -1007,6 +1022,13 @@ mod tests {
             frame[pixel(0, 0)] < 128,
             "cover crops the red outer columns"
         );
+
+        painter.finish(0, [0.0; 4], 0.0, 0.0, 0.5);
+        let faded_alpha = read_frame(&painter)[pixel(16, 0) + 1];
+        assert!(faded_alpha.abs_diff(halfway_alpha) <= 2);
+        painter.finish(0, [0.0; 4], 0.0, 0.0, 0.0);
+        assert_eq!(read_frame(&painter)[pixel(16, 0) + 1], 0);
+        assert_eq!(painter.image_opacity, 1.0);
 
         let animated = compile_program(
             &painter.gl,
@@ -1032,7 +1054,7 @@ void main() {
         assert!(painter.time.is_some());
         assert!(active_uniform_location(&painter.gl, animated, "time", glow::FLOAT_VEC2).is_none());
         for (time, expected) in [(0.25, 64), (0.75, 191)] {
-            painter.finish(0, [0.0; 4], 0.0, time);
+            painter.finish(0, [0.0; 4], 0.0, time, 1.0);
             let frame = read_frame(&painter);
             assert_eq!(&frame[pixel(4, 5)..][..2], &[expected, 255]);
         }

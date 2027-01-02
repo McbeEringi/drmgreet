@@ -315,6 +315,7 @@ pub(crate) struct Display {
     hotplug: Monitor,
     card_device: libc::dev_t,
     needs_modeset: bool,
+    pub(crate) idle_image_opacity: f32,
     // Restore the VT after releasing the DRM device.
     vt: Vt,
 }
@@ -340,6 +341,7 @@ impl Display {
             hotplug,
             card_device,
             needs_modeset: false,
+            idle_image_opacity: 1.0,
             vt,
         };
         display.configure(outputs)?;
@@ -474,6 +476,15 @@ impl Display {
         Ok(self.active)
     }
 
+    pub(crate) fn turn_off_outputs(&mut self) -> io::Result<()> {
+        self.needs_modeset = !self.outputs.is_empty();
+        for state in &self.outputs {
+            self.card
+                .set_crtc(state.output.crtc, None, (0, 0), &[], None)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn has_outputs(&self) -> bool {
         !self.outputs.is_empty()
     }
@@ -577,6 +588,7 @@ impl Display {
                     focus_shape.rect,
                     focus_shape.radius,
                     _time,
+                    self.idle_image_opacity,
                     (capture && index == 0).then_some((width, height)),
                 )?;
                 if image.is_some() {

@@ -50,6 +50,9 @@ pub(crate) struct Screen<'a> {
     log_revision: u64,
     notice: NoticeFade,
     focus: Option<Animation>,
+    last_activity: Instant,
+    idle_fade: Animation,
+    outputs_asleep: bool,
     alignment: HashMap<(u16, u16), [Option<FieldAnimation>; 3]>,
 }
 
@@ -483,6 +486,12 @@ impl<'a> Screen<'a> {
                 settings.animation.notice_fade_ms.into(),
             )),
             focus: None,
+            last_activity: Instant::now(),
+            idle_fade: Animation::new(
+                1.0,
+                Duration::from_millis(settings.animation.image_fade_ms.into()),
+            ),
+            outputs_asleep: false,
             alignment: HashMap::new(),
         })
     }
@@ -527,6 +536,7 @@ impl<'a> Screen<'a> {
         )?;
         if self.startup_time.is_none() && self.display.has_outputs() {
             self.startup_time = Some(self.started.elapsed().as_millis().to_string());
+            self.last_activity = Instant::now();
         }
         Ok(captured)
     }
@@ -553,7 +563,7 @@ impl<'a> Screen<'a> {
             let display_active = self
                 .display
                 .update(|active| self.input.set_active(active))?;
-            if display_active && self.startup_time.is_some() {
+            if display_active && !self.outputs_asleep && self.startup_time.is_some() {
                 let fade_duration =
                     Duration::from_millis(self.settings.animation.image_fade_ms.into());
                 redraw |= self.display.poll_background(fade_duration);
@@ -592,6 +602,8 @@ impl<'a> Screen<'a> {
                 }
             }
             if !display_active {
+                self.last_activity = Instant::now();
+                self.outputs_asleep = false;
                 self.pending_command = None;
                 thread::sleep(INPUT_TIMEOUT);
                 if form.verifying {
@@ -622,6 +634,17 @@ impl<'a> Screen<'a> {
                 .get_or_insert_with(|| Animation::new(target, duration));
             let (focus, moving) = animation.update(target, frame_start);
             let focus_running = animation.running();
+            let idle_deadline = (self.settings.idle_display_off != 0
+                && self.display.has_outputs()
+                && self.startup_time.is_some())
+            .then(|| {
+                self.last_activity + Duration::from_secs(self.settings.idle_display_off.into())
+            });
+            let idle = idle_deadline.is_some_and(|deadline| frame_start >= deadline);
+            let (opacity, fading) = self
+                .idle_fade
+                .update(if idle { 0.0 } else { 1.0 }, frame_start);
+            self.display.idle_image_opacity = opacity;
             let modeset = self.display.needs_modeset();
             if modeset || !self.display.has_outputs() {
                 self.alignment.clear();
@@ -629,14 +652,24 @@ impl<'a> Screen<'a> {
             let redraw_ui = redraw || modeset || self.animating_fields();
             let shader_animated = self.display.shader_animated();
             let measuring_startup = self.startup_time.is_none();
-            if redraw_ui || moving || shader_animated {
-                self.draw(form, sessions, focus, redraw_ui, frame_start, false)?;
-                redraw = false;
+            if !self.outputs_asleep {
+                if redraw_ui || moving || shader_animated || fading {
+                    self.draw(form, sessions, focus, redraw_ui, frame_start, false)?;
+                    redraw = false;
+                }
+                if idle && opacity == 0.0 && !self.idle_fade.running() {
+                    self.display.turn_off_outputs()?;
+                    self.outputs_asleep = true;
+                    self.pending_command = None;
+                }
             }
-            let timeout = if measuring_startup && self.startup_time.is_some() {
+            let timeout = if self.outputs_asleep {
+                INPUT_TIMEOUT
+            } else if measuring_startup && self.startup_time.is_some() {
                 Duration::ZERO
             } else if shader_animated
                 || focus_running
+                || self.idle_fade.running()
                 || self.animating_fields()
                 || self.notice.animation.running()
             {
@@ -646,7 +679,16 @@ impl<'a> Screen<'a> {
             } else {
                 INPUT_TIMEOUT
             };
+            let timeout = match idle_deadline.filter(|_| !idle) {
+                Some(deadline) => timeout.min(deadline.saturating_duration_since(Instant::now())),
+                None => timeout,
+            };
             if let Some(key) = self.input.read(timeout)? {
+                self.last_activity = Instant::now();
+                if std::mem::take(&mut self.outputs_asleep) {
+                    redraw = true;
+                    continue;
+                }
                 let action = self.settings.keybinds.action(key);
                 if let Some(Action::Command(id)) = action {
                     let confirm = self.settings.commands[&id].confirm.as_ref();
@@ -693,7 +735,7 @@ impl<'a> Screen<'a> {
                     return Ok(Some(key));
                 }
             }
-            if form.verifying && !redraw {
+            if form.verifying && (!redraw || self.outputs_asleep) {
                 return Ok(None);
             }
         }

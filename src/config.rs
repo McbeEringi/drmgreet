@@ -53,6 +53,7 @@ impl KeyboardSettings {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Settings {
     pub(crate) display_padding: u16,
+    pub(crate) idle_display_off: u32,
     pub(crate) font: String,
     pub(crate) password_mask: Vec<char>,
     pub(crate) battery: BatterySettings,
@@ -69,6 +70,7 @@ impl Default for Settings {
     fn default() -> Self {
         let defaults = Self {
             display_padding: 16,
+            idle_display_off: 0,
             font: "monospace".into(),
             password_mask: Vec::new(),
             battery: BatterySettings::default(),
@@ -647,6 +649,7 @@ impl Settings {
             }
             match key {
                 "display-padding" => settings.display_padding = unsigned(node, argument(node)?)?,
+                "idle-display-off" => settings.idle_display_off = unsigned(node, argument(node)?)?,
                 // Ignore the obsolete setting so older configuration files still load.
                 "default-session" => {
                     argument(node)?;
