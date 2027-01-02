@@ -5,7 +5,7 @@ font monospace
 
 // Seconds without keyboard input before fading out the wallpaper and turning off the displays.
 // Set to 0 to disable. The fade uses animation.image-fade-ms.
-idle-display-off 0
+idle-display-off 60
 
 // If unset, session-dirs is discovered automatically. The value below is an example.
 // session-dirs "/usr/local/share/wayland-sessions" "/usr/share/wayland-sessions"
