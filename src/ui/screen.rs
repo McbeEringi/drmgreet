@@ -8,7 +8,7 @@ use crate::{
     config::{AnimationSettings, Entry, Settings},
     drm::{Canvas, Capture, Display, Vt},
     event_log,
-    input::{self, keybinds::Action, Input},
+    input::{self, keybinds::Action, Input, InputEvent},
     login::{
         form::{Field, Form, Prompt, SelectionSlide},
         sessions::{self, Session},
@@ -683,12 +683,15 @@ impl<'a> Screen<'a> {
                 Some(deadline) => timeout.min(deadline.saturating_duration_since(Instant::now())),
                 None => timeout,
             };
-            if let Some(key) = self.input.read(timeout)? {
+            if let Some(event) = self.input.read(timeout)? {
                 self.last_activity = Instant::now();
                 if std::mem::take(&mut self.outputs_asleep) {
                     redraw = true;
                     continue;
                 }
+                let InputEvent::Key(key) = event else {
+                    continue;
+                };
                 let action = self.settings.keybinds.action(key);
                 if let Some(Action::Command(id)) = action {
                     let confirm = self.settings.commands[&id].confirm.as_ref();

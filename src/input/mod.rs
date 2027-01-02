@@ -76,12 +76,17 @@ impl LibinputInterface for Devices {
     }
 }
 
+pub(crate) enum InputEvent {
+    Key(KeyEvent),
+    Activity,
+}
+
 pub(crate) struct Input {
     context: Libinput,
     seat: Option<ManagedSeat>,
     tty: File,
     keyboard: Keyboard,
-    pending: VecDeque<KeyEvent>,
+    pending: VecDeque<InputEvent>,
     repeat: Option<(u32, Instant)>,
 }
 
@@ -169,12 +174,14 @@ impl Input {
                             }
                             let events = self.keyboard.press(code);
                             self.keyboard.update(code, KeyDirection::Down);
-                            if !events.is_empty() {
+                            if events.is_empty() {
+                                self.pending.push_back(InputEvent::Activity);
+                            } else {
                                 self.repeat = self
                                     .keyboard
                                     .repeats(code)
                                     .then(|| (code, Instant::now() + REPEAT_DELAY));
-                                self.pending.extend(events);
+                                self.pending.extend(events.into_iter().map(InputEvent::Key));
                             }
                         }
                         KeyState::Released if count == 0 => {
@@ -192,7 +199,7 @@ impl Input {
         Ok(())
     }
 
-    pub(crate) fn read(&mut self, timeout: Duration) -> io::Result<Option<KeyEvent>> {
+    pub(crate) fn read(&mut self, timeout: Duration) -> io::Result<Option<InputEvent>> {
         if let Some(event) = self.pending.pop_front() {
             return Ok(Some(event));
         }
@@ -245,7 +252,7 @@ impl Input {
                     self.pending
                         .extend(self.keyboard.press(code).into_iter().map(|mut event| {
                             event.kind = KeyEventKind::Repeat;
-                            event
+                            InputEvent::Key(event)
                         }));
                 }
             }
