@@ -165,7 +165,7 @@ sudo systemctl enable --now seatd.service
 | `cmd.shutdown` / `cmd.reboot` / `capture` | F1 / F2 / Print |
 
 - `keybinds` で列挙したキーは、その操作の既定値を置き換えます。キーを省いた操作ノードは無効になります。重複割り当ては設定エラーです。文字キーには Ctrl または Alt が必要です。`BackTab` と `Shift+Tab` は同じ扱いです。
-- F1・F2 は既定の名前付きコマンドで `systemctl` を実行します。`cmd.ID` を `keybinds` に指定し、`${keybind.cmd.ID}` で割り当てを参照できます。キー起動の失敗は notice に表示し、`confirm` を指定すると 3 秒以内の再押下が必要です。プレビューの通知は確認付きコマンドに限ります。
+- F1・F2 は既定の名前付きコマンドで `systemctl` を実行します。`cmd.ID` を `keybinds` に指定し、`${keybind.cmd.ID}` で割り当てを参照できます。キー起動の失敗は notice に表示し、`confirm` を指定すると 既定で 1 秒以内の再押下が必要です。プレビューの通知は確認付きコマンドに限ります。
 - 撮影対象は最初の有効な出力です。`path` の `{}` は Unix 時刻のミリ秒、`notice` の `{}` は保存先に展開します。同名ファイルは上書きしません。
 - Print Screen と Pause は別の keysym として扱います。Ctrl+Backslash も独立した入力です。
 - 明示した `keyboard` の設定を優先し、省略項目は systemd-localed の X11 配列設定から取得します。取得できない場合は XKB の既定値を使います。配列を明示し variant を省略した場合は、その配列の基本 variant を使います。

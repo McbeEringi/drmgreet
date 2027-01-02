@@ -533,7 +533,32 @@ fn parse_battery(node: &KdlNode) -> Result<BatterySettings> {
 pub(crate) struct CommandSpec {
     pub(crate) script: String,
     pub(crate) interval: Option<u32>,
-    pub(crate) confirm: Option<String>,
+    pub(crate) confirm: Option<CommandConfirm>,
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(crate) struct CommandConfirm {
+    pub(crate) seconds: u32,
+    pub(crate) prompt: String,
+}
+
+fn parse_command_confirm(node: &KdlNode) -> Result<CommandConfirm> {
+    if node.children().is_some() {
+        return Err(invalid(node, "confirm [SECONDS] [prompt=TEXT]"));
+    }
+    let (seconds, entries) = match node.entries().split_first() {
+        Some((entry, rest)) if entry.name().is_none() => (unsigned(node, entry.value())?, rest),
+        _ => (1, node.entries()),
+    };
+    if seconds == 0 {
+        return Err(invalid(node, "a positive timeout in seconds"));
+    }
+    let prompt = match properties(node, entries)?.as_slice() {
+        [] => "Press again to continue...".into(),
+        [("prompt", value)] => string(node, value)?,
+        _ => return Err(invalid(node, "optional prompt=TEXT property")),
+    };
+    Ok(CommandConfirm { seconds, prompt })
 }
 
 fn parse_command(node: &KdlNode) -> Result<(String, CommandSpec)> {
@@ -569,13 +594,7 @@ fn parse_command(node: &KdlNode) -> Result<(String, CommandSpec)> {
         match child.name().value() {
             "script" if script.is_none() => script = Some(string(child, argument(child)?)?),
             "confirm" if confirm.is_none() => {
-                confirm = Some(
-                    if child.entries().is_empty() && child.children().is_none() {
-                        "Press again to continue...".into()
-                    } else {
-                        string(child, argument(child)?)?
-                    },
-                );
+                confirm = Some(parse_command_confirm(child)?);
             }
             _ => return Err(invalid(child, "one script and at most one confirm node")),
         }
@@ -1034,12 +1053,15 @@ panel {
         let host = r#"cmd host update=5 { script "hostname"; }"#;
         let online = r#"cmd online update=0 { script "printf 1"; }"#;
         let settings = Settings::parse(&format!("{panel}\n{host}\n{online}"))?;
-        assert_eq!(
-            settings.commands["shutdown"].confirm.as_deref(),
-            Some("Press again to continue...")
-        );
-        let custom = Settings::parse(r#"cmd host { script "hostname"; confirm "Again"; }"#)?;
-        assert_eq!(custom.commands["host"].confirm.as_deref(), Some("Again"));
+        let default = settings.commands["shutdown"].confirm.as_ref().unwrap();
+        assert_eq!(default.seconds, 1);
+        assert_eq!(default.prompt, "Press again to continue...");
+        let custom =
+            Settings::parse(r#"cmd host { script "hostname"; confirm 5 prompt="Again"; }"#)?;
+        let confirm = custom.commands["host"].confirm.as_ref().unwrap();
+        assert_eq!(confirm.seconds, 5);
+        assert_eq!(confirm.prompt, "Again");
+        assert!(Settings::parse(r#"cmd host { script "hostname"; confirm 0; }"#).is_err());
         assert_eq!(settings.commands["host"].interval, Some(5));
         assert_eq!(settings.commands["online"].script, "printf 1");
         for invalid in [

@@ -56,8 +56,6 @@ pub(crate) struct Screen<'a> {
 const ANIMATION_FRAME: Duration = Duration::from_millis(16);
 const INPUT_TIMEOUT: Duration = Duration::from_millis(50);
 
-const COMMAND_CONFIRM_TIMEOUT: Duration = Duration::from_secs(3);
-
 struct CommandConfirmation {
     id: String,
     message: String,
@@ -65,7 +63,13 @@ struct CommandConfirmation {
 }
 
 impl CommandConfirmation {
-    fn press(pending: &mut Option<Self>, id: &str, message: &str, now: Instant) -> bool {
+    fn press(
+        pending: &mut Option<Self>,
+        id: &str,
+        message: &str,
+        timeout: Duration,
+        now: Instant,
+    ) -> bool {
         if pending
             .take()
             .is_some_and(|previous| previous.id == id && now < previous.deadline)
@@ -75,7 +79,7 @@ impl CommandConfirmation {
         *pending = Some(Self {
             id: id.into(),
             message: message.into(),
-            deadline: now + COMMAND_CONFIRM_TIMEOUT,
+            deadline: now + timeout,
         });
         false
     }
@@ -645,13 +649,14 @@ impl<'a> Screen<'a> {
             if let Some(key) = self.input.read(timeout)? {
                 let action = self.settings.keybinds.action(key);
                 if let Some(Action::Command(id)) = action {
-                    let confirm = self.settings.commands[&id].confirm.as_deref();
-                    if let Some(message) = confirm {
+                    let confirm = self.settings.commands[&id].confirm.as_ref();
+                    if let Some(confirm) = confirm {
                         redraw = true;
                         if !CommandConfirmation::press(
                             &mut self.pending_command,
                             &id,
-                            message,
+                            &confirm.prompt,
+                            Duration::from_secs(confirm.seconds.into()),
                             Instant::now(),
                         ) {
                             continue;
@@ -705,7 +710,13 @@ mod tests {
         let now = Instant::now();
         let mut pending = None;
         let press = |pending: &mut Option<CommandConfirmation>, id, elapsed| {
-            CommandConfirmation::press(pending, id, "Again", now + Duration::from_secs(elapsed))
+            CommandConfirmation::press(
+                pending,
+                id,
+                "Again",
+                Duration::from_secs(3),
+                now + Duration::from_secs(elapsed),
+            )
         };
         assert!(!press(&mut pending, "shutdown", 0));
         assert!(!press(&mut pending, "reboot", 1));
