@@ -41,6 +41,7 @@ pub(crate) struct Screen<'a> {
     stopping: Arc<AtomicBool>,
     text: HashMap<u8, TextOutput>,
     commands: Commands<'a>,
+    pending_command: Option<CommandConfirmation>,
     battery: Option<Battery>,
     started: Instant,
     preview: bool,
@@ -54,6 +55,31 @@ pub(crate) struct Screen<'a> {
 
 const ANIMATION_FRAME: Duration = Duration::from_millis(16);
 const INPUT_TIMEOUT: Duration = Duration::from_millis(50);
+
+const COMMAND_CONFIRM_TIMEOUT: Duration = Duration::from_secs(3);
+
+struct CommandConfirmation {
+    id: String,
+    message: String,
+    deadline: Instant,
+}
+
+impl CommandConfirmation {
+    fn press(pending: &mut Option<Self>, id: &str, message: &str, now: Instant) -> bool {
+        if pending
+            .take()
+            .is_some_and(|previous| previous.id == id && now < previous.deadline)
+        {
+            return true;
+        }
+        *pending = Some(Self {
+            id: id.into(),
+            message: message.into(),
+            deadline: now + COMMAND_CONFIRM_TIMEOUT,
+        });
+        false
+    }
+}
 
 struct Animation {
     from: f32,
@@ -442,6 +468,7 @@ impl<'a> Screen<'a> {
             stopping,
             text: HashMap::new(),
             commands: Commands::new(settings),
+            pending_command: None,
             battery,
             started,
             preview,
@@ -561,6 +588,7 @@ impl<'a> Screen<'a> {
                 }
             }
             if !display_active {
+                self.pending_command = None;
                 thread::sleep(INPUT_TIMEOUT);
                 if form.verifying {
                     return Ok(None);
@@ -568,7 +596,16 @@ impl<'a> Screen<'a> {
                 continue;
             }
             let frame_start = Instant::now();
-            let notice = if form.verifying && (form.new_notice_batch || form.notice.is_empty()) {
+            if self
+                .pending_command
+                .as_ref()
+                .is_some_and(|command| frame_start >= command.deadline)
+            {
+                self.pending_command = None;
+            }
+            let notice = if let Some(command) = &self.pending_command {
+                Some(command.message.as_str())
+            } else if form.verifying && (form.new_notice_batch || form.notice.is_empty()) {
                 None
             } else {
                 Some(form.notice.as_str())
@@ -606,15 +643,31 @@ impl<'a> Screen<'a> {
                 INPUT_TIMEOUT
             };
             if let Some(key) = self.input.read(timeout)? {
-                if let Some(Action::Command(id)) = self.settings.keybinds.action(key) {
-                    if self.preview {
-                        form.new_notice_batch = true;
-                        form.add_notice(&format!("Preview: command {id} requested."));
+                let action = self.settings.keybinds.action(key);
+                if let Some(Action::Command(id)) = action {
+                    let confirm = self.settings.commands[&id].confirm.as_deref();
+                    if let Some(message) = confirm {
                         redraw = true;
+                        if !CommandConfirmation::press(
+                            &mut self.pending_command,
+                            &id,
+                            message,
+                            Instant::now(),
+                        ) {
+                            continue;
+                        }
+                    } else {
+                        redraw |= self.pending_command.take().is_some();
+                    }
+                    if self.preview {
+                        if confirm.is_some() {
+                            form.new_notice_batch = true;
+                            form.add_notice(&format!("Preview: command {id} requested."));
+                        }
                     } else {
                         self.commands.trigger(&id);
                     }
-                } else if self.settings.keybinds.action(key) == Some(Action::Capture) {
+                } else if action == Some(Action::Capture) {
                     let result = self
                         .draw(form, sessions, focus, true, Instant::now(), true)?
                         .ok_or_else(|| io::Error::other("no active display"))
@@ -629,6 +682,9 @@ impl<'a> Screen<'a> {
                         redraw = true;
                     }
                 } else {
+                    if action == Some(Action::Cancel) {
+                        self.pending_command = None;
+                    }
                     return Ok(Some(key));
                 }
             }
@@ -643,6 +699,20 @@ impl<'a> Screen<'a> {
 mod tests {
     use super::*;
     use crate::drm::{Fonts, Target};
+
+    #[test]
+    fn command_confirmation_requires_the_same_command_before_deadline() {
+        let now = Instant::now();
+        let mut pending = None;
+        let press = |pending: &mut Option<CommandConfirmation>, id, elapsed| {
+            CommandConfirmation::press(pending, id, "Again", now + Duration::from_secs(elapsed))
+        };
+        assert!(!press(&mut pending, "shutdown", 0));
+        assert!(!press(&mut pending, "reboot", 1));
+        assert!(!press(&mut pending, "reboot", 4));
+        assert!(press(&mut pending, "reboot", 6));
+        assert!(pending.is_none());
+    }
 
     #[test]
     fn empty_notice_layer_crossfades_as_the_placeholder() {

@@ -221,6 +221,7 @@ keybinds { cmd.brighten "XF86MonBrightnessUp"; }
         let command = |interval| CommandSpec {
             script: "true".into(),
             interval: Some(interval),
+            confirm: None,
         };
         let now = Instant::now();
         let mut fast = CommandOutput {

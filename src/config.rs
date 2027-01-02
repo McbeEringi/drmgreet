@@ -533,6 +533,7 @@ fn parse_battery(node: &KdlNode) -> Result<BatterySettings> {
 pub(crate) struct CommandSpec {
     pub(crate) script: String,
     pub(crate) interval: Option<u32>,
+    pub(crate) confirm: Option<String>,
 }
 
 fn parse_command(node: &KdlNode) -> Result<(String, CommandSpec)> {
@@ -559,15 +560,38 @@ fn parse_command(node: &KdlNode) -> Result<(String, CommandSpec)> {
         [("update", value)] => Some(unsigned(node, value)?),
         _ => return Err(invalid(node, "optional update=SECONDS property")),
     };
-    let child = match node.children().map(KdlDocument::nodes) {
-        Some([child]) if child.name().value() == "script" && child.children().is_none() => child,
-        _ => return Err(invalid(node, "a block with one script node")),
-    };
-    let script = string(child, argument(child)?)?;
-    if script.trim().is_empty() || script.contains('\0') {
-        return Err(invalid(child, "a nonempty shell command without NUL bytes"));
+    let children = node
+        .children()
+        .ok_or_else(|| invalid(node, "a command block"))?;
+    let mut script = None;
+    let mut confirm = None;
+    for child in children.nodes() {
+        match child.name().value() {
+            "script" if script.is_none() => script = Some(string(child, argument(child)?)?),
+            "confirm" if confirm.is_none() => {
+                confirm = Some(
+                    if child.entries().is_empty() && child.children().is_none() {
+                        "Press again to continue...".into()
+                    } else {
+                        string(child, argument(child)?)?
+                    },
+                );
+            }
+            _ => return Err(invalid(child, "one script and at most one confirm node")),
+        }
     }
-    Ok((id, CommandSpec { script, interval }))
+    let script = script.ok_or_else(|| invalid(node, "a script node"))?;
+    if script.trim().is_empty() || script.contains('\0') {
+        return Err(invalid(node, "a nonempty shell command without NUL bytes"));
+    }
+    Ok((
+        id,
+        CommandSpec {
+            script,
+            interval,
+            confirm,
+        },
+    ))
 }
 
 impl Settings {
@@ -1010,6 +1034,12 @@ panel {
         let host = r#"cmd host update=5 { script "hostname"; }"#;
         let online = r#"cmd online update=0 { script "printf 1"; }"#;
         let settings = Settings::parse(&format!("{panel}\n{host}\n{online}"))?;
+        assert_eq!(
+            settings.commands["shutdown"].confirm.as_deref(),
+            Some("Press again to continue...")
+        );
+        let custom = Settings::parse(r#"cmd host { script "hostname"; confirm "Again"; }"#)?;
+        assert_eq!(custom.commands["host"].confirm.as_deref(), Some("Again"));
         assert_eq!(settings.commands["host"].interval, Some(5));
         assert_eq!(settings.commands["online"].script, "printf 1");
         for invalid in [

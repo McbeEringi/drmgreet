@@ -44,10 +44,12 @@ capture path="/tmp/drmgreet-{}.png" notice="{} captured!"
 
 cmd shutdown {
     script "systemctl --no-ask-password poweroff"
+    confirm
 }
 
 cmd reboot {
     script "systemctl --no-ask-password reboot"
+    confirm
 }
 
 // Define a named command, then reference ${cmd.hostname} in text or visible-if.

@@ -165,7 +165,7 @@ See [the built-in KDL](../src/default.kdl) for a complete example. `drmgreet --p
 | `cmd.shutdown` / `cmd.reboot` / `capture` | F1 / F2 / Print |
 
 - A `keybinds` action node replaces that action’s entire list. An action node with no keys disables the action. Duplicate bindings are configuration errors. Letter bindings require Ctrl or Alt. `BackTab` and `Shift+Tab` are equivalent.
-- F1 and F2 call `systemctl` through named commands. Bind commands as `cmd.ID` and read their keys with `${keybind.cmd.ID}`. Key-triggered failures appear in the notice entry. Preview displays the request.
+- F1 and F2 call `systemctl` through named commands. Bind commands as `cmd.ID` and read their keys with `${keybind.cmd.ID}`. Key-triggered failures appear in the notice entry. Add `confirm` to require a second press within 3 seconds. Preview displays requests only for commands with confirmation.
 - Capture saves a PNG of the first active output. `{}` in `path` expands to the Unix timestamp in milliseconds. `{}` in `notice` expands to the saved path. Existing files are preserved.
 - Print Screen and Pause have distinct keysyms. Ctrl+Backslash remains a separate keyboard input.
 - Explicit `keyboard` properties take precedence over the host’s X11 keyboard settings from systemd-localed. If those settings are unavailable, XKB uses its defaults. An explicit layout selects its base variant unless a variant is specified.
