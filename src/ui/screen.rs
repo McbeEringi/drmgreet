@@ -555,6 +555,7 @@ impl<'a> Screen<'a> {
         sessions: &[Session],
         mut redraw: bool,
     ) -> Result<Option<KeyEvent>> {
+        let mut waking = false;
         loop {
             if self.stopping.load(Ordering::Relaxed) {
                 return Err("interrupted".into());
@@ -643,7 +644,7 @@ impl<'a> Screen<'a> {
             let idle = idle_deadline.is_some_and(|deadline| frame_start >= deadline);
             let (opacity, fading) = self
                 .idle_fade
-                .update(if idle { 0.0 } else { 1.0 }, frame_start);
+                .update(if idle || waking { 0.0 } else { 1.0 }, frame_start);
             self.display.idle_image_opacity = opacity;
             let modeset = self.display.needs_modeset();
             if modeset || !self.display.has_outputs() {
@@ -656,6 +657,12 @@ impl<'a> Screen<'a> {
                 if redraw_ui || moving || shader_animated || fading {
                     self.draw(form, sessions, focus, redraw_ui, frame_start, false)?;
                     redraw = false;
+                }
+                // Start the fade on the next frame, after KMS has restored scanout.
+                if waking {
+                    waking = false;
+                    self.last_activity = Instant::now();
+                    continue;
                 }
                 if idle && opacity == 0.0 && !self.idle_fade.running() {
                     self.display.turn_off_outputs()?;
@@ -686,6 +693,7 @@ impl<'a> Screen<'a> {
             if let Some(event) = self.input.read(timeout)? {
                 self.last_activity = Instant::now();
                 if std::mem::take(&mut self.outputs_asleep) {
+                    waking = self.settings.animation.image_fade_ms != 0;
                     redraw = true;
                     continue;
                 }
